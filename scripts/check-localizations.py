@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Fail when a localizable string in Sources/ has no Spanish or French entry.
+"""Fail when a localizable string in Sources/ is missing from a supported translation.
 
-Also fails when a Spanish or French entry's format specifiers differ from its
+Also fails when a translated entry's format specifiers differ from its
 key's, and when a catalog has a key that no source file uses any more. Each
 argument must keep its position and type, wherever it sits in the sentence:
 "%2$@ y %1$@" matches "%@ and %@", "%1$@ y %1$@" does not.
@@ -19,7 +19,7 @@ Usage:
 A key no source file uses means a translated string went back to a plain
 literal (Text(someString) shows a String as it is, in English), or a string was
 removed and its catalog line was not. Either way the line is dead: restore the
-lookup or delete the line from en, es and fr.
+lookup or delete the line from every catalog.
 
 Keys with no letter outside their format specifiers ("%lld/%lld", "8080") are
 skipped. Names and examples that read the same in every language ("SOCKS5",
@@ -40,7 +40,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RESOURCES = ROOT / "Sources" / "VPNBypassCore" / "Resources"
-LANGUAGES = ["es", "fr"]
+LANGUAGES = ["es", "fr", "zh-Hans"]
 # The reference catalog: checked for unused keys along with the translations.
 REFERENCE = "en"
 # A format specifier: %@, %lld, %1$@, %.1f ...

@@ -11,6 +11,7 @@
 		<string>en</string>
 		<string>es</string>
 		<string>fr</string>
+		<string>zh-Hans</string>
 	</array>
 	<key>CFBundleExecutable</key>
 	<string>VPN Bypass</string>

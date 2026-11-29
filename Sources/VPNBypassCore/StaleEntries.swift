@@ -74,8 +74,8 @@ enum StaleEntries {
 }
 
 /// The language the app's sentences come in, which can differ from the system region's (the
-/// app speaks English, French or Spanish only, or the user picked another for it): dates and
-/// lists inside a sentence follow it, never the system locale.
+/// app may use an explicitly selected language): dates and lists inside a sentence follow
+/// the chosen language.
 enum AppLanguage {
     /// The language a bundle's strings come in: an `xx.lproj` bundle's own, otherwise the one
     /// the bundle picks from the user's languages.

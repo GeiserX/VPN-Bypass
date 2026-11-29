@@ -1,0 +1,2 @@
+/* macOS 在启用按应用分流时显示这段文字。 */
+"NSSystemExtensionUsageDescription" = "VPN Bypass 使用此扩展按应用分流，让名单中的应用绕过 VPN。";

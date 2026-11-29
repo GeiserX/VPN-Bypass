@@ -227,6 +227,7 @@ struct GeneralTab: View {
                     Text("English").tag("en")
                     Text("Español").tag("es")
                     Text("Français").tag("fr")
+                    Text(verbatim: "简体中文").tag("zh-Hans")
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()

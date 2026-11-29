@@ -1,0 +1,2 @@
+/* macOS 在「自动化」权限提示中显示这段文字。 */
+"NSAppleEventsUsageDescription" = "VPN Bypass 会读取浏览器当前标签页的网址，以便让你将正在访问的网站加入名单。";
