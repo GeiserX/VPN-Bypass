@@ -479,10 +479,10 @@
 
 /* ===== Settings: Routes page (Custom mode) ===== */
 "Your physical connection" = "您的物理连接";
-"No proxy routes yet" = "暂无规则";
+"No proxy routes yet" = "暂无代理路由";
 "Add one to route specific traffic through a proxy, a Tailscale peer, or a specific VPN." = "添加一个，将特定流量通过代理、Tailscale 对等节点或特定 VPN 路由。";
 "Listener starting…" = "监听器启动中…";
-"Listener off" = "正在启动监听器…";
+"Listener off" = "监听器已关闭";
 "Edit Route" = "编辑路由";
 "Name" = "名称";
 "Type" = "类型";
@@ -540,10 +540,10 @@
 "IP" = "IP";
 "CIDR" = "CIDR";
 "No services configured. Add one in the Services tab first." = "未配置任何服务。请先在“服务”选项卡中添加一个。";
-"Pattern" = "需要模式。";
+"Pattern" = "匹配模式";
 "Route" = "路由";
 "Select a service." = "选择服务。";
-"Pattern is required." = "暂停";
+"Pattern is required." = "请填写匹配模式。";
 "Enter a valid IPv4 address (e.g. 10.0.0.5)." = "输入有效的 IPv4 地址（例如 10.0.0.5）。";
 "Enter a valid IPv4 CIDR range (e.g. 10.0.0.0/8)." = "输入有效的 IPv4 CIDR 范围（例如 10.0.0.0/8）。";
 "Select a route." = "选择路由。";
@@ -581,7 +581,7 @@
 "The privileged helper is not running." = "特权助手未运行。";
 "The privileged helper did not answer." = "特权助手未响应。";
 "Off until you start watching. Then the helper reads only the DNS questions this Mac sends, never the answers or any other traffic. The list stays in memory and is cleared when you stop watching or quit." = "关闭，直到开始监听。随后助手仅读取本机发送的 DNS 查询，绝不读取响应或其他流量。列表保留在内存中，停止监听或退出时清除。";
-"%lld names since %@" = "%lld 名称自 %@ 起被阻止";
+"%lld names since %@" = "自 %2$@ 起观察到 %1$lld 个域名";
 "Bypassed" = "已绕过";
 "Via VPN" = "通过 VPN";
 "On the Bypass list" = "在绕过 VPN 列表中";
@@ -744,7 +744,7 @@
 "Switches VPN Bypass to Bypass, VPN Only or Custom, as vpnb mode does." = "切换 VPN Bypass 的模式，可选「绕过 VPN」「仅名单走 VPN」或「自定义」。效果与 vpnb mode 相同。";
 "Add Domain" = "添加域名";
 "Adds a domain to the Bypass list or the VPN Only list, as vpnb domain add does." = "将域名加入「绕过 VPN」或「仅名单走 VPN」的名单。效果与 vpnb domain add 相同。";
-"List" = "监听器已关闭";
+"List" = "列表";
 "Domain list" = "域名列表";
 "Turn Service On or Off" = "开启或关闭服务";
 "Turns a service on the Services page on or off, as vpnb service enable and disable do." = "在“服务”页面切换服务的开启或关闭状态，如同 vpnb 服务的启用和禁用操作。";
@@ -844,7 +844,7 @@
 "Show only the domains that have stopped resolving" = "仅显示已停止解析的域名";
 
 /* Pause (flow fix 2) */
-"Pause or Resume" = "暂停也会将其停用，但新连接仍会通过扩展；仅关闭才会将其移除。";
+"Pause or Resume" = "暂停或恢复";
 "Will skip the VPN again" = "将再次跳过 VPN";
 "Will go through the VPN again" = "将再次经过 VPN";
 "Will be routed by your rules again" = "将再次由您的规则进行路由";
@@ -855,8 +855,8 @@
 "%lld addresses are still routed." = "%lld 地址仍被路由。";
 "Pausing could not remove every route." = "暂停操作无法移除所有路由。";
 "Paused: traffic follows the VPN's own routes." = "已暂停：流量遵循 VPN 自身路由。";
-"Paused: the app routes nothing." = "已暂停：该应用不转发任何流量。";
-"Resumes at %@, in %@" = "将在 %@ 处恢复，在 %@";
+"Paused: the app routes nothing." = "已暂停：VPN Bypass 暂不分流。";
+"Resumes at %@, in %@" = "将于 %1$@ 恢复（还剩 %2$@）";
 "Resuming now." = "正在恢复。";
 "Resumes when the VPN reconnects." = "VPN 重连时将恢复。";
 "Paused until you resume." = "等待您恢复。";
@@ -870,21 +870,21 @@
 "Nothing to pause: no VPN is connected and no route is in." = "无需暂停：未连接 VPN 且无路由生效。";
 "For 15 Minutes" = "时长：15 分钟";
 "For 1 Hour" = "时长：1 小时";
-"For %@" = "针对 %@";
-"Until the VPN Reconnects" = "等待 VPN 重连中...";
+"For %@" = "%@";
+"Until the VPN Reconnects" = "直到 VPN 重新连接";
 "Until I Resume" = "直到我恢复";
 "Paused for %@: traffic follows the VPN's own routes." = "已暂停 (%@)：流量遵循 VPN 自身路由。";
 "Paused until the VPN reconnects: traffic follows the VPN's own routes." = "等待 VPN 重连：流量遵循 VPN 自身路由。";
 "Paused until you resume: traffic follows the VPN's own routes." = "等待您恢复：流量遵循 VPN 自身路由。";
 "Resumed: the routes are coming back." = "已恢复：路由正在返回。";
 "%@ mode. Paused: traffic follows the VPN's own routes." = "%@ 模式。已暂停：流量遵循 VPN 自身路由。";
-"Pause Routing" = "暂停不完整";
+"Pause Routing" = "暂停路由";
 "Takes the app's routes out for a while, so traffic follows the VPN's own routes, as vpnb pause does. Not offered in VPN Only." = "暂时移除 VPN Bypass 添加的路由，流量将遵循 VPN 自身的路由。效果与 vpnb pause 相同。「仅名单走 VPN」模式下不可用。";
-"Length" = "列表";
+"Length" = "时长";
 "Resume Routing" = "恢复路由";
 "Ends a pause and puts the routes back, as vpnb resume does." = "结束暂停并恢复路由，效果等同于 vpnb resume。";
-"Pause length" = "暂停或恢复";
-"Pause incomplete" = "暂停长度";
+"Pause length" = "暂停时长";
+"Pause incomplete" = "暂停未完成";
 "Paused, but 1 address is still routed: removing it failed. Retry from the dropdown." = "已暂停，但仍有 1 个地址被路由：移除失败。请从下拉菜单重试。";
 "Paused, but %lld addresses are still routed: removing them failed. Retry from the dropdown." = "已暂停，但 %lld 地址仍被路由：移除失败。请从下拉菜单重试。";
 "Routing was not paused." = "路由未暂停。";
@@ -962,7 +962,7 @@
 "Learn a Site" = "识别网站域名";
 "Watch the lookups for 60 seconds while you reload a page, and see the names it needs" = "请在重新加载页面时观察 60 秒内的查询，并查看其所需的名称";
 "Reload the page that does not work now." = "立即重新加载无法访问的页面。";
-"No name was looked up while learning." = "未检测到网络网关，因此无法应用路由。";
+"No name was looked up while learning." = "识别期间没有查询任何域名。";
 "The helper read no lookups in this window, so nothing was learned." = "该窗口中未读取任何查询，因此未学习任何内容。";
 "Learning a site: reload the page now" = "正在学习网站：现在刷新页面";
 "Learned: %lld names" = "已学习：%lld 域名";
@@ -992,7 +992,7 @@
 "Other connection" = "其他连接";
 "%@, router %@" = "%@，路由器 %@";
 "Other networks" = "其他网络";
-"No network yet" = "暂无代理路由";
+"No network yet" = "暂无网络";
 "1 network" = "1 个网络";
 "%lld networks" = "%lld 网络";
 "Any network without a profile" = "无配置文件的所有网络";
@@ -1073,7 +1073,7 @@
 "Seen before you started" = "启动前已见过";
 "Every name of these sites was looked up in the 5 minutes before learning started, so another app may have asked for them" = "学习开始前 5 分钟内已查询过这些站点名称，因此其他应用可能也已请求它们。";
 "Add these too" = "也添加这些";
-"Add these sites with the rest: leave this off when another app asked for them" = "将这些站点与其余内容一起添加：当其他应用请求时请保留此项";
+"Add these sites with the rest: leave this off when another app asked for them" = "勾选后会一并添加这些网站。如果是其他应用发起的查询，请保持此选项关闭。";
 "Add the sites seen before you started too" = "也添加之前看到的站点";
 "Nothing to add from this window. Tick Add these too to add the sites seen before." = "此窗口无需添加。勾选“同时添加这些”以添加之前看到的网站。";
 
@@ -1119,16 +1119,16 @@
 "macOS removes the extension when you restart the Mac." = "重启 Mac 后，macOS 将移除该扩展程序。";
 "The extension could not be removed. Try again, or see Troubleshooting for the manual steps." = "无法移除扩展。请重试，或查看“故障排除”以获取手动步骤。";
 "Served by per-app routing: %lld connections went around the VPN." = "通过应用级路由提供：%lld 连接已绕过 VPN。";
-"Inactive: per-app routing is off (Settings > General)." = "非活动：应用级路由已关闭（系统设置 > 通用）。";
+"Inactive: per-app routing is off (Settings > General)." = "未生效：应用级路由已关闭（VPN Bypass 设置 → 通用）。";
 "Inactive: per-app routing is waiting for your approval in System Settings." = "非活动：应用级路由正在系统设置中等待您的批准。";
-"Inactive: per-app routing is blocked on this Mac (Settings > General says why)." = "非活动：此 Mac 上已禁用应用级路由（系统设置 > 通用说明了原因）。";
+"Inactive: per-app routing is blocked on this Mac (Settings > General says why)." = "未生效：此 Mac 已阻止应用级路由。原因见 VPN Bypass 设置 → 通用。";
 "Inactive while per-app routing starts." = "应用级路由启动时处于非活动状态。";
 "Paused: this app uses the VPN until per-app routing resumes." = "已暂停：此应用在按应用路由恢复前使用 VPN。";
 "Inactive: an update of per-app routing is waiting for approval in System Settings." = "非活动：应用级路由更新正在系统设置中等待批准。";
-"Inactive: per-app routing stopped, so this app uses the VPN (Settings > General says why)." = "非活动：应用级路由已停止，因此该应用使用 VPN（系统设置 > 通用说明了原因）。";
+"Inactive: per-app routing stopped, so this app uses the VPN (Settings > General says why)." = "未生效：应用级路由已停止，此应用走 VPN。原因见 VPN Bypass 设置 → 通用。";
 "Inactive: per-app routing sends apps Direct only in this version; pick the Direct route." = "非活动：此版本中的应用级路由仅允许直连；请选择直连路由。";
 "Inactive: this rule's route was deleted or is turned off." = "非活动：此规则的路由已被删除或已关闭。";
-"Rules for apps (%@) change nothing now: per-app routing does not serve them (Settings > General says why)." = "应用程序规则（%@）目前无变化：按应用路由不为其服务（设置 > 通用中说明了原因）。";
+"Rules for apps (%@) change nothing now: per-app routing does not serve them (Settings > General says why)." = "应用规则（%@）当前未生效，应用级路由未处理这些规则。原因见 VPN Bypass 设置 → 通用。";
 "Rules for apps (%@) change nothing now: per-app routing serves only rules whose route is Direct and turned on." = "应用程序规则（%@）目前无变化：按应用路由仅服务于出口为直连且已开启的规则。";
 
 /* Bypass mode's Apps list */
@@ -1259,13 +1259,13 @@
 "1 range, %lld left out" = "1 个范围，%lld 未包含在内";
 "%lld ranges, %lld left out" = "%lld 范围，%lld 未包含";
 "Left out: all rules together would pass the limit of %lld wildcards (this one adds %lld)." = "遗漏：所有规则合并后通配符数量将超过 %lld 的限制（此项新增 %lld）。";
-"Wildcards left out: %lld. Earlier rules take more than %lld names under each." = "未包含通配符：%lld。早期规则会匹配 %lld 下的更多名称。";
-"Left out: all Country rules together would pass the limit of %lld ranges (this one adds %lld)." = "未包含：所有规则组合将超出 %lld 通配符限制（此项添加 %lld）。";
+"Wildcards left out: %lld. Earlier rules take more than %lld names under each." = "未纳入 %lld 个通配符。每个通配符下，排在前面的规则已匹配超过 %lld 个域名。";
+"Left out: all Country rules together would pass the limit of %lld ranges (this one adds %lld)." = "未纳入：所有国家规则的网段总数会超过 %lld 的上限（此规则新增 %lld 个网段）。";
 "The server sent a web page, not a list." = "服务器发送了网页，而非列表。";
 "This is not a hosts file." = "这不是 hosts 文件。";
 "The server answered HTTP %lld, not the list." = "服务器返回 HTTP %lld，而非列表。";
 "The list holds no names to block." = "列表中暂无需阻止的名称。";
-"The new copy has %lld names, under half of the %lld in use, so the copy in use is kept." = "新副本包含 %lld 名称，少于当前使用的 %lld，因此保留当前使用的副本。";
+"The new copy has %lld names, under half of the %lld in use, so the copy in use is kept." = "新版包含 %lld 个域名，不到当前 %lld 个域名的一半，因此继续使用当前版本。";
 
 /* ===== Hosts lists on the Block route ===== */
 "The helper is not running." = "助手未运行。";
@@ -1276,7 +1276,7 @@
 "Off." = "已关闭。";
 "A list blocks names only on the Block route." = "列表仅在“阻止”路由上生效。";
 "Its route is off, so this list blocks nothing." = "其路由已关闭，因此该列表不拦截任何内容。";
-"Lists block names only in Custom mode." = "自定义模式下仅列出阻止名称";
+"Lists block names only in Custom mode." = "拦截列表仅在「自定义」模式下生效。";
 "Downloading…" = "正在下载…";
 "Not downloaded yet." = "尚未下载。";
 "Not downloaded: %@" = "尚未下载：%@";
