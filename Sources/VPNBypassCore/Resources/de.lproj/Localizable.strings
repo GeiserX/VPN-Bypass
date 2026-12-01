@@ -275,13 +275,13 @@
 "%@ is an IP range. The Bypass list takes domains; to send a range around the VPN, add it as a rule on the Direct route in Custom mode." = "%@ ist ein IP-Bereich. Die Umgehungsliste akzeptiert nur Domains; um einen Bereich am VPN vorbeizuleiten, füge ihn im Modus „Eigene“ als Regel auf der Route „Direkt“ hinzu.";
 "%@ is not an IP range the app can route. Write it as 10.0.0.0/24, with a prefix from /2 to /32." = "%@ ist kein IP-Bereich, den die App routen kann. Schreibe ihn im Format 10.0.0.0/24 mit einem Präfix von /2 bis /32.";
 "%@ would clash with the VPN's own catch-all routes. Use a prefix from /2 to /32." = "%@ würde mit den Catch-all-Routen des VPNs kollidieren. Verwende ein Präfix von /2 bis /32.";
-"%@ is already on your %@ list." = "%1$@ steht bereits auf deiner %2$@.";
+"%@ is already on your %@ list." = "%1$@ steht bereits auf deiner Liste „%2$@“.";
 "%@ already has a rule on the %@ route." = "%1$@ hat bereits eine Regel auf der Route %2$@.";
 "%@ already has a rule on the %@ route, and the first matching rule wins. To send it direct, change that rule's route on the Rules page." = "%1$@ hat bereits eine Regel auf der Route %2$@, und die erste passende Regel gilt. Um sie direkt zu senden, ändere die Route dieser Regel auf der Seite „Regeln“.";
 "“%@” is the name of a service, and the two would share routes. Add a different domain." = "„%@“ ist der Name eines Dienstes, und beide würden sich Routen teilen. Füge eine andere Domain hinzu.";
-"Added the range %@ to your %@ list." = "Bereich %1$@ zu deiner %2$@ hinzugefügt.";
-"Added %@ to your %@ list. Each name under it is routed as it is looked up." = "%1$@ zu deiner %2$@ hinzugefügt. Jeder darunterliegende Name wird bei der Abfrage geroutet.";
-"Added %@ to your %@ list." = "%1$@ zu deiner %2$@ hinzugefügt.";
+"Added the range %@ to your %@ list." = "Bereich %1$@ zur Liste „%2$@“ hinzugefügt.";
+"Added %@ to your %@ list. Each name under it is routed as it is looked up." = "%1$@ zur Liste „%2$@“ hinzugefügt. Jeder darunterliegende Name wird bei der Abfrage geroutet.";
+"Added %@ to your %@ list." = "%1$@ zur Liste „%2$@“ hinzugefügt.";
 "Added %@, from the link you pasted." = "%@ aus dem eingefügten Link hinzugefügt.";
 "Added %@, cleaned up from “%@”." = "%1$@ hinzugefügt (bereinigt aus „%2$@“).";
 

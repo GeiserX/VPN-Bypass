@@ -473,9 +473,9 @@
 "Your %@ and %@" = "%@ ve %@ öğeleriniz";
 "Your %@" = "%@ öğeleriniz";
 "Everything this app sends around the VPN" = "Bu uygulamanın VPN dışından geçirdiği her şey";
-"%@ will go through the VPN %@." = "%@ %@ boyunca VPN üzerinden geçecek.";
-"VPN Only stops: all traffic follows your VPN's own routing %@." = "Yalnızca VPN durur: tüm trafik %@ boyunca VPN'inizin kendi yönlendirmesini izler.";
-"Traffic your rules send direct or to a specific VPN will follow your VPN's own routing %@. Rules that use a proxy keep working." = "Kurallarınızın doğrudan veya belirli bir VPN'e gönderdiği trafik %@ boyunca VPN'inizin kendi yönlendirmesini izler. Proxy kullanan kurallar çalışmaya devam eder.";
+"%@ will go through the VPN %@." = "%1$@ %2$@ VPN üzerinden geçecek.";
+"VPN Only stops: all traffic follows your VPN's own routing %@." = "Yalnızca VPN durur: tüm trafik %@ VPN'inizin kendi yönlendirmesini izler.";
+"Traffic your rules send direct or to a specific VPN will follow your VPN's own routing %@. Rules that use a proxy keep working." = "Kurallarınızın doğrudan veya belirli bir VPN'e gönderdiği trafik %@ VPN'inizin kendi yönlendirmesini izler. Proxy kullanan kurallar çalışmaya devam eder.";
 
 /* ===== Settings: Routes page (Custom mode) ===== */
 "Your physical connection" = "Fiziksel bağlantınız";
@@ -757,7 +757,7 @@
 "%lld listed address(es) are blocked until the VPN returns." = "VPN dönene kadar listelenen %lld adres engellendi.";
 
 /* Shared components (Components.swift) */
-"Needs attention" = "İlgi gerekiyor";
+"Needs attention" = "Dikkat gerektiriyor";
 "On" = "Açık";
 "Not routing" = "Yönlendirmiyor";
 "Partly routed" = "Kısmen yönlendiriliyor";
@@ -818,7 +818,7 @@
 "Read-only in this mode" = "Bu modda salt okunur";
 
 /* Dropdown rows, add field, hidden menu bar icon */
-"Turn Off %@" = "%@ Servisini Kapat";
+"Turn Off %@" = "%@ Öğesini Kapat";
 "Retry %@" = "%@ İçin Yeniden Dene";
 "Show %@ in Settings" = "%@ Öğesini Ayarlarda Göster";
 "Copy the Addresses of %@" = "%@ Adreslerini Kopyala";
@@ -1013,7 +1013,7 @@
 "%lld lookups" = "%lld sorgu";
 "1 name" = "1 ad";
 "%lld names" = "%lld ad";
-"Copy %@" = "%@ profilini kopyala";
+"Copy %@" = "%@ adını kopyala";
 "Duplicated %@ as %@." = "%1$@ profili %2$@ olarak çoğaltıldı.";
 "Rename %@" = "%@ profilini yeniden adlandır";
 "Profile: %@" = "Profil: %@";

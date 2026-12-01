@@ -1086,7 +1086,7 @@
 "Waiting for you to allow the extension in System Settings > General > Login Items & Extensions > Network Extensions." = "Väntar på att du ska tillåta tillägget i Systeminställningar > Allmänt > Inloggningsobjekt och tillägg > Nätverkstillägg.";
 "Waiting for you to allow the proxy configuration macOS is asking about." = "Väntar på att du ska tillåta proxykonfigurationen som macOS frågar om.";
 "Blocked: a profile installed by this Mac's administrator does not allow it." = "Blockerad: en profil installerad av den här datorns administratör tillåter det inte.";
-"Blocked: macOS runs it only when VPN Bypass is in the Applications folder." = "Blockerad: macOS kör det bara när VPN Bypass ligger i mappen Appar.";
+"Blocked: macOS runs it only when VPN Bypass is in the Applications folder." = "Blockerad: macOS kör det bara när VPN Bypass ligger i mappen Program.";
 "macOS finishes turning it on after you restart the Mac." = "macOS slutför aktiveringen när du startar om datorn.";
 "On. Apps in your rules go around the VPN." = "På. Appar i dina regler går förbi VPN.";
 "Paused with your routes. Listed apps use the VPN until you resume." = "Pausad tillsammans med dina rutter. Listade appar använder VPN tills du återupptar.";
@@ -1152,7 +1152,7 @@
 "Looking for apps…" = "Söker efter appar…";
 "No app matches." = "Ingen app matchar.";
 "Running" = "Körs";
-"Applications" = "Appar";
+"Applications" = "Program";
 "1 app skips the VPN." = "1 app kringgår VPN.";
 "1 app" = "1 app";
 "%lld apps" = "%lld appar";

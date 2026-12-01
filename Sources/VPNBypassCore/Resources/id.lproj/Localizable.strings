@@ -9,7 +9,7 @@
 "+%lld more" = "+%lld lainnya";
 "+ %lld more" = "+ %lld lainnya";
 "Mode" = "Mode";
-"Bypass" = "Lewati";
+"Bypass" = "Bypass";
 "VPN Only" = "Hanya VPN";
 "Services" = "Layanan";
 "Domains" = "Domain";
@@ -23,10 +23,10 @@
 
 /* ===== Settings — Domains Tab ===== */
 "VPN Only list" = "Daftar Hanya VPN";
-"Bypass list" = "Daftar Lewati";
+"Bypass list" = "Daftar Bypass";
 "Applying..." = "Menerapkan...";
 "All" = "Semua";
-"Add a domain above to bypass VPN" = "Tambahkan domain di atas untuk melewati VPN";
+"Add a domain above to bypass VPN" = "Tambahkan domain di atas agar tidak melalui VPN";
 
 /* ===== Settings — Services Tab ===== */
 "Create Custom Service" = "Buat Layanan Kustom";
@@ -90,7 +90,7 @@
 "Testing..." = "Menguji...";
 "Configuration" = "Konfigurasi";
 "Import Error" = "Kesalahan Impor";
-"OK" = "OKE";
+"OK" = "OK";
 "Failed to import configuration file." = "Gagal mengimpor file konfigurasi.";
 "Connected" = "Terhubung";
 "GitHub" = "GitHub";
@@ -207,8 +207,8 @@
 "No effect" = "Tidak berpengaruh";
 "%@'s kill switch sends all traffic through the VPN." = "Kill switch milik %@ mengirim semua lalu lintas melalui VPN.";
 "%@ makes its own routes win over this app's." = "%@ membuat rutenya sendiri mengalahkan rute aplikasi ini.";
-"Sites set to skip it still go through it." = "Situs yang diatur untuk melewatinya tetap melaluinya.";
-"Everything meant to skip it still goes through it." = "Semua yang dimaksudkan untuk melewatinya tetap melaluinya.";
+"Sites set to skip it still go through it." = "Situs yang diatur agar tidak melalui VPN tetap melaluinya.";
+"Everything meant to skip it still goes through it." = "Semua yang dimaksudkan agar tidak melalui VPN tetap melaluinya.";
 "Rules set to go direct still go through it." = "Aturan yang diatur agar langsung tetap melaluinya.";
 "VPN Bypass: the VPN's own routes win over this app's, so routes set here have no effect" = "VPN Bypass: rute milik VPN sendiri mengalahkan rute aplikasi ini, sehingga rute yang diatur di sini tidak berpengaruh";
 "VPN Bypass: the VPN's kill switch sends all traffic through it except local-network addresses" = "VPN Bypass: kill switch VPN mengirim semua lalu lintas melaluinya kecuali alamat jaringan lokal";
@@ -216,8 +216,8 @@
 "A connected VPN's kill switch sends all traffic through the VPN." = "Kill switch VPN yang terhubung mengirim semua lalu lintas melalui VPN.";
 "Turn off its kill switch, or use its own split tunnelling." = "Matikan kill switch-nya, atau gunakan split tunnelling bawaannya.";
 "Turn off that setting in the VPN app, or use its own split tunnelling." = "Matikan pengaturan tersebut di aplikasi VPN, atau gunakan split tunnelling bawaannya.";
-"Local-network addresses still skip it." = "Alamat jaringan lokal tetap melewatinya.";
-"VPN Bypass: the VPN's kill switch sends all traffic through it, so nothing skips it" = "VPN Bypass: kill switch VPN mengirim semua lalu lintas melaluinya, sehingga tidak ada yang melewatinya";
+"Local-network addresses still skip it." = "Alamat jaringan lokal tetap tidak melaluinya.";
+"VPN Bypass: the VPN's kill switch sends all traffic through it, so nothing skips it" = "VPN Bypass: kill switch VPN mengirim semua lalu lintas melaluinya, tanpa pengecualian";
 "The scheduled re-apply still runs in %@." = "Penerapan ulang terjadwal tetap berjalan dalam %@.";
 "The scheduled re-apply runs now." = "Penerapan ulang terjadwal berjalan sekarang.";
 "%@ keeps dropping" = "%@ terus terputus";
@@ -230,17 +230,17 @@
 "Everything else still goes direct, as before the drop." = "Semua yang lain masih langsung, seperti sebelum terputus.";
 "%@ reconnected %@" = "%@ tersambung kembali %@";
 "Nothing is routed right now." = "Tidak ada yang dirutekan saat ini.";
-"Bypass: everything else uses the VPN" = "Lewati: semua yang lain menggunakan VPN";
+"Bypass: everything else uses the VPN" = "Bypass: semua yang lain menggunakan VPN";
 "VPN Only: everything else goes direct" = "Hanya VPN: semua yang lain langsung";
 "Custom: the first matching rule decides" = "Kustom: aturan pertama yang cocok menentukan";
 "1 service" = "1 layanan";
 "%lld services" = "%lld layanan";
 "1 domain" = "1 domain";
-"Nothing skips the VPN yet." = "Belum ada yang melewati VPN.";
-"1 service skips the VPN." = "1 layanan melewati VPN.";
-"%@ skip the VPN." = "%@ melewati VPN.";
-"1 domain skips the VPN." = "1 domain melewati VPN.";
-"%@ and %@ skip the VPN." = "%@ dan %@ melewati VPN.";
+"Nothing skips the VPN yet." = "Belum ada yang dikecualikan dari VPN.";
+"1 service skips the VPN." = "1 layanan tidak melalui VPN.";
+"%@ skip the VPN." = "%@ tidak melalui VPN.";
+"1 domain skips the VPN." = "1 domain tidak melalui VPN.";
+"%@ and %@ skip the VPN." = "%@ dan %@ tidak melalui VPN.";
 "Nothing is sent through the VPN yet." = "Belum ada yang dikirim melalui VPN.";
 "1 entry uses the VPN." = "1 entri menggunakan VPN.";
 "%lld entries use the VPN." = "%lld entri menggunakan VPN.";
@@ -260,19 +260,19 @@
 "%lld more minutes" = "%lld menit lagi";
 
 /* ===== Menu bar: the first-run question ===== */
-"What should skip the VPN?" = "Apa yang harus melewati VPN?";
+"What should skip the VPN?" = "Apa yang tidak perlu melalui VPN?";
 "Switched-on services use your normal connection." = "Layanan yang diaktifkan menggunakan koneksi normal Anda.";
 "All %lld services…" = "Semua %lld layanan…";
 "Services for %@…" = "Layanan untuk %@…";
 "Add a site, like example.com" = "Tambahkan situs, seperti example.com";
 "Add Site" = "Tambah Situs";
-"Mode: Bypass. Want only a few sites on the VPN and everything else direct?" = "Mode: Lewati. Ingin hanya beberapa situs lewat VPN dan sisanya langsung?";
+"Mode: Bypass. Want only a few sites on the VPN and everything else direct?" = "Mode: Bypass. Ingin hanya beberapa situs lewat VPN dan sisanya langsung?";
 "Use VPN Only instead…" = "Gunakan Hanya VPN saja…";
 
 /* ===== Adding a domain: the line under the field ===== */
 "Type a domain first." = "Ketik domain terlebih dahulu.";
 "“%@” is not a domain name." = "“%@” bukan nama domain.";
-"%@ is an IP range. The Bypass list takes domains; to send a range around the VPN, add it as a rule on the Direct route in Custom mode." = "%@ adalah rentang IP. Daftar Lewati hanya menerima domain; untuk mengirim rentang melewati VPN, tambahkan sebagai aturan pada rute Langsung di mode Kustom.";
+"%@ is an IP range. The Bypass list takes domains; to send a range around the VPN, add it as a rule on the Direct route in Custom mode." = "%@ adalah rentang IP. Daftar Bypass hanya menerima domain; untuk mengirim rentang di luar VPN, tambahkan sebagai aturan pada rute Langsung di mode Kustom.";
 "%@ is not an IP range the app can route. Write it as 10.0.0.0/24, with a prefix from /2 to /32." = "%@ bukan rentang IP yang dapat dirutekan aplikasi. Tulis seperti 10.0.0.0/24, dengan awalan dari /2 hingga /32.";
 "%@ would clash with the VPN's own catch-all routes. Use a prefix from /2 to /32." = "%@ akan bentrok dengan rute penangkap semua milik VPN. Gunakan awalan dari /2 hingga /32.";
 "%@ is already on your %@ list." = "%1$@ sudah ada di daftar %2$@ Anda.";
@@ -287,9 +287,9 @@
 
 /* ===== Custom service name: the line under the field, and import ===== */
 "A service named “%@” already exists. Choose another name, so their routes stay apart." = "Layanan bernama “%@” sudah ada. Pilih nama lain agar rutenya tetap terpisah.";
-"%@ is on your Bypass list. Choose another name, so their routes stay apart." = "%@ ada di daftar Lewati Anda. Pilih nama lain agar rutenya tetap terpisah.";
+"%@ is on your Bypass list. Choose another name, so their routes stay apart." = "%@ ada di daftar Bypass Anda. Pilih nama lain agar rutenya tetap terpisah.";
 "Nothing was imported. The custom service “%@” has the same name as the service “%@”. Rename it in the file and import again." = "Tidak ada yang diimpor. Layanan kustom “%1$@” memiliki nama yang sama dengan layanan “%2$@”. Ubah namanya di file lalu impor lagi.";
-"Nothing was imported. The custom service “%@” has the same name as %@ on the Bypass list. Rename it in the file and import again." = "Tidak ada yang diimpor. Layanan kustom “%1$@” memiliki nama yang sama dengan %2$@ di daftar Lewati. Ubah namanya di file lalu impor lagi.";
+"Nothing was imported. The custom service “%@” has the same name as %@ on the Bypass list. Rename it in the file and import again." = "Tidak ada yang diimpor. Layanan kustom “%1$@” memiliki nama yang sama dengan %2$@ di daftar Bypass. Ubah namanya di file lalu impor lagi.";
 "Your custom service “%@” has this name. Rename it to turn this service on." = "Layanan kustom Anda “%@” menggunakan nama ini. Ubah namanya untuk mengaktifkan layanan ini.";
 
 /* ===== Settings — Routes and Rules (Custom mode) ===== */
@@ -316,7 +316,7 @@
 
 /* ===== Menu bar: the Mode control and its question ===== */
 "Switch routing mode?" = "Beralih mode perutean?";
-"Switch to Bypass" = "Beralih ke Lewati";
+"Switch to Bypass" = "Beralih ke Bypass";
 "Switch to VPN Only" = "Beralih ke Hanya VPN";
 "Switch to Custom Routes" = "Beralih ke Rute Kustom";
 "Everything will go through your VPN except the sites you list. Your custom routes stay saved." = "Semuanya akan melalui VPN Anda kecuali situs yang Anda cantumkan. Rute kustom Anda tetap tersimpan.";
@@ -325,7 +325,7 @@
 "Switch to your per-rule custom routing. You can switch back to a simple mode anytime." = "Beralih ke perutean kustom per aturan Anda. Anda dapat beralih kembali ke mode sederhana kapan saja.";
 
 /* ===== Menu bar: what is routed, by what the user added ===== */
-"Skipping the VPN" = "Melewati VPN";
+"Skipping the VPN" = "Di luar VPN";
 "Through the VPN" = "Melalui VPN";
 "Routed by your rules" = "Dirutekan oleh aturan Anda";
 "no addresses" = "tidak ada alamat";
@@ -350,7 +350,7 @@
 "Turn All On…" = "Aktifkan Semua…";
 "Turn All Off" = "Nonaktifkan Semua";
 "Turn all on or off" = "Aktifkan atau nonaktifkan semua";
-"Send %lld services around the VPN?" = "Kirim %lld layanan melewati VPN?";
+"Send %lld services around the VPN?" = "Kirim %lld layanan di luar VPN?";
 "%@, %@ and %lld more will use your normal connection instead of the VPN. You can turn them off again here." = "%1$@, %2$@, dan %3$lld lainnya akan menggunakan koneksi normal Anda alih-alih VPN. Anda dapat menonaktifkannya kembali di sini.";
 "Turn On %lld Services" = "Aktifkan %lld Layanan";
 
@@ -426,7 +426,7 @@
 "1 address stays routed for when it reconnects." = "1 alamat tetap dirutekan untuk saat tersambung kembali.";
 "1 address is still routed: removing it failed." = "1 alamat masih dirutekan: penghapusan gagal.";
 "The 1 address routed before the drop stays routed." = "1 alamat yang dirutekan sebelum terputus tetap dirutekan.";
-"Keeping %lld address(es) routed around the VPN — they use your normal connection and will be reused on reconnect." = "Mempertahankan %lld alamat agar dirutekan melewati VPN — alamat tersebut menggunakan koneksi normal Anda dan akan digunakan kembali saat tersambung lagi.";
+"Keeping %lld address(es) routed around the VPN — they use your normal connection and will be reused on reconnect." = "Mempertahankan %lld alamat agar dirutekan di luar VPN — alamat tersebut menggunakan koneksi normal Anda dan akan digunakan kembali saat tersambung lagi.";
 "Addresses" = "Alamat";
 "VPN Bypass: VPN connected but nothing is being routed" = "VPN Bypass: VPN terhubung tetapi tidak ada yang dirutekan";
 "No addresses to route, checked %@." = "Tidak ada alamat untuk dirutekan, diperiksa %@.";
@@ -450,7 +450,7 @@
 /* ===== Routes not applied ===== */
 "VPN Bypass isn't routing anything" = "VPN Bypass tidak merutekan apa pun";
 "Your configuration file could not be read, so no routes are being enforced. It has been left untouched at ~/Library/Application Support/VPNBypass/config.json — repair it, or import a saved configuration from Settings." = "File konfigurasi Anda tidak dapat dibaca, sehingga tidak ada rute yang diterapkan. File tersebut dibiarkan utuh di ~/Library/Application Support/VPNBypass/config.json — perbaiki file tersebut, atau impor konfigurasi tersimpan dari Pengaturan.";
-"VPN Only isn't available while GlobalProtect is connected. Its catch-all routes were removed so your traffic stays in the tunnel. Switch to Bypass mode." = "Hanya VPN tidak tersedia saat GlobalProtect terhubung. Rute penangkap semuanya telah dihapus agar lalu lintas Anda tetap berada di terowongan. Beralih ke mode Lewati.";
+"VPN Only isn't available while GlobalProtect is connected. Its catch-all routes were removed so your traffic stays in the tunnel. Switch to Bypass mode." = "Hanya VPN tidak tersedia saat GlobalProtect terhubung. Rute penangkap semuanya telah dihapus agar lalu lintas Anda tetap berada di terowongan. Beralih ke mode Bypass.";
 "No network gateway was detected, so no routes could be applied." = "Tidak ada gerbang jaringan yang terdeteksi, sehingga tidak ada rute yang dapat diterapkan.";
 "VPN Only needs a connected VPN. Nothing is being routed through the VPN right now." = "Hanya VPN memerlukan VPN yang terhubung. Tidak ada yang dirutekan melalui VPN saat ini.";
 
@@ -459,9 +459,9 @@
 "VPN Bypass: no VPN detected, nothing is being routed" = "VPN Bypass: tidak ada VPN yang terdeteksi, tidak ada yang dirutekan";
 "VPN Bypass — VPN Only: %lld destinations use the VPN, everything else is direct" = "VPN Bypass — Hanya VPN: %lld tujuan menggunakan VPN, sisanya langsung";
 "VPN Bypass — Custom: %lld destinations routed by your rules" = "VPN Bypass — Kustom: %lld tujuan dirutekan oleh aturan Anda";
-"VPN Bypass — Bypass: %lld destinations skip the VPN, everything else is tunnelled" = "VPN Bypass — Lewati: %lld tujuan melewati VPN, sisanya melalui terowongan";
+"VPN Bypass — Bypass: %lld destinations skip the VPN, everything else is tunnelled" = "VPN Bypass — Bypass: %lld tujuan di luar VPN, sisanya melalui terowongan";
 "Refreshing routes…" = "Menyegarkan rute…";
-"Re-resolve DNS Now" = "Selesaikan Ulang DNS Sekarang";
+"Re-resolve DNS Now" = "Resolusi Ulang DNS Sekarang";
 "Remove All Routes…" = "Hapus Semua Rute…";
 "Remove Routes" = "Hapus Rute";
 "Routes In Use" = "Rute yang Digunakan";
@@ -472,7 +472,7 @@
 "until you refresh routes" = "hingga Anda menyegarkan rute";
 "Your %@ and %@" = "%@ dan %@ Anda";
 "Your %@" = "%@ Anda";
-"Everything this app sends around the VPN" = "Semua yang dikirim aplikasi ini melewati VPN";
+"Everything this app sends around the VPN" = "Semua yang dikirim aplikasi ini di luar VPN";
 "%@ will go through the VPN %@." = "%@ akan melalui VPN %@.";
 "VPN Only stops: all traffic follows your VPN's own routing %@." = "Hanya VPN berhenti: semua lalu lintas mengikuti perutean milik VPN Anda %@.";
 "Traffic your rules send direct or to a specific VPN will follow your VPN's own routing %@. Rules that use a proxy keep working." = "Lalu lintas yang dikirim aturan Anda secara langsung atau ke VPN tertentu akan mengikuti perutean milik VPN Anda %@. Aturan yang menggunakan proxy tetap berfungsi.";
@@ -501,7 +501,7 @@
 "Uses whichever VPN is active. Connect a second VPN to pin this route to a specific one." = "Menggunakan VPN mana pun yang aktif. Hubungkan VPN kedua untuk menyematkan rute ini ke VPN tertentu.";
 "Primary VPN (automatic)" = "VPN Utama (otomatis)";
 "e.g. Residential Proxy" = "mis. Proxy Residensial";
-"e.g. Home exit" = "mis. Keluar rumah";
+"e.g. Home exit" = "mis. Jalur keluar rumah";
 "e.g. Work VPN" = "mis. VPN Kantor";
 "e.g. Direct" = "mis. Langsung";
 "%@ · %@ — not connected" = "%@ · %@ — tidak terhubung";
@@ -574,17 +574,17 @@
 "Showing the top %lld. Search to find the rest." = "Menampilkan %lld teratas. Cari untuk menemukan sisanya.";
 "Add to the VPN Only list" = "Tambahkan ke daftar Hanya VPN";
 "Add a rule that sends it Direct" = "Tambahkan aturan untuk mengirimnya Langsung";
-"Add to the Bypass list" = "Tambahkan ke daftar Lewati";
+"Add to the Bypass list" = "Tambahkan ke daftar Bypass";
 "The privileged helper is not running." = "Pembantu berhak istimewa tidak berjalan.";
 "The privileged helper did not answer." = "Pembantu berhak istimewa tidak merespons.";
 "Off until you start watching. Then the helper reads only the DNS questions this Mac sends, never the answers or any other traffic. The list stays in memory and is cleared when you stop watching or quit." = "Nonaktif hingga Anda mulai memantau. Setelah itu, pembantu hanya membaca kueri DNS yang dikirim Mac ini, tidak pernah jawabannya atau lalu lintas lain. Daftar disimpan di memori dan dihapus saat Anda berhenti memantau atau keluar.";
 "%lld names since %@" = "%lld nama sejak %@";
-"Bypassed" = "Dilewati";
+"Bypassed" = "Di-bypass";
 "Via VPN" = "Melalui VPN";
-"On the Bypass list" = "Di daftar Lewati";
+"On the Bypass list" = "Di daftar Bypass";
 "On the VPN Only list" = "Di daftar Hanya VPN";
 "A rule on the Rules page sends it to this route" = "Aturan di halaman Aturan mengirimnya ke rute ini";
-"Add to Bypass" = "Tambahkan ke Lewati";
+"Add to Bypass" = "Tambahkan ke Bypass";
 "Add to VPN Only" = "Tambahkan ke Hanya VPN";
 "Send Direct" = "Kirim Langsung";
 "Create" = "Buat";
@@ -593,7 +593,7 @@
 "New Service" = "Layanan Baru";
 "This adds a custom service to the Services page, with %@ as its first domain. You can add more domains to it later." = "Ini menambahkan layanan kustom ke halaman Layanan, dengan %@ sebagai domain pertamanya. Anda dapat menambahkan domain lain nanti.";
 "Service name" = "Nama layanan";
-"Added %@ to %@. The service is off; turn it on from the Services page to bypass it." = "Menambahkan %@ ke %@. Layanan ini nonaktif; aktifkan dari halaman Layanan untuk melewatinya.";
+"Added %@ to %@. The service is off; turn it on from the Services page to bypass it." = "Menambahkan %@ ke %@. Layanan ini nonaktif; aktifkan dari halaman Layanan agar tidak melalui VPN.";
 "Made the service %@ with %@." = "Membuat layanan %@ dengan %@.";
 "Turn on %@" = "Aktifkan %@";
 "%@ is already in %@." = "%@ sudah ada di %@.";
@@ -603,7 +603,7 @@
 "The capture could not start." = "Perekaman tidak dapat dimulai.";
 
 /* ===== DNS Lookups add panel ===== */
-"%@ on the Services page lists this name and is off. Turn it on to bypass it." = "%@ di halaman Layanan mencantumkan nama ini dan dalam keadaan nonaktif. Aktifkan untuk melewatinya.";
+"%@ on the Services page lists this name and is off. Turn it on to bypass it." = "%@ di halaman Layanan mencantumkan nama ini dan dalam keadaan nonaktif. Aktifkan agar tidak melalui VPN.";
 "More ways to add %@" = "Cara lain untuk menambahkan %@";
 "What to Add" = "Yang Akan Ditambahkan";
 "A wildcard covers every name under it. The helper routes each one as it is looked up, so the Lookups page need not be watching." = "Wildcard mencakup setiap nama di bawahnya. Pembantu merutekan masing-masing saat dicari, sehingga halaman Pencarian DNS tidak perlu memantau.";
@@ -623,9 +623,9 @@
 "Remove from %@" = "Hapus dari %@";
 "Turn off %@" = "Nonaktifkan %@";
 "Removed %@ from %@." = "Menghapus %@ dari %@.";
-"Take it off the Bypass list" = "Keluarkan dari daftar Lewati";
+"Take it off the Bypass list" = "Keluarkan dari daftar Bypass";
 "Take it off the VPN Only list" = "Keluarkan dari daftar Hanya VPN";
-"Take %@ off the Bypass list. Names under it stop bypassing the VPN unless another entry lists them." = "Keluarkan %@ dari daftar Lewati. Nama di bawahnya tidak lagi melewati VPN kecuali entri lain mencantumkannya.";
+"Take %@ off the Bypass list. Names under it stop bypassing the VPN unless another entry lists them." = "Keluarkan %@ dari daftar Bypass. Nama di bawahnya kembali melalui VPN kecuali entri lain mencantumkannya.";
 "Take %@ off the VPN Only list. Names under it stop going through the VPN unless another entry lists them." = "Keluarkan %@ dari daftar Hanya VPN. Nama di bawahnya tidak lagi melalui VPN kecuali entri lain mencantumkannya.";
 "Take %@ out of the service %@" = "Keluarkan %@ dari layanan %@";
 "%@ comes with this name and cannot lose it. Turning %@ off stops bypassing all of its names." = "%@ sudah menyertakan nama ini dan tidak dapat menghapusnya. Menonaktifkan %@ akan menghentikan pengecualian semua namanya.";
@@ -640,7 +640,7 @@
 "catalogue.category.developer" = "Pengembang";
 "catalogue.category.ai" = "AI";
 "Browse catalogue…" = "Jelajahi katalog…";
-"A service skips the VPN while its switch is on." = "Layanan melewati VPN selama sakelarnya aktif.";
+"A service skips the VPN while its switch is on." = "Layanan tidak melalui VPN selama sakelarnya aktif.";
 "Your services" = "Layanan Anda";
 "%lld services, pick several at once" = "%lld layanan, pilih beberapa sekaligus";
 "No services yet" = "Belum ada layanan";
@@ -658,10 +658,10 @@
 "Some selected" = "Sebagian dipilih";
 "None selected" = "Tidak ada yang dipilih";
 "Already on" = "Sudah aktif";
-"Bypass services" = "Lewati layanan";
-"Bypass 1 service" = "Lewati 1 layanan";
-"Bypass %lld services" = "Lewati %lld layanan";
-"Added %@ to %@. The service is off; add it from Browse catalogue on the Services page to bypass it." = "Menambahkan %@ ke %@. Layanan ini nonaktif; tambahkan dari Jelajahi katalog di halaman Layanan untuk melewatinya.";
+"Bypass services" = "Bypass layanan";
+"Bypass 1 service" = "Bypass 1 layanan";
+"Bypass %lld services" = "Bypass %lld layanan";
+"Added %@ to %@. The service is off; add it from Browse catalogue on the Services page to bypass it." = "Menambahkan %@ ke %@. Layanan ini nonaktif; tambahkan dari Jelajahi katalog di halaman Layanan agar tidak melalui VPN.";
 "catalogue.category.government" = "Pemerintah";
 "catalogue.category.banks" = "Bank";
 "Starting…" = "Memulai…";
@@ -685,15 +685,15 @@
 "Went into %@" = "Masuk ke %@";
 "Went via %@, not %@" = "Melalui %@, bukan %@";
 "Check broken" = "Pemeriksaan bermasalah";
-"%@ did not resolve, so there is nothing to check." = "%@ tidak terselesaikan, sehingga tidak ada yang dapat diperiksa.";
+"%@ did not resolve, so there is nothing to check." = "%@ tidak dapat di-resolve, sehingga tidak ada yang dapat diperiksa.";
 "%@ is on your list, and its address %@ has a route." = "%@ ada di daftar Anda, dan alamatnya %@ memiliki rute.";
 "%@ uses %@, which has a route added for %@." = "%@ menggunakan %@, yang memiliki rute yang ditambahkan untuk %@.";
 "%@ is covered by %@, which adds its routes when it is looked up." = "%@ dicakup oleh %@, yang menambahkan rutenya saat dicari.";
-"%@ is listed under %@, but none of its addresses has a route now; Re-resolve DNS adds them." = "%@ tercantum di bawah %@, tetapi belum ada alamatnya yang memiliki rute sekarang; Selesaikan Ulang DNS akan menambahkannya.";
+"%@ is listed under %@, but none of its addresses has a route now; Re-resolve DNS adds them." = "%@ tercantum di bawah %@, tetapi belum ada alamatnya yang memiliki rute sekarang; Resolusi Ulang DNS akan menambahkannya.";
 "%@ matches rule %lld, %@ %@, which sends it to %@." = "%@ cocok dengan aturan %lld, %@ %@, yang mengirimnya ke %@.";
 "%@ matches no rule, so it takes the default route, %@." = "%@ tidak cocok dengan aturan mana pun, sehingga menggunakan rute default, %@.";
 "%@ is not on your list, so it follows the VPN." = "%@ tidak ada di daftar Anda, sehingga mengikuti VPN.";
-"%@ is not on your list, so it goes around the VPN." = "%@ tidak ada di daftar Anda, sehingga melewati VPN.";
+"%@ is not on your list, so it goes around the VPN." = "%@ tidak ada di daftar Anda, sehingga tidak melalui VPN.";
 "%@ matches no rule, so it follows the system's own routing." = "%@ tidak cocok dengan aturan mana pun, sehingga mengikuti perutean sistem.";
 "%@ matches no rule, so it takes the default route, %@, which leaves it to the system's own routing." = "%@ tidak cocok dengan aturan mana pun, sehingga menggunakan rute default, %@, yang menyerahkannya ke perutean sistem.";
 "%@ is not on your list, so it follows the system's own routing." = "%@ tidak ada di daftar Anda, sehingga mengikuti perutean sistem.";
@@ -704,12 +704,12 @@
 "The check saw it leave through %@, and it answered on port 443." = "Pemeriksaan melihatnya keluar melalui %@, dan merespons di port 443.";
 "The check saw it leave through %@, but nothing answered on port 443." = "Pemeriksaan melihatnya keluar melalui %@, tetapi tidak ada respons di port 443.";
 "But the check saw it leave through %@, not through %@." = "Namun pemeriksaan melihatnya keluar melalui %@, bukan melalui %@.";
-"But the check saw it leave through %@, a tunnel, not around the VPN." = "Namun pemeriksaan melihatnya keluar melalui %@, sebuah terowongan, bukan melewati VPN.";
+"But the check saw it leave through %@, a tunnel, not around the VPN." = "Namun pemeriksaan melihatnya keluar melalui %@, sebuah terowongan, bukan di luar VPN.";
 "The routing table named no interface for it." = "Tabel perutean tidak mencantumkan antarmuka untuknya.";
 "The check is broken: an address the app does not route also left through %@, so it cannot tell the two ways apart." = "Pemeriksaan bermasalah: alamat yang tidak dirutekan aplikasi juga keluar melalui %@, sehingga tidak dapat membedakan kedua jalur.";
 "A proxy or an exit node carries it, which the routing table does not decide, so the path was not checked." = "Proxy atau node keluar yang membawanya, yang tidak ditentukan oleh tabel perutean, sehingga jalurnya tidak diperiksa.";
 "The VPN is not connected, so it leaves through %@ like everything else." = "VPN tidak terhubung, sehingga keluar melalui %@ seperti yang lainnya.";
-"%@ is on your list, but none of its addresses has a route now; Re-resolve DNS adds them." = "%@ ada di daftar Anda, tetapi belum ada alamatnya yang memiliki rute sekarang; Selesaikan Ulang DNS akan menambahkannya.";
+"%@ is on your list, but none of its addresses has a route now; Re-resolve DNS adds them." = "%@ ada di daftar Anda, tetapi belum ada alamatnya yang memiliki rute sekarang; Resolusi Ulang DNS akan menambahkannya.";
 
 /* Shortcuts actions */
 "via Shortcuts" = "melalui Shortcuts";
@@ -723,7 +723,7 @@
 "Nothing came from Shortcuts." = "Tidak ada yang berasal dari Shortcuts.";
 "Nothing from Shortcuts matches this filter." = "Tidak ada entri dari Shortcuts yang cocok dengan filter ini.";
 "The mode is now %@." = "Mode sekarang %@.";
-"Added %@ to the Bypass list." = "Menambahkan %@ ke daftar Lewati.";
+"Added %@ to the Bypass list." = "Menambahkan %@ ke daftar Bypass.";
 "Added %@ to the VPN Only list." = "Menambahkan %@ ke daftar Hanya VPN.";
 "%@ is on." = "%@ aktif.";
 "%@ is off." = "%@ nonaktif.";
@@ -731,16 +731,16 @@
 "%@ mode. The helper is not ready, so nothing is routed." = "Mode %@. Pembantu belum siap, sehingga tidak ada yang dirutekan.";
 "%@ mode. The VPN is not connected." = "Mode %@. VPN tidak terhubung.";
 "%@ mode. Nothing is routed yet." = "Mode %@. Belum ada yang dirutekan.";
-"%@ mode. The VPN's kill switch sends all traffic through it, so nothing skips it." = "Mode %@. Kill switch VPN mengirim semua lalu lintas melaluinya, sehingga tidak ada yang melewatinya.";
+"%@ mode. The VPN's kill switch sends all traffic through it, so nothing skips it." = "Mode %@. Kill switch VPN mengirim semua lalu lintas melaluinya, tanpa pengecualian.";
 "VPN Bypass is still starting. Run the shortcut again in a moment." = "VPN Bypass masih memulai. Jalankan pintasan lagi sebentar lagi.";
 "VPN Bypass could not read its configuration file, so it saves no changes. Repair it or import a saved configuration in Settings." = "VPN Bypass tidak dapat membaca file konfigurasinya, sehingga tidak menyimpan perubahan. Perbaiki file atau impor konfigurasi tersimpan di Pengaturan.";
 "%@ mode. The VPN's own routes win over this app's, so routes set here have no effect." = "Mode %@. Rute milik VPN sendiri mengalahkan rute aplikasi ini, sehingga rute yang diatur di sini tidak berpengaruh.";
 "%@ mode. The VPN's kill switch sends all traffic through it except local-network addresses." = "Mode %@. Kill switch VPN mengirim semua lalu lintas melaluinya kecuali alamat jaringan lokal.";
 "%@ mode. Routed addresses: %lld" = "Mode %@. Alamat dirutekan: %lld";
 "Set Routing Mode" = "Atur Mode Perutean";
-"Switches VPN Bypass to Bypass, VPN Only or Custom, as vpnb mode does." = "Mengalihkan VPN Bypass ke Lewati, Hanya VPN, atau Kustom, seperti perintah vpnb mode.";
+"Switches VPN Bypass to Bypass, VPN Only or Custom, as vpnb mode does." = "Mengalihkan VPN Bypass ke Bypass, Hanya VPN, atau Kustom, seperti perintah vpnb mode.";
 "Add Domain" = "Tambah Domain";
-"Adds a domain to the Bypass list or the VPN Only list, as vpnb domain add does." = "Menambahkan domain ke daftar Lewati atau daftar Hanya VPN, seperti perintah vpnb domain add.";
+"Adds a domain to the Bypass list or the VPN Only list, as vpnb domain add does." = "Menambahkan domain ke daftar Bypass atau daftar Hanya VPN, seperti perintah vpnb domain add.";
 "List" = "Daftar";
 "Domain list" = "Daftar domain";
 "Turn Service On or Off" = "Aktifkan atau Nonaktifkan Layanan";
@@ -779,7 +779,7 @@
 "DNS again in %@" = "DNS lagi dalam %@";
 "DNS again now" = "DNS lagi sekarang";
 "%@, %lld failed" = "%@, %lld gagal";
-"Your list skips the VPN once one connects." = "Daftar Anda melewati VPN setelah terhubung.";
+"Your list skips the VPN once one connects." = "Daftar Anda tidak melalui VPN setelah VPN terhubung.";
 "Your list goes through the VPN once one connects." = "Daftar Anda melalui VPN setelah terhubung.";
 "Your rules apply once a VPN connects." = "Aturan Anda diterapkan setelah VPN terhubung.";
 "Kept for when it reconnects" = "Dipertahankan untuk saat tersambung kembali";
@@ -791,7 +791,7 @@
 "no answer from DNS" = "tidak ada respons dari DNS";
 "the helper is not running" = "pembantu tidak berjalan";
 "Not routed" = "Tidak dirutekan";
-"Did not resolve" = "Tidak terselesaikan";
+"Did not resolve" = "Tidak dapat di-resolve";
 "Not removed" = "Tidak dihapus";
 "%@: %@" = "%@: %@";
 "%@, for %@: %@" = "%@, untuk %@: %@";
@@ -809,8 +809,8 @@
 "Routing" = "Perutean";
 "Insight" = "Wawasan";
 "App" = "Aplikasi";
-"Domains apply in Bypass and VPN Only modes. You are in %@." = "Domain berlaku di mode Lewati dan Hanya VPN. Anda berada di %@.";
-"Services apply in Bypass mode. You are in %@." = "Layanan berlaku di mode Lewati. Anda berada di %@.";
+"Domains apply in Bypass and VPN Only modes. You are in %@." = "Domain berlaku di mode Bypass dan Hanya VPN. Anda berada di %@.";
+"Services apply in Bypass mode. You are in %@." = "Layanan berlaku di mode Bypass. Anda berada di %@.";
 "Rules apply in Custom mode. You are in %@." = "Aturan berlaku di mode Kustom. Anda berada di %@.";
 "Routes apply in Custom mode. You are in %@." = "Rute berlaku di mode Kustom. Anda berada di %@.";
 "Switch…" = "Beralih…";
@@ -823,26 +823,26 @@
 "Show %@ in Settings" = "Tampilkan %@ di Pengaturan";
 "Copy the Addresses of %@" = "Salin Alamat %@";
 "Add a Site" = "Tambah Situs";
-"Add a site to bypass…" = "Tambahkan situs untuk dilewati…";
+"Add a site to bypass…" = "Tambahkan situs untuk di-bypass…";
 "Add a site for the VPN…" = "Tambahkan situs untuk VPN…";
 "The menu bar icon is not visible. It may be switched off in System Settings, or hidden by the notch." = "Ikon bilah menu tidak terlihat. Mungkin dinonaktifkan di Pengaturan Sistem, atau tersembunyi oleh notch.";
 "Open Menu Bar Settings…" = "Buka Pengaturan Bilah Menu…";
 
 /* Domains page on the shared components */
 "VPN Only list · used in VPN Only mode" = "Daftar Hanya VPN · digunakan di mode Hanya VPN";
-"Bypass list · used in Bypass mode" = "Daftar Lewati · digunakan di mode Lewati";
+"Bypass list · used in Bypass mode" = "Daftar Bypass · digunakan di mode Bypass";
 "Add a domain, *.wildcard or IP range…" = "Tambahkan domain, *.wildcard, atau rentang IP…";
 "Add a domain or *.wildcard…" = "Tambahkan domain atau *.wildcard…";
 "learned as you browse" = "dipelajari saat Anda menjelajah";
 "IP range" = "Rentang IP";
 "addresses" = "alamat";
-"Hasn't resolved since %@" = "Belum terselesaikan sejak %@";
-"Not resolving · %lld" = "Tidak terselesaikan · %lld";
-"Show only the domains that have stopped resolving" = "Tampilkan hanya domain yang berhenti terselesaikan";
+"Hasn't resolved since %@" = "Belum dapat di-resolve sejak %@";
+"Not resolving · %lld" = "Tidak dapat di-resolve · %lld";
+"Show only the domains that have stopped resolving" = "Tampilkan hanya domain yang berhenti dapat di-resolve";
 
 /* Pause (flow fix 2) */
 "Pause or Resume" = "Jeda atau Lanjutkan";
-"Will skip the VPN again" = "Akan melewati VPN lagi";
+"Will skip the VPN again" = "Akan kembali di luar VPN";
 "Will go through the VPN again" = "Akan melalui VPN lagi";
 "Will be routed by your rules again" = "Akan dirutekan oleh aturan Anda lagi";
 "Resume" = "Lanjutkan";
@@ -904,7 +904,7 @@
 "Allow…" = "Izinkan…";
 "macOS asks once whether VPN Bypass may read the address of the front tab in %@." = "macOS akan meminta izin sekali apakah VPN Bypass boleh membaca alamat tab terdepan di %@.";
 "Allow Reading the Front Tab in %@" = "Izinkan Membaca Tab Terdepan di %@";
-"Add %@ to Bypass" = "Tambahkan %@ ke Lewati";
+"Add %@ to Bypass" = "Tambahkan %@ ke Bypass";
 "Add %@ to VPN Only" = "Tambahkan %@ ke Hanya VPN";
 "Send %@ Direct" = "Kirim %@ Langsung";
 "%@ access is off" = "Akses %@ nonaktif";
@@ -912,7 +912,7 @@
 "Open Automation Settings for %@" = "Buka Pengaturan Otomatisasi untuk %@";
 "Switch on %@ under VPN Bypass in Privacy & Security > Automation, so the app can read the front tab." = "Aktifkan %@ di bawah VPN Bypass pada Privasi & Keamanan > Otomatisasi agar aplikasi dapat membaca tab terdepan.";
 
-"Shared CDN address (%@): other sites on it bypass the VPN too" = "Alamat CDN bersama (%@): situs lain di alamat ini juga melewati VPN";
+"Shared CDN address (%@): other sites on it bypass the VPN too" = "Alamat CDN bersama (%@): situs lain di alamat ini juga tidak melalui VPN";
 "Shared CDN address (%@): other sites on it use the VPN too" = "Alamat CDN bersama (%@): situs lain di alamat ini juga menggunakan VPN";
 
 /* ===== General and About (6.0) ===== */
@@ -1041,7 +1041,7 @@
 "Routing is paused until the helper is ready, so %@ follows the VPN until then." = "Perutean dijeda hingga pembantu siap, sehingga %@ mengikuti VPN hingga saat itu.";
 
 /* The mode control and the page header's search */
-"Your list skips the VPN." = "Daftar Anda melewati VPN.";
+"Your list skips the VPN." = "Daftar Anda tidak melalui VPN.";
 "Only your list uses the VPN." = "Hanya daftar Anda yang menggunakan VPN.";
 "Your rules pick each route." = "Aturan Anda menentukan setiap rute.";
 "Search %@" = "Cari %@";
@@ -1057,7 +1057,7 @@
 "What the app did, and why." = "Apa yang dilakukan aplikasi, dan alasannya.";
 "The version, updates and where to get help." = "Versi, pembaruan, dan tempat mendapatkan bantuan.";
 "Only the domains on this list use the VPN." = "Hanya domain di daftar ini yang menggunakan VPN.";
-"The domains on this list skip the VPN." = "Domain di daftar ini melewati VPN.";
+"The domains on this list skip the VPN." = "Domain di daftar ini tidak melalui VPN.";
 "Hide search-domain retries" = "Sembunyikan percobaan ulang search-domain";
 "Show 1 search-domain retry" = "Tampilkan 1 percobaan ulang search-domain";
 "Show %lld search-domain retries" = "Tampilkan %lld percobaan ulang search-domain";
@@ -1088,7 +1088,7 @@
 "Blocked: a profile installed by this Mac's administrator does not allow it." = "Diblokir: profil yang dipasang oleh administrator Mac ini tidak mengizinkannya.";
 "Blocked: macOS runs it only when VPN Bypass is in the Applications folder." = "Diblokir: macOS hanya menjalankannya jika VPN Bypass berada di folder Aplikasi.";
 "macOS finishes turning it on after you restart the Mac." = "macOS akan menyelesaikan pengaktifannya setelah Anda memulai ulang Mac.";
-"On. Apps in your rules go around the VPN." = "Aktif. Aplikasi dalam aturan Anda melewati VPN.";
+"On. Apps in your rules go around the VPN." = "Aktif. Aplikasi dalam aturan Anda tidak melalui VPN.";
 "Paused with your routes. Listed apps use the VPN until you resume." = "Dijeda bersama rute Anda. Aplikasi yang tercantum menggunakan VPN hingga Anda melanjutkan.";
 "Standing down: the VPN sends every connection into its tunnel, so listed apps use the VPN." = "Nonaktif sementara: VPN mengirim setiap koneksi ke terowongannya, sehingga aplikasi yang tercantum menggunakan VPN.";
 "Not used in VPN Only mode." = "Tidak digunakan di mode Hanya VPN.";
@@ -1101,8 +1101,8 @@
 "Use per-app routing" = "Gunakan perutean per aplikasi";
 "Per-app routing" = "Perutean per aplikasi";
 "Turning it on asks twice: first allow the extension in System Settings > General > Login Items & Extensions > Network Extensions (with your password), then allow VPN Bypass to add a proxy configuration. If you say no, nothing else changes. Turning it on or off resets the open connections of the apps you named." = "Mengaktifkannya akan meminta dua kali: pertama izinkan ekstensi di Pengaturan Sistem > Umum > Item Masuk & Ekstensi > Ekstensi Jaringan (dengan kata sandi Anda), lalu izinkan VPN Bypass menambahkan konfigurasi proxy. Jika Anda menolak, tidak ada hal lain yang berubah. Mengaktifkan atau menonaktifkannya akan mengatur ulang koneksi terbuka dari aplikasi yang Anda tentukan.";
-"Pause stands it down too, but new connections still pass through the extension; only turning it off takes it out of the way." = "Jeda juga menonaktifkannya sementara, tetapi koneksi baru tetap melewati ekstensi; hanya menonaktifkannya yang benar-benar melepasnya.";
-"%lld connections went around the VPN since the extension started." = "%lld koneksi melewati VPN sejak ekstensi dimulai.";
+"Pause stands it down too, but new connections still pass through the extension; only turning it off takes it out of the way." = "Jeda juga menonaktifkannya sementara, tetapi koneksi baru tetap melalui ekstensi; hanya menonaktifkannya yang benar-benar melepasnya.";
+"%lld connections went around the VPN since the extension started." = "%lld koneksi tidak melalui VPN sejak ekstensi dimulai.";
 "%lld came bound to a network interface, which per-app routing cannot serve." = "%lld terikat ke antarmuka jaringan, yang tidak dapat ditangani oleh perutean per aplikasi.";
 "An update of the extension is waiting for approval in System Settings." = "Pembaruan ekstensi menunggu persetujuan di Pengaturan Sistem.";
 "Open System Settings" = "Buka Pengaturan Sistem";
@@ -1115,7 +1115,7 @@
 "The extension is removed from this Mac." = "Ekstensi telah dihapus dari Mac ini.";
 "macOS removes the extension when you restart the Mac." = "macOS akan menghapus ekstensi saat Anda memulai ulang Mac.";
 "The extension could not be removed. Try again, or see Troubleshooting for the manual steps." = "Ekstensi tidak dapat dihapus. Coba lagi, atau lihat Pemecahan Masalah untuk langkah manual.";
-"Served by per-app routing: %lld connections went around the VPN." = "Dilayani oleh perutean per aplikasi: %lld koneksi melewati VPN.";
+"Served by per-app routing: %lld connections went around the VPN." = "Dilayani oleh perutean per aplikasi: %lld koneksi tidak melalui VPN.";
 "Inactive: per-app routing is off (Settings > General)." = "Tidak aktif: perutean per aplikasi nonaktif (Pengaturan > Umum).";
 "Inactive: per-app routing is waiting for your approval in System Settings." = "Tidak aktif: perutean per aplikasi menunggu persetujuan Anda di Pengaturan Sistem.";
 "Inactive: per-app routing is blocked on this Mac (Settings > General says why)." = "Tidak aktif: perutean per aplikasi diblokir di Mac ini (lihat alasannya di Pengaturan > Umum).";
@@ -1129,21 +1129,21 @@
 "Rules for apps (%@) change nothing now: per-app routing serves only rules whose route is Direct and turned on." = "Aturan untuk aplikasi (%@) tidak mengubah apa pun saat ini: perutean per aplikasi hanya menangani aturan dengan rute Langsung yang aktif.";
 
 /* Bypass mode's Apps list */
-"Apps on the Apps list (Bypass mode), or named in a rule with the Direct route (Custom mode), skip the VPN for their TCP connections to public IPv4 addresses. Everything else keeps its normal route, which may be the VPN: IPv6, connections an app binds to a network interface itself, local and private addresses, and the VPN client's own traffic. Domain, service and IP rules keep working as before, for every app." = "Aplikasi di daftar Aplikasi (mode Lewati), atau yang disebutkan dalam aturan dengan rute Langsung (mode Kustom), melewati VPN untuk koneksi TCP ke alamat IPv4 publik. Semua yang lain tetap menggunakan rute normalnya, yang mungkin melalui VPN: IPv6, koneksi yang diikat sendiri oleh aplikasi ke antarmuka jaringan, alamat lokal dan privat, serta lalu lintas klien VPN itu sendiri. Aturan domain, layanan, dan IP tetap berfungsi seperti sebelumnya untuk setiap aplikasi.";
-"It does not run in VPN Only mode. In Bypass mode it serves the Apps list, in Custom mode the rules for apps." = "Tidak berjalan di mode Hanya VPN. Di mode Lewati menangani daftar Aplikasi, di mode Kustom menangani aturan untuk aplikasi.";
-"Inactive: the Apps list works in Bypass mode." = "Tidak aktif: daftar Aplikasi berfungsi di mode Lewati.";
+"Apps on the Apps list (Bypass mode), or named in a rule with the Direct route (Custom mode), skip the VPN for their TCP connections to public IPv4 addresses. Everything else keeps its normal route, which may be the VPN: IPv6, connections an app binds to a network interface itself, local and private addresses, and the VPN client's own traffic. Domain, service and IP rules keep working as before, for every app." = "Aplikasi di daftar Aplikasi (mode Bypass), atau yang disebutkan dalam aturan dengan rute Langsung (mode Kustom), tidak melalui VPN untuk koneksi TCP ke alamat IPv4 publik. Semua yang lain tetap menggunakan rute normalnya, yang mungkin melalui VPN: IPv6, koneksi yang diikat sendiri oleh aplikasi ke antarmuka jaringan, alamat lokal dan privat, serta lalu lintas klien VPN itu sendiri. Aturan domain, layanan, dan IP tetap berfungsi seperti sebelumnya untuk setiap aplikasi.";
+"It does not run in VPN Only mode. In Bypass mode it serves the Apps list, in Custom mode the rules for apps." = "Tidak berjalan di mode Hanya VPN. Di mode Bypass menangani daftar Aplikasi, di mode Kustom menangani aturan untuk aplikasi.";
+"Inactive: the Apps list works in Bypass mode." = "Tidak aktif: daftar Aplikasi berfungsi di mode Bypass.";
 "%@ is already on the list." = "%@ sudah ada di daftar.";
 "VPN Bypass itself always keeps its normal route." = "VPN Bypass sendiri selalu menggunakan rute normalnya.";
 "%@ is a VPN or network security app, so it keeps its own route." = "%@ adalah aplikasi VPN atau keamanan jaringan, sehingga tetap menggunakan rutenya sendiri.";
 "The code signature of %@ could not be read, so per-app routing could not tell its connections apart." = "Tanda tangan kode %@ tidak dapat dibaca, sehingga perutean per aplikasi tidak dapat membedakan koneksinya.";
 "Apps" = "Aplikasi";
-"The Apps list applies in Bypass mode. You are in %@." = "Daftar Aplikasi berlaku di mode Lewati. Anda berada di %@.";
-"The apps on this list skip the VPN, through per-app routing." = "Aplikasi di daftar ini melewati VPN melalui perutean per aplikasi.";
-"Per-app routing is off, so the apps on this list still use the VPN. Turn it on in General to let them skip it." = "Perutean per aplikasi nonaktif, sehingga aplikasi di daftar ini masih menggunakan VPN. Aktifkan di Umum agar aplikasi tersebut melewatinya.";
+"The Apps list applies in Bypass mode. You are in %@." = "Daftar Aplikasi berlaku di mode Bypass. Anda berada di %@.";
+"The apps on this list skip the VPN, through per-app routing." = "Aplikasi di daftar ini tidak melalui VPN, berkat perutean per aplikasi.";
+"Per-app routing is off, so the apps on this list still use the VPN. Turn it on in General to let them skip it." = "Perutean per aplikasi nonaktif, sehingga aplikasi di daftar ini masih menggunakan VPN. Aktifkan di Umum agar aplikasi tersebut tidak melalui VPN.";
 "Until per-app routing is active, the apps on this list use the VPN." = "Hingga perutean per aplikasi aktif, aplikasi di daftar ini menggunakan VPN.";
 "Apps list" = "Daftar Aplikasi";
 "No apps yet" = "Belum ada aplikasi";
-"Add an app to let it skip the VPN." = "Tambahkan aplikasi agar dapat melewati VPN.";
+"Add an app to let it skip the VPN." = "Tambahkan aplikasi agar tidak melalui VPN.";
 "Add App…" = "Tambah Aplikasi…";
 "Per-App Routing Settings…" = "Pengaturan Perutean Per Aplikasi…";
 "Open the per-app routing settings in General" = "Buka pengaturan perutean per aplikasi di Umum";
@@ -1153,7 +1153,7 @@
 "No app matches." = "Tidak ada aplikasi yang cocok.";
 "Running" = "Berjalan";
 "Applications" = "Aplikasi";
-"1 app skips the VPN." = "1 aplikasi melewati VPN.";
+"1 app skips the VPN." = "1 aplikasi tidak melalui VPN.";
 "1 app" = "1 aplikasi";
 "%lld apps" = "%lld aplikasi";
 "Inactive: rules for apps work in Custom mode." = "Tidak aktif: aturan untuk aplikasi berfungsi di mode Kustom.";
@@ -1236,7 +1236,7 @@
 "Rules that send names here get no answer for them, so nothing connects: ads, trackers. It works through the Mac's own DNS, so an app that brings its own, such as a browser with secure DNS, is not blocked." = "Aturan yang mengirim nama ke sini tidak mendapat jawaban, sehingga tidak ada yang terhubung: iklan, pelacak. Ini bekerja melalui DNS Mac sendiri, sehingga aplikasi yang membawa DNS sendiri, seperti browser dengan DNS aman, tidak diblokir.";
 "Block" = "Blokir";
 "Its route comes from a newer version of VPN Bypass and carries no traffic here." = "Rutenya berasal dari versi VPN Bypass yang lebih baru dan tidak membawa lalu lintas di sini.";
-"Names are not resolved" = "Nama tidak diselesaikan";
+"Names are not resolved" = "Nama tidak di-resolve";
 "This route comes from a newer version of VPN Bypass. It is kept as it is and carries no traffic here." = "Rute ini berasal dari versi VPN Bypass yang lebih baru. Rute dipertahankan apa adanya dan tidak membawa lalu lintas di sini.";
 "Unknown" = "Tidak dikenal";
 "Written by a newer version of VPN Bypass. Kept as it is; it matches nothing here." = "Ditulis oleh versi VPN Bypass yang lebih baru. Dipertahankan apa adanya; tidak cocok dengan apa pun di sini.";
@@ -1253,11 +1253,11 @@
 "IPv4 only; IPv6 is not routed or blocked." = "Hanya IPv4; IPv6 tidak dirutekan atau diblokir.";
 "Could not download the checksum its source publishes." = "Tidak dapat mengunduh checksum yang dipublikasikan sumbernya.";
 "Not checked: its source publishes no checksum." = "Tidak diperiksa: sumbernya tidak mempublikasikan checksum.";
-"1 range, %lld left out" = "1 rentang, %lld dilewati";
-"%lld ranges, %lld left out" = "%lld rentang, %lld dilewati";
-"Left out: all rules together would pass the limit of %lld wildcards (this one adds %lld)." = "Dilewati: semua aturan bersama-sama akan melampaui batas %lld wildcard (yang ini menambahkan %lld).";
-"Wildcards left out: %lld. Earlier rules take more than %lld names under each." = "Wildcard dilewati: %lld. Aturan sebelumnya menggunakan lebih dari %lld nama di bawah masing-masing.";
-"Left out: all Country rules together would pass the limit of %lld ranges (this one adds %lld)." = "Dilewati: semua aturan Negara bersama-sama akan melampaui batas %lld rentang (yang ini menambahkan %lld).";
+"1 range, %lld left out" = "1 rentang, %lld tidak disertakan";
+"%lld ranges, %lld left out" = "%lld rentang, %lld tidak disertakan";
+"Left out: all rules together would pass the limit of %lld wildcards (this one adds %lld)." = "Tidak disertakan: semua aturan bersama-sama akan melampaui batas %lld wildcard (yang ini menambahkan %lld).";
+"Wildcards left out: %lld. Earlier rules take more than %lld names under each." = "Wildcard tidak disertakan: %lld. Aturan sebelumnya menggunakan lebih dari %lld nama di bawah masing-masing.";
+"Left out: all Country rules together would pass the limit of %lld ranges (this one adds %lld)." = "Tidak disertakan: semua aturan Negara bersama-sama akan melampaui batas %lld rentang (yang ini menambahkan %lld).";
 "The server sent a web page, not a list." = "Server mengirim halaman web, bukan daftar.";
 "This is not a hosts file." = "Ini bukan file hosts.";
 "The server answered HTTP %lld, not the list." = "Server merespons HTTP %lld, bukan daftar.";
@@ -1288,7 +1288,7 @@
 "Last try failed: %@" = "Percobaan terakhir gagal: %@";
 "StevenBlack's unified hosts list" = "Daftar hosts terpadu StevenBlack";
 "A list blocks exactly the names in it, not their subdomains." = "Daftar hanya memblokir nama persis di dalamnya, bukan subdomainnya.";
-"A browser that uses its own secure DNS may skip it." = "Browser yang menggunakan DNS amannya sendiri dapat melewatinya.";
+"A browser that uses its own secure DNS may skip it." = "Browser yang menggunakan DNS amannya sendiri dapat tidak melaluinya.";
 "Each time a list or a pinned address changes, every lookup on this Mac waits a few seconds." = "Setiap kali daftar atau alamat yang disematkan berubah, setiap pencarian DNS di Mac ini menunggu beberapa detik.";
 "The blocks stay while VPN Bypass is closed, until the Mac restarts; they come back when it opens." = "Pemblokiran tetap aktif saat VPN Bypass ditutup hingga Mac dimulai ulang; pemblokiran kembali saat aplikasi dibuka.";
 "To unblock a name, add a rule for it above the list." = "Untuk membuka blokir suatu nama, tambahkan aturan untuknya di atas daftar.";

@@ -524,7 +524,7 @@
 "Always there" = "Завжди доступні";
 "Whatever tunnel is up, detected automatically" = "Будь-який активний тунель, визначається автоматично";
 "Your routes" = "Ваші маршрути";
-"%@ copy" = "%@ копія";
+"%@ copy" = "%@ (копія)";
 "Duplicate %@" = "Дублювати %@";
 "More actions for %@" = "Більше дій для %@";
 "Copied the proxy URL for %@. Paste it into an app's proxy setting. A browser asks you to sign in: the user is vpnb, the password is the part between vpnb: and @ in the URL." = "URL проксі для %@ скопійовано. Вставте його в параметри проксі програми. Браузер попросить увійти: користувач — vpnb, пароль — частина між vpnb: та @ в URL.";
@@ -586,7 +586,7 @@
 "A rule on the Rules page sends it to this route" = "Правило на сторінці «Правила» спрямовує це в цей маршрут";
 "Add to Bypass" = "Додати до обходу";
 "Add to VPN Only" = "Додати до «Лише VPN»";
-"Send Direct" = "Надіслати напряму";
+"Send Direct" = "Спрямувати напряму";
 "Create" = "Створити";
 "In the service %@" = "У сервісі %@";
 "New Service…" = "Новий сервіс…";
@@ -779,8 +779,8 @@
 "DNS again in %@" = "Повторний DNS через %@";
 "DNS again now" = "Повторний DNS зараз";
 "%@, %lld failed" = "%@, не вдалося: %lld";
-"Your list skips the VPN once one connects." = "Ваш список піде в обхід VPN щойно він підʼєднається.";
-"Your list goes through the VPN once one connects." = "Ваш список піде через VPN щойно він підʼєднається.";
+"Your list skips the VPN once one connects." = "Ваш список піде в обхід VPN, щойно підʼєднається VPN.";
+"Your list goes through the VPN once one connects." = "Ваш список піде через VPN, щойно підʼєднається VPN.";
 "Your rules apply once a VPN connects." = "Ваші правила застосуються щойно підʼєднається VPN.";
 "Kept for when it reconnects" = "Збережено до повторного підʼєднання";
 "Still routed" = "Досі маршрутизується";
@@ -1267,7 +1267,7 @@
 /* ===== Hosts lists on the Block route ===== */
 "The helper is not running." = "Помічник не запущено.";
 "The helper did not answer." = "Помічник не відповів.";
-"A pinned name that a list blocks could not be unpinned." = "Не вдалося відкріпити закріплене імʼя, яке блокує список.";
+"A pinned name that a list blocks could not be unpinned." = "Не вдалося відкріпити закріплене імʼя, яке блокується списком.";
 "It holds %lld names, over the limit of %lld." = "Містить %lld імен, що перевищує обмеження в %lld.";
 "Its %lld names would take all lists past the limit of %lld." = "Його %lld імен призвели б до перевищення загального обмеження для всіх списків (%lld).";
 "Off." = "Вимкнено.";

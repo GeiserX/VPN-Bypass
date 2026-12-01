@@ -918,7 +918,7 @@
 /* ===== General and About (6.0) ===== */
 "Website" = "Веб-сайт";
 "Report a problem…" = "Сообщить о проблеме…";
-"Copies a diagnostics bundle with no names in it and opens a new issue" = "Копирует диагностику без личных имён и открывает новую задачу";
+"Copies a diagnostics bundle with no names in it and opens a new issue" = "Копирует диагностику без доменных имён и открывает новую задачу";
 "Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "Диагностика без имён скопирована. Если поле Logs в задаче пустое, вставьте её туда.";
 "Support the project" = "Поддержать проект";
 "Four ways to give, in one menu" = "Четыре способа поддержать в одном меню";
@@ -1013,8 +1013,8 @@
 "%lld lookups" = "Запросов: %lld";
 "1 name" = "1 имя";
 "%lld names" = "Имён: %lld";
-"Copy %@" = "Дублировать %@";
-"Duplicated %@ as %@." = "Профиль «%1$@» дублирован как «%2$@».";
+"Copy %@" = "Скопировать %@";
+"Duplicated %@ as %@." = "Маршрут «%1$@» скопирован как «%2$@».";
 "Rename %@" = "Переименовать %@";
 "Profile: %@" = "Профиль: %@";
 "Profile" = "Профиль";
@@ -1023,7 +1023,7 @@
 "Only the name changes. Its networks, mode and lists stay." = "Изменится только название. Сети, режим и списки сохранятся.";
 "The network profile in use. Profiles are on the General page." = "Текущий сетевой профиль. Профили находятся на странице «Основные».";
 "Read the DNS lookups this Mac sends, and list the names" = "Считывать DNS-запросы, отправляемые этим Mac, и показывать список имён";
-"The VPN is back. Resumes when the helper is ready." = "VPN снова подключён. Работа возобновится, когда вспомогательная служба будет готова.";
+"The VPN is back. Resumes when the helper is ready." = "VPN снова подключён. Работа возобновится, когда помощник будет готов.";
 "Shared CDN address (%@): other sites on it share this route" = "Общий адрес CDN (%@): другие сайты на нём используют этот же маршрут";
 "VPN Bypass could not restart itself (%@). Quit it and open it again to use the new language." = "VPN Bypass не удалось перезапуститься (%@). Завершите и откройте приложение снова, чтобы применить новый язык.";
 "Restart Failed" = "Не удалось перезапустить";
@@ -1038,7 +1038,7 @@
 "Routing is paused until %@." = "Маршрутизация приостановлена до %@.";
 "Routing is paused until the VPN reconnects." = "Маршрутизация приостановлена до переподключения VPN.";
 "Routing is paused until you resume." = "Маршрутизация приостановлена до возобновления вручную.";
-"Routing is paused until the helper is ready, so %@ follows the VPN until then." = "Маршрутизация приостановлена до готовности вспомогательной службы, поэтому до этого времени %@ использует VPN.";
+"Routing is paused until the helper is ready, so %@ follows the VPN until then." = "Маршрутизация приостановлена до готовности помощника, поэтому до этого времени %@ использует VPN.";
 
 /* The mode control and the page header's search */
 "Your list skips the VPN." = "Ваш список идёт в обход VPN.";
@@ -1234,7 +1234,7 @@
 "Country list last synced %@ (%@)." = "Список стран последний раз синхронизировался %@ (%@).";
 "Site list last synced %@ (%@)." = "Список сайтов последний раз синхронизировался %@ (%@).";
 "Rules that send names here get no answer for them, so nothing connects: ads, trackers. It works through the Mac's own DNS, so an app that brings its own, such as a browser with secure DNS, is not blocked." = "Правила, направляющие сюда имена, не получают ответа, поэтому подключения не происходят (реклама, трекеры). Это работает через системный DNS Mac, поэтому приложения со своим DNS, например браузеры с защищённым DNS, не блокируются.";
-"Block" = "Блок";
+"Block" = "Блокировка";
 "Its route comes from a newer version of VPN Bypass and carries no traffic here." = "Его маршрут создан в более новой версии VPN Bypass и здесь не передаёт трафик.";
 "Names are not resolved" = "Имена не разрешаются";
 "This route comes from a newer version of VPN Bypass. It is kept as it is and carries no traffic here." = "Этот маршрут создан в более новой версии VPN Bypass. Он сохранён без изменений и здесь не передаёт трафик.";
@@ -1247,7 +1247,7 @@
 "Geo" = "Гео";
 "GeoIP: a country" = "GeoIP: страна";
 "GeoSite: a site list" = "GeoSite: список сайтов";
-"%@ matches rule %lld (%@), which goes to Block: its name gets no answer, so nothing connects." = "%@ соответствует правилу %lld (%@), направленному в «Блок»: его имя не получает ответа, поэтому подключение не происходит.";
+"%@ matches rule %lld (%@), which goes to Block: its name gets no answer, so nothing connects." = "%@ соответствует правилу %lld (%@), направленному в «Блокировка»: его имя не получает ответа, поэтому подключение не происходит.";
 "The download is larger than a list can be." = "Загруженный файл превышает допустимый размер списка.";
 "Too large to route: %lld ranges, the limit is %lld." = "Слишком большой список для маршрутизации: %lld диапазонов (лимит — %lld).";
 "IPv4 only; IPv6 is not routed or blocked." = "Только IPv4; IPv6 не маршрутизируется и не блокируется.";
@@ -1265,13 +1265,13 @@
 "The new copy has %lld names, under half of the %lld in use, so the copy in use is kept." = "В новой копии %lld имён — меньше половины от используемых %lld, поэтому текущая копия сохранена.";
 
 /* ===== Hosts lists on the Block route ===== */
-"The helper is not running." = "Вспомогательная служба не запущена.";
-"The helper did not answer." = "Вспомогательная служба не ответила.";
-"A pinned name that a list blocks could not be unpinned." = "Не удалось открепить закреплённое имя, которое блокирует список.";
+"The helper is not running." = "Помощник не запущен.";
+"The helper did not answer." = "Помощник не ответил.";
+"A pinned name that a list blocks could not be unpinned." = "Не удалось открепить закреплённое имя, которое блокируется списком.";
 "It holds %lld names, over the limit of %lld." = "Содержит %lld имён при лимите %lld.";
 "Its %lld names would take all lists past the limit of %lld." = "Его %lld имён вывели бы все списки за предел лимита в %lld.";
 "Off." = "Выключено.";
-"A list blocks names only on the Block route." = "Список блокирует имена только на маршруте «Блок».";
+"A list blocks names only on the Block route." = "Список блокирует имена только на маршруте «Блокировка».";
 "Its route is off, so this list blocks nothing." = "Его маршрут выключен, поэтому этот список ничего не блокирует.";
 "Lists block names only in Custom mode." = "Списки блокируют имена только в режиме «Свои».";
 "Downloading…" = "Загрузка…";

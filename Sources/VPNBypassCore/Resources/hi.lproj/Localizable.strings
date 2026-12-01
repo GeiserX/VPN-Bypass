@@ -147,7 +147,7 @@
 "Not yet, next in %@" = "अभी नहीं, अगला %@ में";
 "Tunnels" = "टनल";
 "Refresh" = "रीफ़्रेश करें";
-"Never touched." = "कभी बदला नहीं गया।";
+"Never touched." = "इसे कभी नहीं छेड़ा जाता।";
 "The app acts on this one." = "ऐप इस पर कार्य करता है।";
 "Not used by the app." = "ऐप द्वारा उपयोग नहीं किया जाता।";
 "It carries the default route." = "यह डिफ़ॉल्ट रूट ले जाता है।";
@@ -260,7 +260,7 @@
 "%lld more minutes" = "%lld और मिनट";
 
 /* ===== Menu bar: the first-run question ===== */
-"What should skip the VPN?" = "क्या VPN को छोड़ना चाहिए?";
+"What should skip the VPN?" = "किन चीज़ों को VPN बायपास करना चाहिए?";
 "Switched-on services use your normal connection." = "चालू की गई सेवाएँ आपके सामान्य कनेक्शन का उपयोग करती हैं।";
 "All %lld services…" = "सभी %lld सेवाएँ…";
 "Services for %@…" = "%@ के लिए सेवाएँ…";
@@ -429,7 +429,7 @@
 "Keeping %lld address(es) routed around the VPN — they use your normal connection and will be reused on reconnect." = "VPN के बाहर %lld पता/पते रूट रखे जा रहे हैं — वे आपके सामान्य कनेक्शन का उपयोग करते हैं और पुनः कनेक्ट होने पर फिर उपयोग होंगे।";
 "Addresses" = "पते";
 "VPN Bypass: VPN connected but nothing is being routed" = "VPN Bypass: VPN कनेक्ट है लेकिन कुछ भी रूट नहीं हो रहा";
-"No addresses to route, checked %@." = "रूट करने के लिए कोई पता नहीं, %@ को जाँचा गया।";
+"No addresses to route, checked %@." = "रूट करने के लिए कोई पता नहीं, %@ जाँचा गया।";
 "Removed all routed addresses %@." = "सभी रूट किए गए पते हटाए गए %@।";
 "Removed routed addresses %@, %lld could not be removed." = "रूट किए गए पते हटाए गए %1$@, %2$lld को हटाया नहीं जा सका।";
 "Stop routing the 1 address?" = "1 पते की रूटिंग बंद करें?";
@@ -461,7 +461,7 @@
 "VPN Bypass — Custom: %lld destinations routed by your rules" = "VPN Bypass — कस्टम: %lld गंतव्य आपके नियमों द्वारा रूट हैं";
 "VPN Bypass — Bypass: %lld destinations skip the VPN, everything else is tunnelled" = "VPN Bypass — बायपास: %lld गंतव्य VPN छोड़ते हैं, बाकी सब टनल से जाता है";
 "Refreshing routes…" = "रूट रीफ़्रेश हो रहे हैं…";
-"Re-resolve DNS Now" = "DNS अभी पुनः हल करें";
+"Re-resolve DNS Now" = "DNS अभी फिर से रिज़ॉल्व करें";
 "Remove All Routes…" = "सभी रूट हटाएँ…";
 "Remove Routes" = "रूट हटाएँ";
 "Routes In Use" = "उपयोग में रूट";
@@ -685,11 +685,11 @@
 "Went into %@" = "%@ में गया";
 "Went via %@, not %@" = "%1$@ के माध्यम से गया, %2$@ नहीं";
 "Check broken" = "जाँच टूटी हुई है";
-"%@ did not resolve, so there is nothing to check." = "%@ हल नहीं हुआ, इसलिए जाँचने के लिए कुछ नहीं है।";
+"%@ did not resolve, so there is nothing to check." = "%@ रिज़ॉल्व नहीं हुआ, इसलिए जाँचने के लिए कुछ नहीं है।";
 "%@ is on your list, and its address %@ has a route." = "%1$@ आपकी सूची में है, और इसके पते %2$@ का एक रूट है।";
 "%@ uses %@, which has a route added for %@." = "%1$@ %2$@ का उपयोग करता है, जिसमें %3$@ के लिए रूट जोड़ा गया है।";
 "%@ is covered by %@, which adds its routes when it is looked up." = "%1$@ %2$@ के अंतर्गत आता है, जो खोजे जाने पर इसके रूट जोड़ता है।";
-"%@ is listed under %@, but none of its addresses has a route now; Re-resolve DNS adds them." = "%1$@ %2$@ के अंतर्गत सूचीबद्ध है, लेकिन अभी इसके किसी भी पते का रूट नहीं है; DNS पुनः हल करें इन्हें जोड़ता है।";
+"%@ is listed under %@, but none of its addresses has a route now; Re-resolve DNS adds them." = "%1$@ %2$@ के अंतर्गत सूचीबद्ध है, लेकिन अभी इसके किसी भी पते का रूट नहीं है; DNS फिर से रिज़ॉल्व करें इन्हें जोड़ता है।";
 "%@ matches rule %lld, %@ %@, which sends it to %@." = "%1$@ नियम %2$lld, %3$@ %4$@ से मेल खाता है, जो इसे %5$@ पर भेजता है।";
 "%@ matches no rule, so it takes the default route, %@." = "%1$@ किसी नियम से मेल नहीं खाता, इसलिए यह डिफ़ॉल्ट रूट %2$@ लेता है।";
 "%@ is not on your list, so it follows the VPN." = "%@ आपकी सूची में नहीं है, इसलिए यह VPN का अनुसरण करता है।";
@@ -709,7 +709,7 @@
 "The check is broken: an address the app does not route also left through %@, so it cannot tell the two ways apart." = "जाँच टूटी हुई है: एक पता जिसे ऐप रूट नहीं करता, वह भी %@ से निकला, इसलिए यह दोनों मार्गों में अंतर नहीं कर सकती।";
 "A proxy or an exit node carries it, which the routing table does not decide, so the path was not checked." = "इसे कोई प्रॉक्सी या एग्ज़िट नोड ले जाता है, जिसे रूटिंग तालिका तय नहीं करती, इसलिए पथ की जाँच नहीं की गई।";
 "The VPN is not connected, so it leaves through %@ like everything else." = "VPN कनेक्ट नहीं है, इसलिए यह बाकी सब की तरह %@ से निकलता है।";
-"%@ is on your list, but none of its addresses has a route now; Re-resolve DNS adds them." = "%@ आपकी सूची में है, लेकिन अभी इसके किसी भी पते का रूट नहीं है; DNS पुनः हल करें इन्हें जोड़ता है।";
+"%@ is on your list, but none of its addresses has a route now; Re-resolve DNS adds them." = "%@ आपकी सूची में है, लेकिन अभी इसके किसी भी पते का रूट नहीं है; DNS फिर से रिज़ॉल्व करें इन्हें जोड़ता है।";
 
 /* Shortcuts actions */
 "via Shortcuts" = "Shortcuts के माध्यम से";
@@ -791,7 +791,7 @@
 "no answer from DNS" = "DNS से कोई उत्तर नहीं";
 "the helper is not running" = "हेल्पर नहीं चल रहा है";
 "Not routed" = "रूट नहीं है";
-"Did not resolve" = "हल नहीं हुआ";
+"Did not resolve" = "रिज़ॉल्व नहीं हुआ";
 "Not removed" = "हटाया नहीं गया";
 "%@: %@" = "%@: %@";
 "%@, for %@: %@" = "%1$@, %2$@ के लिए: %3$@";
@@ -836,9 +836,9 @@
 "learned as you browse" = "ब्राउज़ करते समय सीखा गया";
 "IP range" = "IP रेंज";
 "addresses" = "पते";
-"Hasn't resolved since %@" = "%@ से हल नहीं हुआ";
-"Not resolving · %lld" = "हल नहीं हो रहा · %lld";
-"Show only the domains that have stopped resolving" = "केवल वे डोमेन दिखाएँ जिनका हल होना बंद हो गया है";
+"Hasn't resolved since %@" = "%@ से रिज़ॉल्व नहीं हुआ";
+"Not resolving · %lld" = "रिज़ॉल्व नहीं हो रहा · %lld";
+"Show only the domains that have stopped resolving" = "केवल वे डोमेन दिखाएँ जो रिज़ॉल्व होना बंद हो गए हैं";
 
 /* Pause (flow fix 2) */
 "Pause or Resume" = "रोकें या फिर से शुरू करें";
@@ -1184,8 +1184,8 @@
 "Its 0/1 and 128/1 routes come before the default route on %@." = "इसके 0/1 और 128/1 रूट %@ पर डिफ़ॉल्ट रूट से पहले आते हैं।";
 "Country list not downloaded yet." = "देश सूची अभी डाउनलोड नहीं हुई है।";
 "Not in the country list." = "देश सूची में नहीं है।";
-"1 range" = "1 श्रेणी";
-"%lld ranges" = "%lld श्रेणियाँ";
+"1 range" = "1 रेंज";
+"%lld ranges" = "%lld रेंज";
 "Downloading the country list…" = "देश सूची डाउनलोड हो रही है…";
 "The country list is not downloaded yet." = "देश सूची अभी डाउनलोड नहीं हुई है।";
 "That country is not in the downloaded list." = "वह देश डाउनलोड की गई सूची में नहीं है।";
@@ -1220,7 +1220,7 @@
 "Custom Source" = "कस्टम स्रोत";
 "Use This Source" = "इस स्रोत का उपयोग करें";
 "Address" = "पता";
-"An https address of a geoip.dat file. Whoever serves it decides which ranges the rules route." = "geoip.dat फ़ाइल का https पता। इसे उपलब्ध कराने वाला तय करता है कि नियम किन श्रेणियों को रूट करेंगे।";
+"An https address of a geoip.dat file. Whoever serves it decides which ranges the rules route." = "geoip.dat फ़ाइल का https पता। इसे उपलब्ध कराने वाला तय करता है कि नियम किन रेंज को रूट करेंगे।";
 "An https address of a geosite.dat file. Whoever serves it decides which domains the rules route." = "geosite.dat फ़ाइल का https पता। इसे उपलब्ध कराने वाला तय करता है कि नियम किन डोमेन को रूट करेंगे।";
 "Enter an https address." = "एक https पता दर्ज करें।";
 "Every day" = "प्रतिदिन";
@@ -1249,15 +1249,15 @@
 "GeoSite: a site list" = "GeoSite: एक साइट सूची";
 "%@ matches rule %lld (%@), which goes to Block: its name gets no answer, so nothing connects." = "%@ नियम %lld (%@) से मेल खाता है, जो ब्लॉक पर जाता है: इसके नाम को कोई उत्तर नहीं मिलता, इसलिए कुछ भी कनेक्ट नहीं होता।";
 "The download is larger than a list can be." = "डाउनलोड सूची की अधिकतम सीमा से बड़ा है।";
-"Too large to route: %lld ranges, the limit is %lld." = "रूट करने के लिए बहुत बड़ा है: %lld श्रेणियाँ, सीमा %lld है।";
+"Too large to route: %lld ranges, the limit is %lld." = "रूट करने के लिए बहुत बड़ा है: %lld रेंज, सीमा %lld है।";
 "IPv4 only; IPv6 is not routed or blocked." = "केवल IPv4; IPv6 को रूट या ब्लॉक नहीं किया जाता।";
 "Could not download the checksum its source publishes." = "स्रोत द्वारा प्रकाशित चेकसम डाउनलोड नहीं हो सका।";
 "Not checked: its source publishes no checksum." = "जाँचा नहीं गया: इसका स्रोत कोई चेकसम प्रकाशित नहीं करता।";
-"1 range, %lld left out" = "1 श्रेणी, %lld छोड़ी गईं";
-"%lld ranges, %lld left out" = "%lld श्रेणियाँ, %lld छोड़ी गईं";
+"1 range, %lld left out" = "1 रेंज, %lld छोड़ी गईं";
+"%lld ranges, %lld left out" = "%lld रेंज, %lld छोड़ी गईं";
 "Left out: all rules together would pass the limit of %lld wildcards (this one adds %lld)." = "छोड़ा गया: सभी नियम मिलकर %lld वाइल्डकार्ड की सीमा पार कर जाएँगे (यह %lld जोड़ता है)।";
 "Wildcards left out: %lld. Earlier rules take more than %lld names under each." = "छोड़े गए वाइल्डकार्ड: %lld। पहले के नियम प्रत्येक के अंतर्गत %lld से अधिक नाम लेते हैं।";
-"Left out: all Country rules together would pass the limit of %lld ranges (this one adds %lld)." = "छोड़ा गया: सभी देश नियम मिलकर %lld श्रेणियों की सीमा पार कर जाएँगे (यह %lld जोड़ता है)।";
+"Left out: all Country rules together would pass the limit of %lld ranges (this one adds %lld)." = "छोड़ा गया: सभी देश नियम मिलकर %lld रेंज की सीमा पार कर जाएँगे (यह %lld जोड़ता है)।";
 "The server sent a web page, not a list." = "सर्वर ने सूची के बजाय एक वेब पृष्ठ भेजा।";
 "This is not a hosts file." = "यह hosts फ़ाइल नहीं है।";
 "The server answered HTTP %lld, not the list." = "सर्वर ने सूची के बजाय HTTP %lld उत्तर दिया।";

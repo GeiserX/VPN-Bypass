@@ -275,13 +275,13 @@
 "%@ is an IP range. The Bypass list takes domains; to send a range around the VPN, add it as a rule on the Direct route in Custom mode." = "%@ 是一個 IP 範圍。繞過清單僅接受網域；若要讓 IP 範圍繞過 VPN，請在「自訂」模式中將其新增為「直連」路由的規則。";
 "%@ is not an IP range the app can route. Write it as 10.0.0.0/24, with a prefix from /2 to /32." = "%@ 不是本 App 可路由的 IP 範圍。請以 10.0.0.0/24 格式輸入，前綴長度為 /2 到 /32。";
 "%@ would clash with the VPN's own catch-all routes. Use a prefix from /2 to /32." = "%@ 會與 VPN 自身的全域路由衝突。請使用 /2 到 /32 的前綴長度。";
-"%@ is already on your %@ list." = "%1$@ 已在你的%2$@中。";
+"%@ is already on your %@ list." = "%1$@ 已在你的%2$@清單中。";
 "%@ already has a rule on the %@ route." = "%1$@ 在「%2$@」路由上已有規則。";
 "%@ already has a rule on the %@ route, and the first matching rule wins. To send it direct, change that rule's route on the Rules page." = "%1$@ 在「%2$@」路由上已有規則，且優先套用第一條符合的規則。若要改為直連，請在「規則」頁面變更該規則的路由。";
 "“%@” is the name of a service, and the two would share routes. Add a different domain." = "「%@」是一個服務的名稱，兩者會共用路由。請新增其他網域。";
-"Added the range %@ to your %@ list." = "已將範圍 %1$@ 新增至你的%2$@。";
-"Added %@ to your %@ list. Each name under it is routed as it is looked up." = "已將 %1$@ 新增至你的%2$@。其下的每個名稱都會在查詢時自動路由。";
-"Added %@ to your %@ list." = "已將 %1$@ 新增至你的%2$@。";
+"Added the range %@ to your %@ list." = "已將範圍 %1$@ 新增至你的%2$@清單。";
+"Added %@ to your %@ list. Each name under it is routed as it is looked up." = "已將 %1$@ 新增至你的%2$@清單。其下的每個名稱都會在查詢時自動路由。";
+"Added %@ to your %@ list." = "已將 %1$@ 新增至你的%2$@清單。";
 "Added %@, from the link you pasted." = "已從你貼上的連結新增 %@。";
 "Added %@, cleaned up from “%@”." = "已從「%2$@」清理並新增 %1$@。";
 

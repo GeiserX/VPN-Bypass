@@ -55,8 +55,8 @@
 "Cannot connect to helper after reinstall" = "重装后无法连接助手";
 "Please enable VPN Bypass in System Settings → General → Login Items" = "请在系统设置 → 通用 → 登录项中启用 VPN Bypass";
 "Helper update failed: %@" = "助手更新失败：%@";
-"Helper v%@ running, update to v%@ pending" = "运行助手 v%@，更新到 v%@ 待处理";
-"Helper v%@ running, update to v%@ not installed; click Update in Settings → Status to retry" = "运行助手 v%@，未安装更新到 v%@；请在“设置 → 状态”中点击“更新”重试";
+"Helper v%@ running, update to v%@ pending" = "助手 v%@ 正在运行，更新到 v%@ 待完成";
+"Helper v%@ running, update to v%@ not installed; click Update in Settings → Status to retry" = "助手 v%@ 正在运行，更新到 v%@ 未安装；请在“设置 → 状态”中点击“更新”重试";
 "This needs a newer helper. Update it in Settings → Status." = "此功能需要更新特权助手。请在「设置 → 状态」中更新。";
 "VPN Bypass needs your administrator password to update its helper." = "VPN Bypass 需要您的管理员密码以更新助手。";
 "Helper update to version %@ waiting for your password. The installed helper keeps routing until then." = "将助手更新至版本 %@ 正在等待您的密码。已安装的助手在此期间保持路由。";
@@ -123,7 +123,7 @@
 "Routed" = "已路由";
 "None yet" = "暂无";
 "All removed %@" = "全部移除 %@";
-"Removed %@, %lld could not be removed" = "已移除 %1$@，无法移除其 %2$lld";
+"Removed %@, %lld could not be removed" = "%1$@已移除，%2$lld 个无法移除";
 "From" = "来自";
 "No services or domains" = "暂无服务或域名";
 "%@, %@" = "%1$@, %2$@";
@@ -144,7 +144,7 @@
 "%@, automatic refresh off" = "%@，自动刷新已关闭";
 "Not yet, automatic refresh off" = "尚未，自动刷新已关闭";
 "Not yet, next one due now" = "尚未，下一个即将到达";
-"Not yet, next in %@" = "尚未，下一个将在 %@";
+"Not yet, next in %@" = "尚未，下次在 %@ 后";
 "Tunnels" = "隧道";
 "Refresh" = "刷新";
 "Never touched." = "从未触碰过。";
@@ -218,12 +218,12 @@
 "Turn off that setting in the VPN app, or use its own split tunnelling." = "在 VPN 应用中关闭该设置，或使用其自身的分流隧道功能。";
 "Local-network addresses still skip it." = "本地网络地址仍会跳过它";
 "VPN Bypass: the VPN's kill switch sends all traffic through it, so nothing skips it" = "VPN Bypass：VPN 的断网开关将所有流量发送给它，因此没有任何内容可跳过";
-"The scheduled re-apply still runs in %@." = "计划的重应用仍在 %@ 中运行。";
+"The scheduled re-apply still runs in %@." = "计划的重新应用仍将在 %@ 后运行。";
 "The scheduled re-apply runs now." = "计划的重应用现已运行。";
 "%@ keeps dropping" = "%@ 频繁断开";
 "It dropped %lld times right after routes were applied, so the app is not applying again until the tunnel has held for %@." = "在应用路由后立即断开了 %lld 次，因此在隧道稳定保持 %@ 前不会再次应用。";
 "Refresh Routes applies now anyway." = "刷新路由将立即生效。";
-"Waiting for the tunnel to hold before re-applying routes, in %@." = "等待隧道建立后再应用路由，在 %@。";
+"Waiting for the tunnel to hold before re-applying routes, in %@." = "等待隧道稳定后再重新应用路由，%@后进行。";
 "Re-applying routes now." = "正在重新应用路由。";
 "The %lld addresses routed before the drop stay routed." = "断开前已路由的 %lld 个地址保持路由状态。";
 "Nothing is routed until then." = "直到那时，无路由。";
@@ -247,7 +247,7 @@
 "No rules yet." = "暂无规则。";
 "1 rule decides where traffic goes." = "1 条规则决定流量去向。";
 "%lld rules decide where traffic goes." = "%lld 规则决定流量去向。";
-"%@, next in %@" = "%@，下一个将在 %@";
+"%@, next in %@" = "%@，下次在 %@ 后";
 "%@, next one due now" = "%@，下一个即将生效";
 "1 address" = "1 个地址";
 "%lld addresses" = "%lld 地址";
@@ -257,7 +257,7 @@
 "%lld h %lld min" = "%lld 小时 %lld 分钟";
 "less than a minute" = "少于 1 分钟";
 "1 more minute" = "再过一分钟";
-"%lld more minutes" = "%lld 更多分钟";
+"%lld more minutes" = "再过 %lld 分钟";
 
 /* ===== Menu bar: the first-run question ===== */
 "What should skip the VPN?" = "应跳过 VPN 的内容是什么？";
@@ -280,7 +280,7 @@
 "%@ already has a rule on the %@ route, and the first matching rule wins. To send it direct, change that rule's route on the Rules page." = "%1$@ 在 %2$@ 路由上已有规则，且第一条匹配的规则生效。若要直连，请在“规则”页面更改该规则的出口。";
 "“%@” is the name of a service, and the two would share routes. Add a different domain." = "\"%@\"是服务名称，两者将共享路由。请添加不同的域名。";
 "Added the range %@ to your %@ list." = "已将范围 %1$@ 添加到您的 %2$@ 列表。";
-"Added %@ to your %@ list. Each name under it is routed as it is looked up." = "已将 %1$@ 添加到您的 %2$@ 列表。其下的每个名称在查询时均按原样路由。";
+"Added %@ to your %@ list. Each name under it is routed as it is looked up." = "已将 %1$@ 添加到您的 %2$@ 列表。其下的每个名称会在被查询时加入路由。";
 "Added %@ to your %@ list." = "已将 %1$@ 添加到您的 %2$@ 列表。";
 "Added %@, from the link you pasted." = "已添加 %@，来自您粘贴的链接。";
 "Added %@, cleaned up from “%@”." = "已添加 %1$@（由「%2$@」规范化而来）。";
@@ -402,7 +402,7 @@
 "Last change: changed the routes via the command line, %@" = "上次更改：通过命令行修改路由，%@";
 "Last change: changed the rules via the command line, %@" = "上次更改：通过命令行修改规则，%@";
 "Show what came through the command line in Logs" = "在日志中显示来自命令行终端的内容";
-"Nothing came through the command line." = "命令行未返回任何内容。";
+"Nothing came through the command line." = "没有来自命令行的操作。";
 "Nothing from the command line matches this filter." = "命令行中无匹配此筛选器的内容。";
 "From the command line" = "来自命令行";
 "Show entries from the app too" = "同时显示应用程序中的条目";
@@ -472,7 +472,7 @@
 "until you refresh routes" = "直到您刷新路由";
 "Your %@ and %@" = "您的 %@ 和 %@";
 "Your %@" = "您的 %@";
-"Everything this app sends around the VPN" = "此应用发送的所有流量均绕过 VPN。";
+"Everything this app sends around the VPN" = "此应用绕过 VPN 发送的所有流量";
 "%@ will go through the VPN %@." = "%@ 将通过 VPN %@。";
 "VPN Only stops: all traffic follows your VPN's own routing %@." = "仅名单走 VPN 已停止：所有流量遵循其自身的路由 %@。";
 "Traffic your rules send direct or to a specific VPN will follow your VPN's own routing %@. Rules that use a proxy keep working." = "您规则发送的流量若直连或指向特定 VPN，将遵循该 VPN 自身的路由 %@。使用代理的规则将继续工作。";
@@ -593,7 +593,7 @@
 "New Service" = "新建服务";
 "This adds a custom service to the Services page, with %@ as its first domain. You can add more domains to it later." = "此操作在“服务”页面添加自定义服务，首域名为 %@。您可后续添加更多域名。";
 "Service name" = "服务名";
-"Added %@ to %@. The service is off; turn it on from the Services page to bypass it." = "已将 %@ 添加到 %@。该服务已关闭；请在“服务”页面开启它以绕过该服务。";
+"Added %@ to %@. The service is off; turn it on from the Services page to bypass it." = "已将 %@ 添加到 %@。该服务已关闭；请在“服务”页面开启它以绕过 VPN。";
 "Made the service %@ with %@." = "已创建服务 %1$@（包含 %2$@）。";
 "Turn on %@" = "开启 %@";
 "%@ is already in %@." = "%@ 已在 %@ 中。";
@@ -603,7 +603,7 @@
 "The capture could not start." = "无法启动捕获。";
 
 /* ===== DNS Lookups add panel ===== */
-"%@ on the Services page lists this name and is off. Turn it on to bypass it." = "「服务」页面中的 %@ 列出了此名称且已关闭。请开启它以绕过该服务。";
+"%@ on the Services page lists this name and is off. Turn it on to bypass it." = "「服务」页面中的 %@ 列出了此名称且已关闭。请开启它以绕过 VPN。";
 "More ways to add %@" = "添加 %@ 的其他方法";
 "What to Add" = "添加内容";
 "A wildcard covers every name under it. The helper routes each one as it is looked up, so the Lookups page need not be watching." = "通配符涵盖其下的所有名称。助手会在查询时自动为每个名称配置路由，因此无需在“查询”页面持续监控。";
@@ -661,7 +661,7 @@
 "Bypass services" = "绕过服务";
 "Bypass 1 service" = "绕过 1 个服务";
 "Bypass %lld services" = "绕过 %lld 服务";
-"Added %@ to %@. The service is off; add it from Browse catalogue on the Services page to bypass it." = "已将 %@ 添加到 %@。该服务已关闭；请在“服务”页面的“浏览目录”中添加它以绕过该服务。";
+"Added %@ to %@. The service is off; add it from Browse catalogue on the Services page to bypass it." = "已将 %@ 添加到 %@。该服务已关闭；请在“服务”页面的“浏览目录”中添加它以绕过 VPN。";
 "catalogue.category.government" = "政府";
 "catalogue.category.banks" = "银行";
 "Starting…" = "正在启动…";
@@ -720,7 +720,7 @@
 "Last change: switched to %@ via Shortcuts, %@" = "上次更改：通过快捷指令切换至 %@、%@";
 "Show what came from Shortcuts in Logs" = "在日志中显示来自快捷指令的内容";
 "From Shortcuts" = "来自快捷方式";
-"Nothing came from Shortcuts." = "快捷指令未返回任何内容。";
+"Nothing came from Shortcuts." = "没有来自快捷指令的操作。";
 "Nothing from Shortcuts matches this filter." = "快捷指令中无匹配此筛选器的内容。";
 "The mode is now %@." = "当前模式为 %@。";
 "Added %@ to the Bypass list." = "已将 %@ 加入绕过列表。";
@@ -1023,7 +1023,7 @@
 "Only the name changes. Its networks, mode and lists stay." = "仅名称会更改，其网络、模式和列表保持不变。";
 "The network profile in use. Profiles are on the General page." = "正在使用的网络配置文件。配置文件位于「通用」页面。";
 "Read the DNS lookups this Mac sends, and list the names" = "读取此 Mac 发送的 DNS 查询结果，并列出域名";
-"The VPN is back. Resumes when the helper is ready." = "VPN 已恢复。助手就绪后将自动恢复连接。";
+"The VPN is back. Resumes when the helper is ready." = "VPN 已恢复。助手就绪后将恢复路由。";
 "Shared CDN address (%@): other sites on it share this route" = "共享 CDN 地址 (%@)：该地址上的其他网站共享此路由";
 "VPN Bypass could not restart itself (%@). Quit it and open it again to use the new language." = "VPN Bypass 无法自动重启（%@）。请退出后重新打开以应用新语言。";
 "Restart Failed" = "重启失败";
@@ -1052,7 +1052,7 @@
 "Updated %lld entries to the new wildcard form: %@. They route the same names as before." = "已将 %lld 条目更新为新通配符形式：%@。它们的路由名称与之前相同。";
 "Entries updated to wildcards" = "条目已更新为通配符";
 "Dismiss the note about updated entries" = "关闭关于条目已更新的提示";
-"What is routed now, and what needs a look." = "当前路由的内容及需要查询的内容。";
+"What is routed now, and what needs a look." = "当前路由的内容，以及需要留意的问题。";
 "How the app starts, looks up names and lets you know." = "应用程序的启动方式、名称解析及通知机制。";
 "What the app did, and why." = "应用程序的操作及其原因。";
 "The version, updates and where to get help." = "版本、更新及获取帮助的途径。";
@@ -1072,7 +1072,7 @@
 "Add these too" = "也添加这些";
 "Add these sites with the rest: leave this off when another app asked for them" = "勾选后会一并添加这些网站。如果是其他应用发起的查询，请保持此选项关闭。";
 "Add the sites seen before you started too" = "也添加之前看到的站点";
-"Nothing to add from this window. Tick Add these too to add the sites seen before." = "此窗口无需添加。勾选“同时添加这些”以添加之前看到的网站。";
+"Nothing to add from this window. Tick Add these too to add the sites seen before." = "此期间没有可添加的内容。勾选“也添加这些”以添加之前看到的网站。";
 
 /* Process rules: nothing serves them until per-app routing exists */
 "Needs per-app routing, which is not available yet, so this rule does nothing." = "需要按应用路由，该功能目前尚不可用，因此此规则无效。";
@@ -1090,7 +1090,7 @@
 "macOS finishes turning it on after you restart the Mac." = "重启 Mac 后，macOS 将完成扩展程序的启用。";
 "On. Apps in your rules go around the VPN." = "已开启。规则中的应用将绕过 VPN。";
 "Paused with your routes. Listed apps use the VPN until you resume." = "已随路由一同暂停。在恢复前，名单中的应用将走 VPN。";
-"Standing down: the VPN sends every connection into its tunnel, so listed apps use the VPN." = "停止运行：VPN 会将所有连接发送至其隧道，因此列出的应用程序将使用 VPN。";
+"Standing down: the VPN sends every connection into its tunnel, so listed apps use the VPN." = "暂时退让：VPN 会将所有连接送入其隧道，因此列出的应用将使用 VPN。";
 "Not used in VPN Only mode." = "在仅名单走 VPN 模式下不使用。";
 "An update of the extension is waiting for approval in System Settings. Until then listed apps use the VPN." = "扩展程序的更新正在系统设置中等待审批。在此期间，列出的应用程序将使用 VPN。";
 "Per-app routing stopped; your listed apps use the VPN. Starting it again." = "按应用路由已停止；您的列表应用正在使用 VPN。即将重新启动。";
@@ -1126,7 +1126,7 @@
 "Inactive: per-app routing sends apps Direct only in this version; pick the Direct route." = "未生效：此版本中的按应用路由仅允许直连；请选择直连路由。";
 "Inactive: this rule's route was deleted or is turned off." = "非活动：此规则的路由已被删除或已关闭。";
 "Rules for apps (%@) change nothing now: per-app routing does not serve them (Settings > General says why)." = "应用规则（%@）当前未生效，按应用路由未处理这些规则。原因见「设置 → 通用」。";
-"Rules for apps (%@) change nothing now: per-app routing serves only rules whose route is Direct and turned on." = "应用程序规则（%@）目前无变化：按应用路由仅服务于出口为直连且已开启的规则。";
+"Rules for apps (%@) change nothing now: per-app routing serves only rules whose route is Direct and turned on." = "应用规则（%@）当前未生效：按应用路由仅处理路由为直连且已开启的规则。";
 
 /* Bypass mode's Apps list */
 "Apps on the Apps list (Bypass mode), or named in a rule with the Direct route (Custom mode), skip the VPN for their TCP connections to public IPv4 addresses. Everything else keeps its normal route, which may be the VPN: IPv6, connections an app binds to a network interface itself, local and private addresses, and the VPN client's own traffic. Domain, service and IP rules keep working as before, for every app." = "应用列表中的应用（绕过 VPN 模式），或在规则中命名并配置为直连（自定义模式）的应用，其 TCP 连接至公共 IPv4 地址时将跳过 VPN。其余所有内容保持正常路由，可能包括 VPN：IPv6、应用程序自行绑定到网络接口的连接、本地和私有地址，以及 VPN 客户端自身的流量。域名、服务和 IP 规则对每个应用均按原样工作。";
@@ -1269,7 +1269,7 @@
 "The helper did not answer." = "助手未响应。";
 "A pinned name that a list blocks could not be unpinned." = "无法取消固定被列表阻止的固定名称。";
 "It holds %lld names, over the limit of %lld." = "它持有 %lld 个名称，已超过 %lld 的限制。";
-"Its %lld names would take all lists past the limit of %lld." = "它的 %lld 个名称将占用所有列表，超过 %lld 的限制。";
+"Its %lld names would take all lists past the limit of %lld." = "加上它的 %lld 个名称，所有列表合计将超过 %lld 的上限。";
 "Off." = "已关闭。";
 "A list blocks names only on the Block route." = "列表仅在“阻止”路由上生效。";
 "Its route is off, so this list blocks nothing." = "其路由已关闭，因此该列表不拦截任何内容。";
@@ -1295,7 +1295,7 @@
 "How the wait was measured" = "等待时间的测量方式";
 "Another list by its address" = "按其地址列出的另一列表";
 "The list's https address" = "列表的 https 地址";
-"A hosts-format list (0.0.0.0 name per line). Adblock and wildcard lists are refused." = "主机格式列表（每行一个 0.0.0.0 名称）。拒绝广告拦截和通配符列表。";
+"A hosts-format list (0.0.0.0 name per line). Adblock and wildcard lists are refused." = "hosts 格式列表（每行一个 0.0.0.0 名称）。不接受 Adblock 格式和通配符列表。";
 "Enter the https address of a hosts-format list." = "输入 hosts 格式列表的 https 地址。";
 "Add List…" = "添加列表…";
 "Block the names of a hosts-format list" = "阻止 hosts 格式列表中的名称";

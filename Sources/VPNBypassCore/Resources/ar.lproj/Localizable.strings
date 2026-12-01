@@ -275,13 +275,13 @@
 "%@ is an IP range. The Bypass list takes domains; to send a range around the VPN, add it as a rule on the Direct route in Custom mode." = "%@ هو نطاق IP. تقبل قائمة التجاوز النطاقات فقط؛ لتمرير نطاق IP خارج VPN، أضفه كقاعدة على المسار المباشر في الوضع المخصص.";
 "%@ is not an IP range the app can route. Write it as 10.0.0.0/24, with a prefix from /2 to /32." = "%@ ليس نطاق IP يمكن للتطبيق توجيهه. اكتبه مثل 10.0.0.0/24، ببادئة من /2 إلى /32.";
 "%@ would clash with the VPN's own catch-all routes. Use a prefix from /2 to /32." = "سيتعارض %@ مع المسارات الشاملة الخاصة بـ VPN. استخدم بادئة من /2 إلى /32.";
-"%@ is already on your %@ list." = "%1$@ موجود بالفعل في %2$@.";
+"%@ is already on your %@ list." = "%1$@ موجود بالفعل في قائمة %2$@.";
 "%@ already has a rule on the %@ route." = "لدى %1$@ قاعدة بالفعل على المسار %2$@.";
 "%@ already has a rule on the %@ route, and the first matching rule wins. To send it direct, change that rule's route on the Rules page." = "لدى %1$@ قاعدة بالفعل على المسار %2$@، وأول قاعدة مطابقة هي التي تسري. لإرساله مباشرة، غيّر مسار تلك القاعدة في صفحة القواعد.";
 "“%@” is the name of a service, and the two would share routes. Add a different domain." = "«%@» هو اسم خدمة، وسيتشاركان المسارات. أضف نطاقًا مختلفًا.";
-"Added the range %@ to your %@ list." = "تمت إضافة النطاق %1$@ إلى %2$@.";
-"Added %@ to your %@ list. Each name under it is routed as it is looked up." = "تمت إضافة %1$@ إلى %2$@. يتم توجيه كل اسم تحته عند الاستعلام عنه.";
-"Added %@ to your %@ list." = "تمت إضافة %1$@ إلى %2$@.";
+"Added the range %@ to your %@ list." = "تمت إضافة النطاق %1$@ إلى قائمة %2$@.";
+"Added %@ to your %@ list. Each name under it is routed as it is looked up." = "تمت إضافة %1$@ إلى قائمة %2$@. يتم توجيه كل اسم تحته عند الاستعلام عنه.";
+"Added %@ to your %@ list." = "تمت إضافة %1$@ إلى قائمة %2$@.";
 "Added %@, from the link you pasted." = "تمت إضافة %@، من الرابط الذي لصقته.";
 "Added %@, cleaned up from “%@”." = "تمت إضافة %1$@، بعد تنظيفه من «%2$@».";
 
@@ -461,7 +461,7 @@
 "VPN Bypass — Custom: %lld destinations routed by your rules" = "VPN Bypass — مخصص: %lld وجهة موجّهة حسب قواعدك";
 "VPN Bypass — Bypass: %lld destinations skip the VPN, everything else is tunnelled" = "VPN Bypass — تجاوز: %lld وجهة تتجاوز VPN، وكل شيء آخر عبر النفق";
 "Refreshing routes…" = "جارٍ تحديث المسارات…";
-"Re-resolve DNS Now" = "إعادة حل DNS الآن";
+"Re-resolve DNS Now" = "إعادة تحليل DNS الآن";
 "Remove All Routes…" = "إزالة جميع المسارات…";
 "Remove Routes" = "إزالة المسارات";
 "Routes In Use" = "المسارات قيد الاستخدام";
@@ -685,11 +685,11 @@
 "Went into %@" = "مرّ عبر %@";
 "Went via %@, not %@" = "مرّ عبر %@، وليس %@";
 "Check broken" = "الفحص معطّل";
-"%@ did not resolve, so there is nothing to check." = "لم يتم حل %@، لذا لا يوجد ما يمكن فحصه.";
+"%@ did not resolve, so there is nothing to check." = "لم يتم تحليل %@، لذا لا يوجد ما يمكن فحصه.";
 "%@ is on your list, and its address %@ has a route." = "%@ موجود في قائمتك، ولعنوانه %@ مسار.";
 "%@ uses %@, which has a route added for %@." = "يستخدم %@ خدمة %@، التي أُضيف لها مسار لـ %@.";
 "%@ is covered by %@, which adds its routes when it is looked up." = "%@ مشمول ضمن %@، الذي يضيف مساراته عند الاستعلام عنه.";
-"%@ is listed under %@, but none of its addresses has a route now; Re-resolve DNS adds them." = "%@ مدرج ضمن %@، لكن لا يوجد لأي من عناوينه مسار الآن؛ «إعادة حل DNS» يضيفها.";
+"%@ is listed under %@, but none of its addresses has a route now; Re-resolve DNS adds them." = "%@ مدرج ضمن %@، لكن لا يوجد لأي من عناوينه مسار الآن؛ «إعادة تحليل DNS» يضيفها.";
 "%@ matches rule %lld, %@ %@, which sends it to %@." = "يطابق %@ القاعدة %lld (%@ %@)، التي ترسله إلى %@.";
 "%@ matches no rule, so it takes the default route, %@." = "لا يطابق %@ أي قاعدة، لذا يسلك المسار الافتراضي، %@.";
 "%@ is not on your list, so it follows the VPN." = "%@ ليس في قائمتك، لذا يتبع VPN.";
@@ -709,7 +709,7 @@
 "The check is broken: an address the app does not route also left through %@, so it cannot tell the two ways apart." = "الفحص معطّل: خرج عنوان لا يوجّهه التطبيق أيضًا عبر %@، لذا لا يمكنه التمييز بين المسارين.";
 "A proxy or an exit node carries it, which the routing table does not decide, so the path was not checked." = "يحمله وكيل أو عقدة خروج، وهو ما لا يقرره جدول التوجيه، لذا لم يتم فحص المسار.";
 "The VPN is not connected, so it leaves through %@ like everything else." = "VPN غير متصل، لذا يخرج عبر %@ مثل كل شيء آخر.";
-"%@ is on your list, but none of its addresses has a route now; Re-resolve DNS adds them." = "%@ موجود في قائمتك، لكن لا يوجد لأي من عناوينه مسار الآن؛ «إعادة حل DNS» يضيفها.";
+"%@ is on your list, but none of its addresses has a route now; Re-resolve DNS adds them." = "%@ موجود في قائمتك، لكن لا يوجد لأي من عناوينه مسار الآن؛ «إعادة تحليل DNS» يضيفها.";
 
 /* Shortcuts actions */
 "via Shortcuts" = "عبر Shortcuts";
@@ -791,7 +791,7 @@
 "no answer from DNS" = "لا توجد استجابة من DNS";
 "the helper is not running" = "الأداة المساعدة لا تعمل";
 "Not routed" = "غير موجّه";
-"Did not resolve" = "لم يتم حله";
+"Did not resolve" = "لم يتم تحليله";
 "Not removed" = "لم تتم إزالته";
 "%@: %@" = "%@: %@";
 "%@, for %@: %@" = "%@، لـ %@: %@";
@@ -836,9 +836,9 @@
 "learned as you browse" = "يُتعلّم أثناء التصفح";
 "IP range" = "نطاق IP";
 "addresses" = "عناوين";
-"Hasn't resolved since %@" = "لم يتم حله منذ %@";
+"Hasn't resolved since %@" = "لم يتم تحليله منذ %@";
 "Not resolving · %lld" = "لا يُحلّ · %lld";
-"Show only the domains that have stopped resolving" = "إظهار النطاقات التي توقف حلها فقط";
+"Show only the domains that have stopped resolving" = "إظهار النطاقات التي توقف تحليلها فقط";
 
 /* Pause (flow fix 2) */
 "Pause or Resume" = "إيقاف مؤقت أو استئناف";

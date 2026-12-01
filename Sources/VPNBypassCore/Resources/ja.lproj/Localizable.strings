@@ -123,7 +123,7 @@
 "Routed" = "ルーティング済み";
 "None yet" = "まだありません";
 "All removed %@" = "%@ にすべて削除済み";
-"Removed %@, %lld could not be removed" = "%1$@ を削除しました（%2$lld 件は削除できませんでした）";
+"Removed %@, %lld could not be removed" = "%1$@ に削除しました（%2$lld 件は削除できませんでした）";
 "From" = "対象";
 "No services or domains" = "サービス・ドメインなし";
 "%@, %@" = "%1$@、%2$@";
@@ -918,8 +918,8 @@
 /* ===== General and About (6.0) ===== */
 "Website" = "ウェブサイト";
 "Report a problem…" = "問題を報告…";
-"Copies a diagnostics bundle with no names in it and opens a new issue" = "個人名を含まない診断情報をコピーし、新しい Issue を開きます";
-"Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "個人名を含まない診断情報をコピーしました。Issue の Logs 欄が空の場合はそこにペーストしてください。";
+"Copies a diagnostics bundle with no names in it and opens a new issue" = "ドメイン名を含まない診断情報をコピーし、新しい Issue を開きます";
+"Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "ドメイン名を含まない診断情報をコピーしました。Issue の Logs 欄が空の場合はそこにペーストしてください。";
 "Support the project" = "プロジェクトを支援";
 "Four ways to give, in one menu" = "4 つの支援方法から選べます";
 "Choose…" = "選択…";
@@ -1082,7 +1082,7 @@
 /* Per-app routing: the switch, its states and the process rules it serves */
 "Needs macOS 15 or later." = "macOS 15 以降が必要です。";
 "Not in this build of VPN Bypass." = "このバージョンの VPN Bypass には含まれていません。";
-"Off. Every app follows your routes, as before." = "オフ。すべてのアプリはこれまで通り通常のルートに従います。";
+"Off. Every app follows your routes, as before." = "オフ。すべてのアプリはこれまで通り設定したルートに従います。";
 "Waiting for you to allow the extension in System Settings > General > Login Items & Extensions > Network Extensions." = "「システム設定」>「一般」>「ログイン項目と拡張機能」>「ネットワーク機能拡張」で機能拡張の許可を待っています。";
 "Waiting for you to allow the proxy configuration macOS is asking about." = "macOS が確認しているプロキシ構成の許可を待っています。";
 "Blocked: a profile installed by this Mac's administrator does not allow it." = "ブロック済み: この Mac の管理者がインストールしたプロファイルによって許可されていません。";
@@ -1108,7 +1108,7 @@
 "Open System Settings" = "システム設定を開く";
 "Open System Settings to allow per-app routing" = "アプリ別ルーティングを許可するためにシステム設定を開く";
 /* Per-app routing: turning it off and Remove Extension take the extension off the Mac */
-"Turning it off removes the extension and its configuration from this Mac, so every app follows your routes as before. macOS asks for an administrator password, and turning it on again asks for both approvals again." = "オフにすると、この Mac から機能拡張とその構成が削除され、すべてのアプリはこれまで通り通常のルートに従います。macOS が管理者パスワードを求め、再度オンにする際は 2 つの承認がもう一度必要になります。";
+"Turning it off removes the extension and its configuration from this Mac, so every app follows your routes as before. macOS asks for an administrator password, and turning it on again asks for both approvals again." = "オフにすると、この Mac から機能拡張とその構成が削除され、すべてのアプリはこれまで通り設定したルートに従います。macOS が管理者パスワードを求め、再度オンにする際は 2 つの承認がもう一度必要になります。";
 "Remove Extension" = "機能拡張を削除";
 "Remove the per-app routing extension from this Mac" = "この Mac からアプリ別ルーティングの機能拡張を削除";
 "Removing the extension from this Mac. macOS asks for an administrator password." = "この Mac から機能拡張を削除しています。macOS が管理者パスワードを求めます。";

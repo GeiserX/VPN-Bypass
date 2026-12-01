@@ -222,7 +222,7 @@
 "The scheduled re-apply runs now." = "Lần áp dụng lại theo lịch đang chạy ngay.";
 "%@ keeps dropping" = "%@ liên tục bị rớt kết nối";
 "It dropped %lld times right after routes were applied, so the app is not applying again until the tunnel has held for %@." = "Kết nối bị rớt %lld lần ngay sau khi áp dụng tuyến, nên ứng dụng sẽ không áp dụng lại cho đến khi đường hầm ổn định trong %@.";
-"Refresh Routes applies now anyway." = "Bấm Làm mới tuyến để áp dụng ngay.";
+"Refresh Routes applies now anyway." = "Làm mới tuyến vẫn áp dụng ngay.";
 "Waiting for the tunnel to hold before re-applying routes, in %@." = "Đang chờ đường hầm ổn định trước khi áp dụng lại tuyến, sau %@.";
 "Re-applying routes now." = "Đang áp dụng lại tuyến ngay.";
 "The %lld addresses routed before the drop stay routed." = "%lld địa chỉ đã định tuyến trước khi rớt kết nối vẫn được giữ nguyên.";
@@ -524,7 +524,7 @@
 "Always there" = "Luôn có sẵn";
 "Whatever tunnel is up, detected automatically" = "Bất kỳ đường hầm nào đang bật, tự động phát hiện";
 "Your routes" = "Tuyến của bạn";
-"%@ copy" = "%@ bản sao";
+"%@ copy" = "%@ (bản sao)";
 "Duplicate %@" = "Nhân bản %@";
 "More actions for %@" = "Tác vụ khác cho %@";
 "Copied the proxy URL for %@. Paste it into an app's proxy setting. A browser asks you to sign in: the user is vpnb, the password is the part between vpnb: and @ in the URL." = "Đã sao chép URL proxy cho %@. Hãy dán vào phần cài đặt proxy của ứng dụng. Nếu trình duyệt yêu cầu đăng nhập: tên người dùng là vpnb, mật khẩu là phần nằm giữa vpnb: và @ trong URL.";

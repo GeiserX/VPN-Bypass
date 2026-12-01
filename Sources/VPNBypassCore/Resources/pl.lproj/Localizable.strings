@@ -1010,9 +1010,9 @@
 "Home, Office…" = "Dom, Biuro…";
 "A profile with this name exists." = "Profil o tej nazwie już istnieje.";
 "1 lookup" = "1 zapytanie";
-"%lld lookups" = "%lld zapytań";
+"%lld lookups" = "Zapytania: %lld";
 "1 name" = "1 nazwa";
-"%lld names" = "%lld nazw";
+"%lld names" = "Nazwy: %lld";
 "Copy %@" = "Kopiuj %@";
 "Duplicated %@ as %@." = "Zduplikowano %1$@ jako %2$@.";
 "Rename %@" = "Zmień nazwę %@";
@@ -1049,7 +1049,7 @@
 /* Entries an older version saved as ".example.com", rewritten as wildcards */
 "%@ is now %@" = "%1$@ to teraz %2$@";
 "Updated 1 entry to the new wildcard form: %@. It routes the same names as before." = "Zaktualizowano 1 wpis do nowej formy z symbolem wieloznacznym: %@. Kieruje te same nazwy co wcześniej.";
-"Updated %lld entries to the new wildcard form: %@. They route the same names as before." = "Zaktualizowano %lld wpisów do nowej formy z symbolem wieloznacznym: %@. Kierują te same nazwy co wcześniej.";
+"Updated %lld entries to the new wildcard form: %@. They route the same names as before." = "Zaktualizowano wpisy (%lld) do nowej formy z symbolem wieloznacznym: %@. Kierują te same nazwy co wcześniej.";
 "Entries updated to wildcards" = "Wpisy zaktualizowane do symboli wieloznacznych";
 "Dismiss the note about updated entries" = "Zamknij informację o zaktualizowanych wpisach";
 "What is routed now, and what needs a look." = "Co jest obecnie kierowane i co wymaga uwagi.";
@@ -1155,16 +1155,16 @@
 "Applications" = "Aplikacje";
 "1 app skips the VPN." = "1 aplikacja pomija VPN.";
 "1 app" = "1 aplikacja";
-"%lld apps" = "%lld aplikacji";
+"%lld apps" = "Aplikacje: %lld";
 "Inactive: rules for apps work in Custom mode." = "Nieaktywne: reguły dla aplikacji działają w trybie Własne.";
 "1 destination rule decides where traffic goes." = "1 reguła docelowa decyduje o trasie ruchu.";
 "%lld destination rules decide where traffic goes." = "Liczba reguł docelowych decydujących o trasie ruchu: %lld.";
 "1 app rule decides where traffic goes." = "1 reguła aplikacji decyduje o trasie ruchu.";
 "%lld app rules decide where traffic goes." = "Liczba reguł aplikacji decydujących o trasie ruchu: %lld.";
 "1 destination rule" = "1 reguła docelowa";
-"%lld destination rules" = "%lld reguł docelowych";
+"%lld destination rules" = "Reguły docelowe: %lld";
 "1 app rule" = "1 reguła aplikacji";
-"%lld app rules" = "%lld reguł aplikacji";
+"%lld app rules" = "Reguły aplikacji: %lld";
 "%@ and %@ decide where traffic goes." = "%@ oraz %@ decydują o trasie ruchu.";
 "1 app rule waits for per-app routing." = "1 reguła aplikacji oczekuje na routing dla aplikacji.";
 "%lld app rules wait for per-app routing." = "Liczba reguł aplikacji oczekujących na routing dla aplikacji: %lld.";
@@ -1185,7 +1185,7 @@
 "Country list not downloaded yet." = "Lista krajów nie została jeszcze pobrana.";
 "Not in the country list." = "Brak na liście krajów.";
 "1 range" = "1 zakres";
-"%lld ranges" = "%lld zakresów";
+"%lld ranges" = "Zakresy: %lld";
 "Downloading the country list…" = "Pobieranie listy krajów…";
 "The country list is not downloaded yet." = "Lista krajów nie została jeszcze pobrana.";
 "That country is not in the downloaded list." = "Ten kraj nie znajduje się na pobranej liście.";
@@ -1213,7 +1213,7 @@
 "The download is not a list of the right kind." = "Pobrany plik nie jest listą właściwego typu.";
 "The download does not match the checksum its source publishes." = "Pobrany plik nie zgadza się z sumą kontrolną opublikowaną przez źródło.";
 "The site list is not downloaded yet." = "Lista witryn nie została jeszcze pobrana.";
-"Too large to route: %lld domains, the limit is %lld." = "Za dużo do kierowania: %lld domen, limit wynosi %lld.";
+"Too large to route: %lld domains, the limit is %lld." = "Za dużo do kierowania: domeny: %lld, limit wynosi %lld.";
 "Custom URL…" = "Własny adres URL…";
 "Source: %@" = "Źródło: %@";
 "Where the list is downloaded from" = "Skąd pobierana jest lista";
@@ -1247,14 +1247,14 @@
 "Geo" = "Geo";
 "GeoIP: a country" = "GeoIP: kraj";
 "GeoSite: a site list" = "GeoSite: lista witryn";
-"%@ matches rule %lld (%@), which goes to Block: its name gets no answer, so nothing connects." = "%@ pasuje do reguły %lld (%@), która prowadzi do Blokuj: jej nazwa nie otrzymuje odpowiedzi, więc żadne połączenie nie dochodzi do skutku.";
+"%@ matches rule %lld (%@), which goes to Block: its name gets no answer, so nothing connects." = "%@ pasuje do reguły %lld (%@), która prowadzi do Blokuj: ta nazwa nie otrzymuje odpowiedzi, więc żadne połączenie nie dochodzi do skutku.";
 "The download is larger than a list can be." = "Pobrany plik przekracza maksymalny rozmiar listy.";
-"Too large to route: %lld ranges, the limit is %lld." = "Za dużo do kierowania: %lld zakresów, limit wynosi %lld.";
+"Too large to route: %lld ranges, the limit is %lld." = "Za dużo do kierowania: zakresy: %lld, limit wynosi %lld.";
 "IPv4 only; IPv6 is not routed or blocked." = "Tylko IPv4; IPv6 nie jest kierowane ani blokowane.";
 "Could not download the checksum its source publishes." = "Nie udało się pobrać sumy kontrolnej opublikowanej przez źródło.";
 "Not checked: its source publishes no checksum." = "Nie sprawdzono: źródło nie publikuje sumy kontrolnej.";
 "1 range, %lld left out" = "1 zakres, pominięto: %lld";
-"%lld ranges, %lld left out" = "%lld zakresów, pominięto: %lld";
+"%lld ranges, %lld left out" = "Zakresy: %lld, pominięto: %lld";
 "Left out: all rules together would pass the limit of %lld wildcards (this one adds %lld)." = "Pominięto: wszystkie reguły łącznie przekroczyłyby limit %lld symboli wieloznacznych (ta dodaje %lld).";
 "Wildcards left out: %lld. Earlier rules take more than %lld names under each." = "Pominięte symbole wieloznaczne: %lld. Wcześniejsze reguły zajmują ponad %lld nazw pod każdym z nich.";
 "Left out: all Country rules together would pass the limit of %lld ranges (this one adds %lld)." = "Pominięto: wszystkie reguły Kraj łącznie przekroczyłyby limit %lld zakresów (ta dodaje %lld).";
@@ -1262,14 +1262,14 @@
 "This is not a hosts file." = "To nie jest plik hosts.";
 "The server answered HTTP %lld, not the list." = "Serwer odpowiedział kodem HTTP %lld zamiast listy.";
 "The list holds no names to block." = "Lista nie zawiera żadnych nazw do zablokowania.";
-"The new copy has %lld names, under half of the %lld in use, so the copy in use is kept." = "Nowa kopia zawiera %lld nazw, czyli mniej niż połowę z %lld używanych, więc obecna kopia zostaje zachowana.";
+"The new copy has %lld names, under half of the %lld in use, so the copy in use is kept." = "Nowa kopia zawiera nazwy (%lld), czyli mniej niż połowę z %lld używanych, więc obecna kopia zostaje zachowana.";
 
 /* ===== Hosts lists on the Block route ===== */
 "The helper is not running." = "Proces pomocniczy nie działa.";
 "The helper did not answer." = "Proces pomocniczy nie odpowiedział.";
 "A pinned name that a list blocks could not be unpinned." = "Nie udało się odpiąć przypiętej nazwy blokowanej przez listę.";
-"It holds %lld names, over the limit of %lld." = "Zawiera %lld nazw, przekraczając limit %lld.";
-"Its %lld names would take all lists past the limit of %lld." = "Jej %lld nazw sprawiłoby, że wszystkie listy łącznie przekroczyłyby limit %lld.";
+"It holds %lld names, over the limit of %lld." = "Nazwy: %lld, ponad limit %lld.";
+"Its %lld names would take all lists past the limit of %lld." = "Jej nazwy (%lld) sprawiłyby, że wszystkie listy łącznie przekroczyłyby limit %lld.";
 "Off." = "Wyłączone.";
 "A list blocks names only on the Block route." = "Lista blokuje nazwy tylko na trasie Blokuj.";
 "Its route is off, so this list blocks nothing." = "Jej trasa jest wyłączona, więc ta lista niczego nie blokuje.";

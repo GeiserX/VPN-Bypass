@@ -969,7 +969,7 @@
 "Stop Learning" = "Interrompi apprendimento";
 "Done" = "Fine";
 "Forget these names" = "Dimentica questi nomi";
-"Done Learning" = "Apprendimento completato";
+"Done Learning" = "Termina apprendimento";
 "Every name of %@ is routed already" = "Ogni nome di %@ è già instradato";
 "Add %@ instead of these names: it covers every name under the site, now and later" = "Aggiungi %@ al posto di questi nomi: copre ogni sottodominio del sito, ora e in futuro";
 "Add as %@" = "Aggiungi come %@";
