@@ -224,8 +224,8 @@ struct GeneralTab: View {
             GeneralRow(String(localized: "Language"), detail: String(localized: "App language (restart required)")) {
                 Picker(String(localized: "Language"), selection: $selectedLanguage) {
                     Text("System").tag("system")
-                    ForEach(AppLanguage.supported) { language in
-                        Text(verbatim: language.nativeName).tag(language.code)
+                    ForEach(AppLanguage.supported, id: \.self) { code in
+                        Text(verbatim: AppLanguage.nativeName(code)).tag(code)
                     }
                 }
                 .pickerStyle(.menu)

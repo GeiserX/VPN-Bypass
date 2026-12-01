@@ -132,13 +132,21 @@ final class DropdownStatusBlockTests: XCTestCase {
 
     func testTheWidthGrowsWithTheLanguage() {
         XCTAssertEqual(DropdownLayout.width(language: "en"), 340)
+        XCTAssertEqual(DropdownLayout.width(language: "en-GB"), 340)
         XCTAssertEqual(DropdownLayout.width(language: nil), 340)
         XCTAssertGreaterThan(DropdownLayout.width(language: "es"), DropdownLayout.width(language: "en"))
         XCTAssertGreaterThan(DropdownLayout.width(language: "fr-CA"), DropdownLayout.width(language: "en"))
-        for language in ["en", "es", "fr", "de", "fr-FR"] {
+        for language in AppLanguage.supported + ["fr-FR", "zh-TW"] {
             let width = DropdownLayout.width(language: language)
             XCTAssertTrue((DropdownLayout.minWidth...DropdownLayout.maxWidth).contains(width), "\(language): \(width)")
         }
+    }
+
+    /// Every translation gets the same width: no per-language number that nobody measured.
+    func testEveryTranslationGetsTheSameWidth() {
+        let widths = Set(AppLanguage.translationCodes.map { DropdownLayout.width(language: $0) })
+        XCTAssertEqual(widths, [DropdownLayout.maxWidth])
+        XCTAssertEqual(DropdownLayout.width(language: "zh-TW"), DropdownLayout.width(language: "zh-Hant"))
     }
 
     // MARK: Spoken names and translations

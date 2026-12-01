@@ -90,8 +90,7 @@ enum ServiceCatalogue {
         }
         #if DEBUG
         if urls.isEmpty {
-            urls = (Bundle.module.urls(forResourcesWithExtension: "json", subdirectory: nil) ?? [])
-                .filter { $0.lastPathComponent != "languages.json" }
+            urls = Bundle.module.urls(forResourcesWithExtension: "json", subdirectory: nil) ?? []
         }
         #endif
         guard !urls.isEmpty else {

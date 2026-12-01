@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Fail when a localizable string in Sources/ is missing from any supported language.
 
-Reads the supported languages from Sources/VPNBypassCore/Resources/languages.json.
+The supported languages are the Sources/VPNBypassCore/Resources/*.lproj folders.
 Also fails when:
 - a translation's format specifiers differ from its key's,
 - a catalog has a key that no source file uses any more,
-- Info.plist or Proxy/Info.plist CFBundleLocalizations is out of sync with languages.json,
+- Info.plist or Proxy/Info.plist CFBundleLocalizations, or the Proxy/*.lproj folders, name
+  other languages than those folders,
+- Info.plist lost the <!-- VERSION --> marker scripts/bump-version.sh looks for,
 - InfoPlist.strings (app or proxy) is missing a key or has an unknown key.
 
 Each argument must keep its position and type, wherever it sits in the sentence:
@@ -41,12 +43,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 RESOURCES = ROOT / "Sources" / "VPNBypassCore" / "Resources"
 PROXY = ROOT / "Proxy"
-MANIFEST = RESOURCES / "languages.json"
-
-_manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
-REFERENCE = _manifest["default"]
-ALL_LANGUAGES = [entry["code"] for entry in _manifest["languages"]]
-LANGUAGES = [code for code in ALL_LANGUAGES if code != REFERENCE]
+# The reference catalog: checked for unused keys along with the translations.
+REFERENCE = "en"
+ALL_LANGUAGES = [REFERENCE] + sorted(p.stem for p in RESOURCES.glob("*.lproj") if p.stem != REFERENCE)
+LANGUAGES = ALL_LANGUAGES[1:]
 
 # A format specifier: %@, %lld, %1$@, %.1f ...
 SPECIFIER = re.compile(r"%(\d+\$)?[-+ #0-9.]*((?:hh|h|ll|l|q|L)?[@dDiuUxXoOfeEgGcCsSp%])")
@@ -129,12 +129,11 @@ def info_plist_problems() -> list:
         )
         plist_data = json.loads(result.stdout)
         plist_keys = set(plist_data)
-        declared = plist_data.get("CFBundleLocalizations", [])
-        if declared != ALL_LANGUAGES:
-            problems.append(
-                f"{label} CFBundleLocalizations ({len(declared)}) does not match languages.json ({len(ALL_LANGUAGES)}); "
-                f"run scripts/l10n.py sync-plists"
-            )
+        declared = set(plist_data.get("CFBundleLocalizations", []))
+        for code in sorted(set(ALL_LANGUAGES) - declared):
+            problems.append(f"{label} CFBundleLocalizations lacks {code}, which has a folder in {RESOURCES.relative_to(ROOT)}")
+        for code in sorted(declared - set(ALL_LANGUAGES)):
+            problems.append(f"{label} CFBundleLocalizations has {code}, which has no folder in {RESOURCES.relative_to(ROOT)}")
         reference = catalog(REFERENCE, INFO_PLIST_TABLE, base=base)
         for lang in ALL_LANGUAGES:
             entries = catalog(lang, INFO_PLIST_TABLE, base=base)
@@ -144,6 +143,10 @@ def info_plist_problems() -> list:
                     problems.append(f"{prefix} has {json.dumps(key)}, which {label} lacks")
             for key in sorted(set(reference) - set(entries)):
                 problems.append(f"{prefix} is missing {json.dumps(key)}")
+    for code in sorted({p.stem for p in PROXY.glob("*.lproj")} - set(ALL_LANGUAGES)):
+        problems.append(f"Proxy/{code}.lproj has no folder in {RESOURCES.relative_to(ROOT)}")
+    if "</string><!-- VERSION -->" not in INFO_PLIST.read_text(encoding="utf-8"):
+        problems.append("Info.plist lost the <!-- VERSION --> marker scripts/bump-version.sh needs")
     return problems
 
 

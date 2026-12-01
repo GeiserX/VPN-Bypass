@@ -85,11 +85,47 @@ final class LocalizationCoverageTests: XCTestCase {
         XCTAssertEqual(text("Direct", try lproj("zh-Hans")), "直连")
     }
 
-    func testSupportedLanguagesManifestMatchesTwentyLanguagesWithEnglishDefault() throws {
+    /// The lproj folders are the one language list: the picker, both Info.plists and the
+    /// extension's folders must name the same languages, English first.
+    func testTheLanguageFoldersAreTheOneList() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        func folders(_ path: String) throws -> Set<String> {
+            Set(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(path).path)
+                .filter { $0.hasSuffix(".lproj") }.map { String($0.dropLast(6)) })
+        }
+        func declared(_ path: String) throws -> Set<String> {
+            let data = try Data(contentsOf: root.appendingPathComponent(path))
+            let plist = try XCTUnwrap(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+            return Set(try XCTUnwrap(plist["CFBundleLocalizations"] as? [String], path))
+        }
+        let app = try folders("Sources/VPNBypassCore/Resources")
         XCTAssertEqual(AppLanguage.defaultCode, "en")
-        XCTAssertEqual(AppLanguage.supported.count, 20)
-        XCTAssertEqual(AppLanguage.supported.first?.code, "en")
-        XCTAssertEqual(Set(AppLanguage.supported.map(\.code)).count, AppLanguage.supported.count)
+        XCTAssertEqual(AppLanguage.supported.first, "en")
+        XCTAssertEqual(Set(AppLanguage.supported), app)
+        XCTAssertEqual(AppLanguage.supported.count, app.count, "no duplicates")
+        XCTAssertEqual(try folders("Proxy"), app)
+        XCTAssertEqual(try declared("Info.plist"), app)
+        XCTAssertEqual(try declared("Proxy/Info.plist"), app)
+    }
+
+    /// macOS names each language in itself, so the picker needs no table of names.
+    func testThePickerNamesEachLanguageInItself() {
+        XCTAssertEqual(AppLanguage.nativeName("en"), "English")
+        XCTAssertEqual(AppLanguage.nativeName("es"), "Español")
+        XCTAssertEqual(AppLanguage.nativeName("fr"), "Français")
+        XCTAssertEqual(AppLanguage.nativeName("zh-Hans"), "简体中文")
+        XCTAssertEqual(AppLanguage.nativeName("zh-Hant"), "繁體中文")
+        for code in AppLanguage.supported {
+            XCTAssertNotEqual(AppLanguage.nativeName(code), code, code)
+        }
+    }
+
+    /// Editing CFBundleLocalizations must keep the marker scripts/bump-version.sh finds the
+    /// version by; a plist rewrite once dropped it.
+    func testInfoPlistKeepsTheVersionMarker() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let info = try String(contentsOf: root.appendingPathComponent("Info.plist"), encoding: .utf8)
+        XCTAssertTrue(info.contains("</string><!-- VERSION -->"))
     }
 
     /// The route row's type badge and status, the rule row's match badge and the rule's route

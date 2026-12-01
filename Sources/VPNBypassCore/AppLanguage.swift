@@ -1,9 +1,9 @@
 // AppLanguage.swift
-// Single source of truth for the app's supported languages, backed by Resources/languages.json.
-// Adding a new language only requires adding it to languages.json, running `scripts/l10n.py sync-plists`,
-// and providing its .lproj strings catalogs.
+// The languages the app ships. The `xx.lproj` folders in Resources are the one list: the
+// picker, the tests and scripts/check-localizations.py all read it from there, and macOS
+// names each language itself, so adding one is a new folder plus its code in the two
+// Info.plist CFBundleLocalizations lists (check-localizations.py fails when they drift).
 
-import CoreGraphics
 import Foundation
 
 /// The language the app's sentences come in, which can differ from the system region's (the
@@ -11,95 +11,39 @@ import Foundation
 /// is not among the supported translations): dates and lists inside a sentence follow the chosen
 /// language, never the system locale.
 public enum AppLanguage {
-    public struct SupportedLanguage: Codable, Equatable, Hashable, Identifiable, Sendable {
-        public let code: String
-        public let nativeName: String
-        public let dropdownExtraWidth: CGFloat
-        public let rtl: Bool
+    /// The reference language, and the one the app falls back to.
+    public static let defaultCode = "en"
 
-        public var id: String { code }
+    /// Every language the app ships, English first, the rest by their own names.
+    public static let supported: [String] = codes(languageBundle.localizations)
 
-        public init(code: String, nativeName: String, dropdownExtraWidth: CGFloat = 0, rtl: Bool = false) {
-            self.code = code
-            self.nativeName = nativeName
-            self.dropdownExtraWidth = dropdownExtraWidth
-            self.rtl = rtl
-        }
-    }
-
-    private struct Manifest: Codable {
-        let `default`: String
-        let languages: [SupportedLanguage]
-    }
-
-    /// The canonical default/reference language code.
-    public static let defaultCode: String = loadedManifest.default
-
-    /// Every language the app ships, in picker display order (loaded from `languages.json`).
-    public static let supported: [SupportedLanguage] = loadedManifest.languages
-
-    /// Non-reference translation codes (every supported language except `defaultCode`).
+    /// Every supported language except `defaultCode`.
     public static var translationCodes: [String] {
-        supported.map(\.code).filter { $0 != defaultCode }
+        supported.filter { $0 != defaultCode }
     }
 
-    private static let loadedManifest: Manifest = {
-        var bundles: [Bundle] = [.main]
+    /// The bundle's localizations in picker order: English first, then by native name.
+    static func codes(_ localizations: [String]) -> [String] {
+        let others = Set(localizations).subtracting(["Base", defaultCode])
+        return [defaultCode] + others.sorted {
+            nativeName($0).localizedStandardCompare(nativeName($1)) == .orderedAscending
+        }
+    }
+
+    /// A language's name in that language ("Español", "简体中文"), as macOS spells it.
+    public static func nativeName(_ code: String) -> String {
+        let locale = Locale(identifier: code)
+        guard let name = locale.localizedString(forIdentifier: code), let first = name.first else { return code }
+        return String(first).capitalized(with: locale) + name.dropFirst()
+    }
+
+    /// The app bundle; a test or `swift run` has no lproj folders there, so it reads the
+    /// package's resources instead.
+    private static var languageBundle: Bundle {
         #if DEBUG
-        bundles.append(.module)
+        if Bundle.main.localizations.count <= 1 { return .module }
         #endif
-        for bundle in bundles {
-            if let url = bundle.url(forResource: "languages", withExtension: "json"),
-               let data = try? Data(contentsOf: url),
-               let manifest = try? JSONDecoder().decode(Manifest.self, from: data),
-               !manifest.languages.isEmpty {
-                return manifest
-            }
-        }
-        return Manifest(default: "en", languages: fallbackLanguages)
-    }()
-
-    /// Compile-time fallback matching `Resources/languages.json` when running outside a bundle.
-    private static let fallbackLanguages: [SupportedLanguage] = [
-        SupportedLanguage(code: "en", nativeName: "English", dropdownExtraWidth: 0, rtl: false),
-        SupportedLanguage(code: "es", nativeName: "Español", dropdownExtraWidth: 40, rtl: false),
-        SupportedLanguage(code: "fr", nativeName: "Français", dropdownExtraWidth: 60, rtl: false),
-        SupportedLanguage(code: "de", nativeName: "Deutsch", dropdownExtraWidth: 60, rtl: false),
-        SupportedLanguage(code: "it", nativeName: "Italiano", dropdownExtraWidth: 45, rtl: false),
-        SupportedLanguage(code: "pt-BR", nativeName: "Português (Brasil)", dropdownExtraWidth: 50, rtl: false),
-        SupportedLanguage(code: "nl", nativeName: "Nederlands", dropdownExtraWidth: 45, rtl: false),
-        SupportedLanguage(code: "pl", nativeName: "Polski", dropdownExtraWidth: 55, rtl: false),
-        SupportedLanguage(code: "ru", nativeName: "Русский", dropdownExtraWidth: 60, rtl: false),
-        SupportedLanguage(code: "uk", nativeName: "Українська", dropdownExtraWidth: 60, rtl: false),
-        SupportedLanguage(code: "sv", nativeName: "Svenska", dropdownExtraWidth: 35, rtl: false),
-        SupportedLanguage(code: "tr", nativeName: "Türkçe", dropdownExtraWidth: 40, rtl: false),
-        SupportedLanguage(code: "ar", nativeName: "العربية", dropdownExtraWidth: 30, rtl: true),
-        SupportedLanguage(code: "hi", nativeName: "हिन्दी", dropdownExtraWidth: 40, rtl: false),
-        SupportedLanguage(code: "id", nativeName: "Bahasa Indonesia", dropdownExtraWidth: 40, rtl: false),
-        SupportedLanguage(code: "vi", nativeName: "Tiếng Việt", dropdownExtraWidth: 45, rtl: false),
-        SupportedLanguage(code: "ja", nativeName: "日本語", dropdownExtraWidth: 20, rtl: false),
-        SupportedLanguage(code: "ko", nativeName: "한국어", dropdownExtraWidth: 10, rtl: false),
-        SupportedLanguage(code: "zh-Hans", nativeName: "简体中文", dropdownExtraWidth: 0, rtl: false),
-        SupportedLanguage(code: "zh-Hant", nativeName: "繁體中文", dropdownExtraWidth: 0, rtl: false),
-    ]
-
-    /// Finds the supported language entry matching a full code (`zh-Hans`, `pt-BR`) or its
-    /// primary language prefix (`es-MX` → `es`, `pt` → `pt-BR`).
-    public static func match(_ language: String?) -> SupportedLanguage? {
-        guard let language, !language.isEmpty else { return nil }
-        let normalized = language.replacingOccurrences(of: "_", with: "-")
-        if let exact = supported.first(where: { $0.code.caseInsensitiveCompare(normalized) == .orderedSame }) {
-            return exact
-        }
-        let prefix = String(normalized.split(separator: "-").first ?? Substring(normalized))
-        return supported.first(where: {
-            $0.code.split(separator: "-").first.map { String($0).caseInsensitiveCompare(prefix) == .orderedSame } ?? false
-        })
-    }
-
-    /// Extra horizontal room for the menu bar dropdown so longer languages sit on one line.
-    public static func dropdownExtraWidth(for language: String?) -> CGFloat {
-        match(language)?.dropdownExtraWidth ?? 0
+        return .main
     }
 
     /// The language a bundle's strings come in: an `xx.lproj` bundle's own, otherwise the one

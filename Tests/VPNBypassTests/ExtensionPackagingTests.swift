@@ -151,7 +151,7 @@ final class ExtensionPackagingTests: XCTestCase {
 
     func testTheApprovalAlertTextIsInEveryLanguage() throws {
         let english = try XCTUnwrap(try plist("Proxy/Info.plist")["NSSystemExtensionUsageDescription"] as? String)
-        let languages = AppLanguage.supported.map(\.code)
+        let languages = AppLanguage.supported
         var seen: Set<String> = []
         for language in languages {
             let strings = try plist("Proxy/\(language).lproj/InfoPlist.strings")
@@ -171,7 +171,7 @@ final class ExtensionPackagingTests: XCTestCase {
         XCTAssertEqual(info["CFBundleDisplayName"] as? String, "VPN Bypass")
         XCTAssertEqual(info["CFBundleName"] as? String, "VPN Bypass")
         // No language renames it: the name is the same everywhere.
-        for language in AppLanguage.supported.map(\.code) {
+        for language in AppLanguage.supported {
             let strings = try plist("Sources/VPNBypassCore/Resources/\(language).lproj/InfoPlist.strings")
             XCTAssertNil(strings["CFBundleDisplayName"], language)
         }

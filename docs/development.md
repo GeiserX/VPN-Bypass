@@ -8,23 +8,21 @@ See [Build from source](getting-started.md#build-from-source) and [Xcode](gettin
 
 ## Translations
 
-The app defaults to English (`en`) and ships in 20 languages, defined in one manifest: `Sources/VPNBypassCore/Resources/languages.json`. `AppLanguage.supported` reads that manifest for the Settings → General language picker, `DropdownLayout` reads each language's extra menu bar width from it, and `scripts/check-localizations.py` checks every language listed in it.
+The app defaults to English (`en`) and ships in 20 languages. Each language is one folder, `Sources/VPNBypassCore/Resources/<language>.lproj`, and those folders are the list: the Settings → General language picker shows one entry per folder, named by macOS in that language.
 
-The texts live in `Sources/VPNBypassCore/Resources/<language>.lproj/Localizable.strings`, keyed by the English text, plus macOS permission prompts in `Sources/VPNBypassCore/Resources/<language>.lproj/InfoPlist.strings` and `Proxy/<language>.lproj/InfoPlist.strings`.
+The texts live in `Sources/VPNBypassCore/Resources/<language>.lproj/Localizable.strings`, keyed by the English text, plus the macOS permission prompts in `Sources/VPNBypassCore/Resources/<language>.lproj/InfoPlist.strings` and `Proxy/<language>.lproj/InfoPlist.strings`.
 
-### Adding or updating a translation
+### Adding a language
 
-1. Add the language entry to `Sources/VPNBypassCore/Resources/languages.json` (and update `AppLanguage.fallbackLanguages` to match).
-2. Run `python3 scripts/l10n.py sync-plists` to sync `CFBundleLocalizations` in `Info.plist` and `Proxy/Info.plist`.
-3. Export missing keys with `python3 scripts/l10n.py export <lang> --missing -o missing.json`, translate them, and import with `python3 scripts/l10n.py import <lang> missing.json` (which preserves section headers, key order, and validates format specifiers and `plutil` syntax).
-4. Add `InfoPlist.strings` for both `Sources/VPNBypassCore/Resources/<lang>.lproj/` and `Proxy/<lang>.lproj/` (or use `python3 scripts/l10n.py import-info <file.json>`).
-5. Check status across all languages with `python3 scripts/l10n.py status` and run the full compiler-backed check:
+1. Copy `Sources/VPNBypassCore/Resources/en.lproj` and `Proxy/en.lproj` to `<language>.lproj` beside them, and translate the values.
+2. Add the code to `CFBundleLocalizations` in `Info.plist` and in `Proxy/Info.plist`, by hand. Keep the `<!-- VERSION -->` comment in `Info.plist`: `scripts/bump-version.sh` needs it.
+3. Run the check:
 
 ```bash
 python3 scripts/check-localizations.py
 ```
 
-[The script](https://github.com/GeiserX/VPN-Bypass/blob/main/scripts/check-localizations.py) builds `VPNBypassCore` in a temporary directory with the compiler's `-emit-localized-strings` flag. The compiler then writes out every literal passed to `String(localized:)`, `Text`, `Button`, `.help` and the other localizable APIs, with the placeholder each interpolation becomes (`%lld` for an integer, `%@` for a string). The script fails when any translation in `languages.json` lacks one of those keys, when a translation's placeholders differ from its key's, when `Info.plist` / `Proxy/Info.plist` is out of sync with `languages.json`, or when any catalog has a key that no source file uses. Such a key means a lookup went back to a plain literal, or a string was removed and its line was not. Restore the lookup, or delete the line from every catalog. The check only sees whether a key is used somewhere: when another source uses the same key, as with "Direct" or "VPN", a lookup can go back to a literal and the check stays green. Those labels need a test in `Tests/VPNBypassTests/LocalizationCoverageTests.swift`. The script skips keys with no letters, such as `%lld/%lld` or `8080`. Names that read the same in every language, such as `SOCKS5` or `example.com`, get a line whose value is the English text. CI runs the script after `swift test`.
+[The script](https://github.com/GeiserX/VPN-Bypass/blob/main/scripts/check-localizations.py) builds `VPNBypassCore` in a temporary directory with the compiler's `-emit-localized-strings` flag. The compiler then writes out every literal passed to `String(localized:)`, `Text`, `Button`, `.help` and the other localizable APIs, with the placeholder each interpolation becomes (`%lld` for an integer, `%@` for a string). The script fails when any translation lacks one of those keys, when a translation's placeholders differ from its key's, when `Info.plist` or `Proxy/Info.plist` lists other languages than the folders, or when any catalog has a key that no source file uses. Such a key means a lookup went back to a plain literal, or a string was removed and its line was not. Restore the lookup, or delete the line from every catalog. The check only sees whether a key is used somewhere: when another source uses the same key, as with "Direct" or "VPN", a lookup can go back to a literal and the check stays green. Those labels need a test in `Tests/VPNBypassTests/LocalizationCoverageTests.swift`. The script skips keys with no letters, such as `%lld/%lld` or `8080`. Names that read the same in every language, such as `SOCKS5` or `example.com`, get a line whose value is the English text. CI runs the script after `swift test`.
 
 The compiler only sees literals. A literal passed through a `String` parameter, or returned as a `String`, is shown as typed and never translated. Take a `LocalizedStringKey` instead, and the literal becomes a key.
 
