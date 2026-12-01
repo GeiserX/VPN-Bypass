@@ -1,0 +1,2 @@
+/* The approval alert macOS shows when per-app routing is turned on (Türkçe). */
+"NSSystemExtensionUsageDescription" = "VPN Bypass bu uzantıyı uygulama bazlı yönlendirme için kullanır: listelediğiniz uygulamalar VPN dışında bağlanır.";

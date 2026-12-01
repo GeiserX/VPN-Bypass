@@ -1,0 +1,2 @@
+/* The approval alert macOS shows when per-app routing is turned on (한국어). */
+"NSSystemExtensionUsageDescription" = "VPN Bypass는 앱별 라우팅에 이 확장 프로그램을 사용합니다. 목록에 있는 앱은 VPN을 거치지 않고 연결됩니다.";

@@ -1,0 +1,2 @@
+/* InfoPlist.strings — हिन्दी. Shown by macOS in the Automation prompt. */
+"NSAppleEventsUsageDescription" = "VPN Bypass आपके ब्राउज़र के सक्रिय टैब का पता पढ़ता है ताकि आप जिस साइट पर हैं उसे अपनी सूचियों में जोड़ने का विकल्प दे सके।";

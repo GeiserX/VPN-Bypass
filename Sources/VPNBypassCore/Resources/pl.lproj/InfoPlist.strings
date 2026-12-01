@@ -1,0 +1,2 @@
+/* InfoPlist.strings — Polski. Shown by macOS in the Automation prompt. */
+"NSAppleEventsUsageDescription" = "VPN Bypass odczytuje adres aktywnej karty przeglądarki, aby zaproponować dodanie odwiedzanej witryny do Twoich list.";

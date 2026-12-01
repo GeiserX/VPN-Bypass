@@ -224,9 +224,9 @@ struct GeneralTab: View {
             GeneralRow(String(localized: "Language"), detail: String(localized: "App language (restart required)")) {
                 Picker(String(localized: "Language"), selection: $selectedLanguage) {
                     Text("System").tag("system")
-                    Text("English").tag("en")
-                    Text("Español").tag("es")
-                    Text("Français").tag("fr")
+                    ForEach(AppLanguage.supported) { language in
+                        Text(verbatim: language.nativeName).tag(language.code)
+                    }
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()

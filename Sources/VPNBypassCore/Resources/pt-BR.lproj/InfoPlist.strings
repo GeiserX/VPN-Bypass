@@ -1,0 +1,2 @@
+/* InfoPlist.strings — Português (Brasil). Shown by macOS in the Automation prompt. */
+"NSAppleEventsUsageDescription" = "O VPN Bypass lê o endereço da aba ativa do navegador para oferecer adicionar o site que você está visitando às suas listas.";

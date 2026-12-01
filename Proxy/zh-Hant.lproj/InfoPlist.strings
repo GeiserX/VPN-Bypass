@@ -1,0 +1,2 @@
+/* The approval alert macOS shows when per-app routing is turned on (繁體中文). */
+"NSSystemExtensionUsageDescription" = "VPN Bypass 使用此延伸功能進行個別 App 路由：清單中的 App 會繞過 VPN 連線。";

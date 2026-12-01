@@ -97,8 +97,9 @@ bundle: build build-helper
 	@cp assets/menubar-icon-active@2x.png "$(APP_BUNDLE)/Contents/Resources/"
 	@cp assets/menubar-icon-error.png "$(APP_BUNDLE)/Contents/Resources/"
 	@cp assets/menubar-icon-error@2x.png "$(APP_BUNDLE)/Contents/Resources/"
-	@# Copy localizations
+	@# Copy localizations and language manifest
 	@cp -R Sources/VPNBypassCore/Resources/*.lproj "$(APP_BUNDLE)/Contents/Resources/"
+	@cp Sources/VPNBypassCore/Resources/languages.json "$(APP_BUNDLE)/Contents/Resources/"
 	@# Copy the service catalogue; an empty copy fails here instead of shipping no services
 	@mkdir -p "$(APP_BUNDLE)/Contents/Resources/catalogue"
 	@cp Sources/VPNBypassCore/Resources/catalogue/*.json "$(APP_BUNDLE)/Contents/Resources/catalogue/"

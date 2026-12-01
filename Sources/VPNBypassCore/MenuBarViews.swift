@@ -1718,17 +1718,15 @@ enum DropdownLayout {
     static let maxWidth: CGFloat = 400
 
     static func width(language: String?) -> CGFloat {
-        let extra: CGFloat
-        switch language.map({ String($0.prefix(2)) }) {
-        case "es": extra = 40
-        case "fr": extra = 60
-        default: extra = 0
-        }
+        let extra = AppLanguage.dropdownExtraWidth(for: language)
         return min(maxWidth, minWidth + extra)
     }
 
+    /// Optional language override for offscreen screenshot tests.
+    nonisolated(unsafe) static var languageOverrideForTests: String?
+
     /// The width for the language the app runs in.
-    static var current: CGFloat { width(language: Bundle.main.preferredLocalizations.first) }
+    static var current: CGFloat { width(language: languageOverrideForTests ?? Bundle.main.preferredLocalizations.first) }
 }
 
 /// What the status block says, as a pure function of the app's state, so every state and its

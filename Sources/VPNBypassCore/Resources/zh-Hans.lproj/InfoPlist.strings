@@ -1,0 +1,2 @@
+/* InfoPlist.strings — 简体中文. Shown by macOS in the Automation prompt. */
+"NSAppleEventsUsageDescription" = "VPN Bypass 会读取浏览器当前标签页的网址，以便让你将正在访问的网站加入名单。";

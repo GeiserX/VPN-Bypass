@@ -1,0 +1,2 @@
+/* InfoPlist.strings — Svenska. Shown by macOS in the Automation prompt. */
+"NSAppleEventsUsageDescription" = "VPN Bypass läser adressen för webbläsarens aktiva flik för att erbjuda att lägga till webbplatsen du besöker i dina listor.";

@@ -1,0 +1,2 @@
+/* InfoPlist.strings — Українська. Shown by macOS in the Automation prompt. */
+"NSAppleEventsUsageDescription" = "VPN Bypass зчитує адресу активної вкладки браузера, щоб запропонувати додати відкритий сайт до ваших списків.";

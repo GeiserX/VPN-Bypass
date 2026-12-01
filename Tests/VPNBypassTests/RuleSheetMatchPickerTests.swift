@@ -15,7 +15,7 @@ final class RuleSheetMatchPickerTests: XCTestCase {
 
     /// The Match choices in each language the app ships; `.main` has no translations here.
     private func bundles() throws -> [(String, Bundle)] {
-        try [("en", .main)] + ["es", "fr"].map { language in
+        try [("en", .main)] + AppLanguage.translationCodes.map { language in
             (language, try XCTUnwrap(Bundle(url: Self.root.appendingPathComponent("Sources/VPNBypassCore/Resources/\(language).lproj"))))
         }
     }

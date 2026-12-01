@@ -1,0 +1,2 @@
+/* InfoPlist.strings — 繁體中文. Shown by macOS in the Automation prompt. */
+"NSAppleEventsUsageDescription" = "VPN Bypass 會讀取瀏覽器目前分頁的網址，以便讓你將正在造訪的網站加入清單。";

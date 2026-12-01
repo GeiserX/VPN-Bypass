@@ -25,7 +25,7 @@ final class LocalizationCoverageTests: XCTestCase {
     ]
 
     func testTheHelperRepairNotificationsAreTranslated() throws {
-        for language in ["es", "fr"] {
+        for language in AppLanguage.translationCodes {
             let bundle = try lproj(language)
             for key in helperRepair + ["Fix…",
                                        "The privileged helper isn't ready, so no routes could be applied."] {
@@ -37,7 +37,7 @@ final class LocalizationCoverageTests: XCTestCase {
     /// The notification sends the user to a page by name, so it has to use the names the
     /// translated Settings window shows.
     func testTheRepairNotificationsNameThePagesAsSettingsShowsThem() throws {
-        for language in ["es", "fr"] {
+        for language in AppLanguage.translationCodes {
             let bundle = try lproj(language)
             let path = "\(text("Settings", bundle)) → \(text("Status", bundle))"
             for key in helperRepair {
@@ -46,6 +46,7 @@ final class LocalizationCoverageTests: XCTestCase {
         }
         XCTAssertTrue(text(helperRepair[0], try lproj("es")).contains("Ajustes → Estado"))
         XCTAssertTrue(text(helperRepair[0], try lproj("fr")).contains("Réglages → État"))
+        XCTAssertTrue(text(helperRepair[0], try lproj("zh-Hans")).contains("设置 → 状态"))
     }
 
     func testTheRoutesAndRulesPagesAreTranslated() throws {
@@ -54,7 +55,7 @@ final class LocalizationCoverageTests: XCTestCase {
                     "e.g. Residential Proxy", "e.g. Work VPN",
                     "Tailscale Peer", "Everything else", "Match", "Pattern", "Edit Rule", "No rules yet",
                     "Primary VPN (automatic)"]
-        for language in ["es", "fr"] {
+        for language in AppLanguage.translationCodes {
             let bundle = try lproj(language)
             for key in keys {
                 XCTAssertNotEqual(text(key, bundle), key, "\(language) leaves \"\(key)\" in English")
@@ -74,13 +75,21 @@ final class LocalizationCoverageTests: XCTestCase {
                     "Port must be a number between 1 and 65535.", "Select a service.", "Pattern is required.",
                     "Enter a valid IPv4 address (e.g. 10.0.0.5).", "Enter a valid IPv4 CIDR range (e.g. 10.0.0.0/8).",
                     "Select a route."]
-        for language in ["es", "fr"] {
+        for language in AppLanguage.translationCodes {
             let bundle = try lproj(language)
             for key in keys {
                 XCTAssertNotEqual(text(key, bundle), key, "\(language) leaves \"\(key)\" in English")
             }
         }
         XCTAssertEqual(text("Direct", try lproj("es")), "Directo")
+        XCTAssertEqual(text("Direct", try lproj("zh-Hans")), "直连")
+    }
+
+    func testSupportedLanguagesManifestMatchesTwentyLanguagesWithEnglishDefault() throws {
+        XCTAssertEqual(AppLanguage.defaultCode, "en")
+        XCTAssertEqual(AppLanguage.supported.count, 20)
+        XCTAssertEqual(AppLanguage.supported.first?.code, "en")
+        XCTAssertEqual(Set(AppLanguage.supported.map(\.code)).count, AppLanguage.supported.count)
     }
 
     /// The route row's type badge and status, the rule row's match badge and the rule's route
