@@ -22,9 +22,12 @@ public enum AppLanguage {
         supported.filter { $0 != defaultCode }
     }
 
-    /// The bundle's localizations in picker order: English first, then by native name.
+    /// The bundle's localizations in picker order: English first, then by native name. Some
+    /// SwiftPM versions lowercase the folder names in a package's resource bundle (pt-br,
+    /// zh-hans), so each code is spelled the way the folders and Info.plist spell it.
     static func codes(_ localizations: [String]) -> [String] {
-        let others = Set(localizations).subtracting(["Base", defaultCode])
+        let others = Set(localizations.filter { $0 != "Base" }.map(Locale.canonicalLanguageIdentifier(from:)))
+            .subtracting([defaultCode])
         return [defaultCode] + others.sorted {
             nativeName($0).localizedStandardCompare(nativeName($1)) == .orderedAscending
         }

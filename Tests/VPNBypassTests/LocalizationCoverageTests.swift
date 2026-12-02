@@ -106,6 +106,10 @@ final class LocalizationCoverageTests: XCTestCase {
         XCTAssertEqual(try folders("Proxy"), app)
         XCTAssertEqual(try declared("Info.plist"), app)
         XCTAssertEqual(try declared("Proxy/Info.plist"), app)
+        // Xcode 26.6's SwiftPM lowercases the folder names in the test bundle (pt-br, zh-hans).
+        let lowercased = AppLanguage.codes(["Base", "zh-hans", "en", "pt-br"])
+        XCTAssertEqual(lowercased.first, "en")
+        XCTAssertEqual(Set(lowercased), ["en", "pt-BR", "zh-Hans"])
     }
 
     /// macOS names each language in itself, so the picker needs no table of names.
