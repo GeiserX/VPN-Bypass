@@ -1,0 +1,2 @@
+/* The approval alert macOS shows when per-app routing is turned on (Svenska). */
+"NSSystemExtensionUsageDescription" = "VPN Bypass använder detta tillägg för appspecifik dirigering: apparna du listar ansluter utanför VPN.";

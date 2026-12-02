@@ -1,0 +1,2 @@
+/* The approval alert macOS shows when per-app routing is turned on (日本語). */
+"NSSystemExtensionUsageDescription" = "VPN Bypass はアプリ単位のルーティングにこの機能拡張を使用します。リストに登録したアプリは VPN を経由せず接続します。";

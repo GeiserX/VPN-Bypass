@@ -1,0 +1,2 @@
+/* The approval alert macOS shows when per-app routing is turned on (العربية). */
+"NSSystemExtensionUsageDescription" = "يستخدم VPN Bypass هذا الامتداد للتوجيه حسب التطبيق: تتصل التطبيقات المدرجة خارج شبكة VPN.";

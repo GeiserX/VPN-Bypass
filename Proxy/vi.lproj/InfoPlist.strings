@@ -1,0 +1,2 @@
+/* The approval alert macOS shows when per-app routing is turned on (Tiếng Việt). */
+"NSSystemExtensionUsageDescription" = "VPN Bypass sử dụng tiện ích mở rộng này để định tuyến theo ứng dụng: các ứng dụng bạn liệt kê sẽ kết nối bên ngoài VPN.";

@@ -1,0 +1,2 @@
+/* InfoPlist.strings — 日本語. Shown by macOS in the Automation prompt. */
+"NSAppleEventsUsageDescription" = "VPN Bypass は閲覧中のサイトをリストに追加できるよう、ブラウザの最前面タブのアドレスを読み取ります。";

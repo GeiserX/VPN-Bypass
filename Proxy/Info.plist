@@ -9,6 +9,23 @@
 		<string>en</string>
 		<string>es</string>
 		<string>fr</string>
+		<string>de</string>
+		<string>it</string>
+		<string>pt-BR</string>
+		<string>nl</string>
+		<string>pl</string>
+		<string>ru</string>
+		<string>uk</string>
+		<string>sv</string>
+		<string>tr</string>
+		<string>ar</string>
+		<string>hi</string>
+		<string>id</string>
+		<string>vi</string>
+		<string>ja</string>
+		<string>ko</string>
+		<string>zh-Hans</string>
+		<string>zh-Hant</string>
 	</array>
 	<key>CFBundleDisplayName</key>
 	<string>VPN Bypass</string>

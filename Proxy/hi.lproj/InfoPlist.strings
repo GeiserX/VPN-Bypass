@@ -1,0 +1,2 @@
+/* The approval alert macOS shows when per-app routing is turned on (हिन्दी). */
+"NSSystemExtensionUsageDescription" = "VPN Bypass प्रति-ऐप रूटिंग के लिए इस एक्सटेंशन का उपयोग करता है: आपके द्वारा सूचीबद्ध ऐप VPN के बाहर कनेक्ट होते हैं।";

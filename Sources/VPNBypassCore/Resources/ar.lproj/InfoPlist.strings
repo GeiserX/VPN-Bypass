@@ -1,0 +1,2 @@
+/* InfoPlist.strings — العربية. Shown by macOS in the Automation prompt. */
+"NSAppleEventsUsageDescription" = "يقرأ VPN Bypass عنوان علامة التبويب النشطة في متصفحك ليقترح إضافة الموقع الذي تزوره إلى قوائمك.";

@@ -1,0 +1,2 @@
+/* InfoPlist.strings — Nederlands. Shown by macOS in the Automation prompt. */
+"NSAppleEventsUsageDescription" = "VPN Bypass leest het adres van het actieve browsertabblad om aan te bieden de huidige website aan je lijsten toe te voegen.";

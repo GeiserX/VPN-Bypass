@@ -1,0 +1,2 @@
+/* InfoPlist.strings — Tiếng Việt. Shown by macOS in the Automation prompt. */
+"NSAppleEventsUsageDescription" = "VPN Bypass đọc địa chỉ tab hiện tại của trình duyệt để gợi ý thêm trang web bạn đang truy cập vào danh sách của bạn.";

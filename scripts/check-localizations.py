@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
-"""Fail when a localizable string in Sources/ has no Spanish or French entry.
+"""Fail when a localizable string in Sources/ is missing from any supported language.
 
-Also fails when a Spanish or French entry's format specifiers differ from its
-key's, and when a catalog has a key that no source file uses any more. Each
-argument must keep its position and type, wherever it sits in the sentence:
+The supported languages are the Sources/VPNBypassCore/Resources/*.lproj folders.
+Also fails when:
+- a translation's format specifiers differ from its key's,
+- a catalog has a key that no source file uses any more,
+- Info.plist or Proxy/Info.plist CFBundleLocalizations, or the Proxy/*.lproj folders, name
+  other languages than those folders,
+- Info.plist lost the <!-- VERSION --> marker scripts/bump-version.sh looks for,
+- InfoPlist.strings (app or proxy) is missing a key or has an unknown key.
+
+Each argument must keep its position and type, wherever it sits in the sentence:
 "%2$@ y %1$@" matches "%@ and %@", "%1$@ y %1$@" does not.
 
 The keys come from the Swift compiler, not from a regex over the source: an
@@ -15,11 +22,6 @@ and the other localizable APIs to a .stringsdata file per source file.
 Usage:
     scripts/check-localizations.py                     # builds VPNBypassCore in a temp dir
     scripts/check-localizations.py --stringsdata DIR   # reads .stringsdata files already under DIR
-
-A key no source file uses means a translated string went back to a plain
-literal (Text(someString) shows a String as it is, in English), or a string was
-removed and its catalog line was not. Either way the line is dead: restore the
-lookup or delete the line from en, es and fr.
 
 Keys with no letter outside their format specifiers ("%lld/%lld", "8080") are
 skipped. Names and examples that read the same in every language ("SOCKS5",
@@ -40,9 +42,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RESOURCES = ROOT / "Sources" / "VPNBypassCore" / "Resources"
-LANGUAGES = ["es", "fr"]
+PROXY = ROOT / "Proxy"
 # The reference catalog: checked for unused keys along with the translations.
 REFERENCE = "en"
+ALL_LANGUAGES = [REFERENCE] + sorted(p.stem for p in RESOURCES.glob("*.lproj") if p.stem != REFERENCE)
+LANGUAGES = ALL_LANGUAGES[1:]
+
 # A format specifier: %@, %lld, %1$@, %.1f ...
 SPECIFIER = re.compile(r"%(\d+\$)?[-+ #0-9.]*((?:hh|h|ll|l|q|L)?[@dDiuUxXoOfeEgGcCsSp%])")
 
@@ -88,8 +93,8 @@ def source_keys(root: Path) -> dict:
     return keys
 
 
-def catalog(language: str, table: str) -> dict:
-    path = RESOURCES / f"{language}.lproj" / f"{table}.strings"
+def catalog(language: str, table: str, base: Path = RESOURCES) -> dict:
+    path = base / f"{language}.lproj" / f"{table}.strings"
     if not path.exists():
         return {}
     result = subprocess.run(
@@ -104,29 +109,44 @@ def catalog_tables() -> list:
     return sorted({path.stem for path in RESOURCES.glob("*.lproj/*.strings")})
 
 
-# InfoPlist.strings translates Info.plist values (the Automation prompt's text), not source
-# strings, so its keys are checked against Info.plist instead of the compiler's keys.
+# InfoPlist.strings translates Info.plist values (the Automation and System Extension prompts),
+# not source strings, so its keys are checked against Info.plist instead of the compiler's keys.
 INFO_PLIST_TABLE = "InfoPlist"
 INFO_PLIST = ROOT / "Info.plist"
+PROXY_INFO_PLIST = PROXY / "Info.plist"
 
 
 def info_plist_problems() -> list:
-    """One line for each InfoPlist.strings key that Info.plist lacks, and each language missing
-    a key the reference has."""
-    result = subprocess.run(
-        ["plutil", "-convert", "json", "-o", "-", str(INFO_PLIST)],
-        check=True, capture_output=True, text=True,
-    )
-    plist_keys = set(json.loads(result.stdout))
-    reference = catalog(REFERENCE, INFO_PLIST_TABLE)
+    """Verify CFBundleLocalizations and InfoPlist.strings in both app and proxy bundles."""
     problems = []
-    for lang in [REFERENCE] + LANGUAGES:
-        entries = catalog(lang, INFO_PLIST_TABLE)
-        for key in sorted(entries):
-            if key not in plist_keys:
-                problems.append(f"{lang}.lproj/{INFO_PLIST_TABLE}.strings has {json.dumps(key)}, which Info.plist lacks")
-        for key in sorted(set(reference) - set(entries)):
-            problems.append(f"{lang}.lproj/{INFO_PLIST_TABLE}.strings is missing {json.dumps(key)}")
+    for label, plist_path, base in [
+        ("Info.plist", INFO_PLIST, RESOURCES),
+        ("Proxy/Info.plist", PROXY_INFO_PLIST, PROXY),
+    ]:
+        result = subprocess.run(
+            ["plutil", "-convert", "json", "-o", "-", str(plist_path)],
+            check=True, capture_output=True, text=True,
+        )
+        plist_data = json.loads(result.stdout)
+        plist_keys = set(plist_data)
+        declared = set(plist_data.get("CFBundleLocalizations", []))
+        for code in sorted(set(ALL_LANGUAGES) - declared):
+            problems.append(f"{label} CFBundleLocalizations lacks {code}, which has a folder in {RESOURCES.relative_to(ROOT)}")
+        for code in sorted(declared - set(ALL_LANGUAGES)):
+            problems.append(f"{label} CFBundleLocalizations has {code}, which has no folder in {RESOURCES.relative_to(ROOT)}")
+        reference = catalog(REFERENCE, INFO_PLIST_TABLE, base=base)
+        for lang in ALL_LANGUAGES:
+            entries = catalog(lang, INFO_PLIST_TABLE, base=base)
+            prefix = f"{base.relative_to(ROOT)}/{lang}.lproj/{INFO_PLIST_TABLE}.strings"
+            for key in sorted(entries):
+                if key not in plist_keys:
+                    problems.append(f"{prefix} has {json.dumps(key)}, which {label} lacks")
+            for key in sorted(set(reference) - set(entries)):
+                problems.append(f"{prefix} is missing {json.dumps(key)}")
+    for code in sorted({p.stem for p in PROXY.glob("*.lproj")} - set(ALL_LANGUAGES)):
+        problems.append(f"Proxy/{code}.lproj has no folder in {RESOURCES.relative_to(ROOT)}")
+    if "</string><!-- VERSION -->" not in INFO_PLIST.read_text(encoding="utf-8"):
+        problems.append("Info.plist lost the <!-- VERSION --> marker scripts/bump-version.sh needs")
     return problems
 
 
@@ -134,7 +154,7 @@ def unused_keys(keys: dict) -> list:
     """[(language, table, key)] for each catalog line whose key no source file uses."""
     used = set(keys)
     found = []
-    for lang in [REFERENCE] + LANGUAGES:
+    for lang in ALL_LANGUAGES:
         for table in catalog_tables():
             if table == INFO_PLIST_TABLE:
                 continue
@@ -203,11 +223,11 @@ def main() -> int:
         print(line)
     if missing or mismatched or unused or plist_problems:
         print(f"\n{missing} missing translation(s), {mismatched} with the wrong specifiers, "
-              f"{len(unused)} unused, {len(plist_problems)} in {INFO_PLIST_TABLE}.strings, "
-              f"across {', '.join([REFERENCE] + LANGUAGES)}.", file=sys.stderr)
+              f"{len(unused)} unused, {len(plist_problems)} in {INFO_PLIST_TABLE}.strings / plists, "
+              f"across {len(ALL_LANGUAGES)} languages ({', '.join(ALL_LANGUAGES)}).", file=sys.stderr)
         return 1
-    print(f"All {len(keys)} localizable keys in Sources/ have {' and '.join(LANGUAGES)} entries, "
-          f"with the same specifiers, and every catalog key is used.")
+    print(f"All {len(keys)} localizable keys in Sources/ have entries in all {len(LANGUAGES)} translations "
+          f"({', '.join(LANGUAGES)}), with matching specifiers, and every catalog key is used.")
     return 0
 
 

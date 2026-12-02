@@ -1,0 +1,2 @@
+/* The approval alert macOS shows when per-app routing is turned on (Bahasa Indonesia). */
+"NSSystemExtensionUsageDescription" = "VPN Bypass menggunakan ekstensi ini untuk perutean per aplikasi: aplikasi yang Anda daftarkan terhubung di luar VPN.";

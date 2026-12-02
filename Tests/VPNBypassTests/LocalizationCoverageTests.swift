@@ -25,7 +25,7 @@ final class LocalizationCoverageTests: XCTestCase {
     ]
 
     func testTheHelperRepairNotificationsAreTranslated() throws {
-        for language in ["es", "fr"] {
+        for language in AppLanguage.translationCodes {
             let bundle = try lproj(language)
             for key in helperRepair + ["Fix…",
                                        "The privileged helper isn't ready, so no routes could be applied."] {
@@ -37,7 +37,7 @@ final class LocalizationCoverageTests: XCTestCase {
     /// The notification sends the user to a page by name, so it has to use the names the
     /// translated Settings window shows.
     func testTheRepairNotificationsNameThePagesAsSettingsShowsThem() throws {
-        for language in ["es", "fr"] {
+        for language in AppLanguage.translationCodes {
             let bundle = try lproj(language)
             let path = "\(text("Settings", bundle)) → \(text("Status", bundle))"
             for key in helperRepair {
@@ -46,6 +46,7 @@ final class LocalizationCoverageTests: XCTestCase {
         }
         XCTAssertTrue(text(helperRepair[0], try lproj("es")).contains("Ajustes → Estado"))
         XCTAssertTrue(text(helperRepair[0], try lproj("fr")).contains("Réglages → État"))
+        XCTAssertTrue(text(helperRepair[0], try lproj("zh-Hans")).contains("设置 → 状态"))
     }
 
     func testTheRoutesAndRulesPagesAreTranslated() throws {
@@ -54,7 +55,7 @@ final class LocalizationCoverageTests: XCTestCase {
                     "e.g. Residential Proxy", "e.g. Work VPN",
                     "Tailscale Peer", "Everything else", "Match", "Pattern", "Edit Rule", "No rules yet",
                     "Primary VPN (automatic)"]
-        for language in ["es", "fr"] {
+        for language in AppLanguage.translationCodes {
             let bundle = try lproj(language)
             for key in keys {
                 XCTAssertNotEqual(text(key, bundle), key, "\(language) leaves \"\(key)\" in English")
@@ -74,13 +75,61 @@ final class LocalizationCoverageTests: XCTestCase {
                     "Port must be a number between 1 and 65535.", "Select a service.", "Pattern is required.",
                     "Enter a valid IPv4 address (e.g. 10.0.0.5).", "Enter a valid IPv4 CIDR range (e.g. 10.0.0.0/8).",
                     "Select a route."]
-        for language in ["es", "fr"] {
+        for language in AppLanguage.translationCodes {
             let bundle = try lproj(language)
             for key in keys {
                 XCTAssertNotEqual(text(key, bundle), key, "\(language) leaves \"\(key)\" in English")
             }
         }
         XCTAssertEqual(text("Direct", try lproj("es")), "Directo")
+        XCTAssertEqual(text("Direct", try lproj("zh-Hans")), "直连")
+    }
+
+    /// The lproj folders are the one language list: the picker, both Info.plists and the
+    /// extension's folders must name the same languages, English first.
+    func testTheLanguageFoldersAreTheOneList() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        func folders(_ path: String) throws -> Set<String> {
+            Set(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(path).path)
+                .filter { $0.hasSuffix(".lproj") }.map { String($0.dropLast(6)) })
+        }
+        func declared(_ path: String) throws -> Set<String> {
+            let data = try Data(contentsOf: root.appendingPathComponent(path))
+            let plist = try XCTUnwrap(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+            return Set(try XCTUnwrap(plist["CFBundleLocalizations"] as? [String], path))
+        }
+        let app = try folders("Sources/VPNBypassCore/Resources")
+        XCTAssertEqual(AppLanguage.defaultCode, "en")
+        XCTAssertEqual(AppLanguage.supported.first, "en")
+        XCTAssertEqual(Set(AppLanguage.supported), app)
+        XCTAssertEqual(AppLanguage.supported.count, app.count, "no duplicates")
+        XCTAssertEqual(try folders("Proxy"), app)
+        XCTAssertEqual(try declared("Info.plist"), app)
+        XCTAssertEqual(try declared("Proxy/Info.plist"), app)
+        // Xcode 26.6's SwiftPM lowercases the folder names in the test bundle (pt-br, zh-hans).
+        let lowercased = AppLanguage.codes(["Base", "zh-hans", "en", "pt-br"])
+        XCTAssertEqual(lowercased.first, "en")
+        XCTAssertEqual(Set(lowercased), ["en", "pt-BR", "zh-Hans"])
+    }
+
+    /// macOS names each language in itself, so the picker needs no table of names.
+    func testThePickerNamesEachLanguageInItself() {
+        XCTAssertEqual(AppLanguage.nativeName("en"), "English")
+        XCTAssertEqual(AppLanguage.nativeName("es"), "Español")
+        XCTAssertEqual(AppLanguage.nativeName("fr"), "Français")
+        XCTAssertEqual(AppLanguage.nativeName("zh-Hans"), "简体中文")
+        XCTAssertEqual(AppLanguage.nativeName("zh-Hant"), "繁體中文")
+        for code in AppLanguage.supported {
+            XCTAssertNotEqual(AppLanguage.nativeName(code), code, code)
+        }
+    }
+
+    /// Editing CFBundleLocalizations must keep the marker scripts/bump-version.sh finds the
+    /// version by; a plist rewrite once dropped it.
+    func testInfoPlistKeepsTheVersionMarker() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let info = try String(contentsOf: root.appendingPathComponent("Info.plist"), encoding: .utf8)
+        XCTAssertTrue(info.contains("</string><!-- VERSION -->"))
     }
 
     /// The route row's type badge and status, the rule row's match badge and the rule's route

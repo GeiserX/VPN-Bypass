@@ -560,9 +560,6 @@
 "Password" = "Contraseña";
 
 /* ===== Nombres y ejemplos que se escriben igual en todos los idiomas ===== */
-"English" = "English";
-"Español" = "Español";
-"Français" = "Français";
 
 /* ===== DNS Lookups (#176) ===== */
 "Lookups" = "Consultas";

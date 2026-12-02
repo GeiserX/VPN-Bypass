@@ -103,6 +103,20 @@ final class DocScreenshotsTests: XCTestCase {
 
     // MARK: - The screenshots
 
+    /// Renders the key surfaces for localization visual QA (dropdown + Settings pages) using
+    /// `VPNB_DOC_LANGUAGE` and `VPNB_DOC_SCREENSHOTS`.
+    func testLocalizationVisualAudit() throws {
+        let lang = ProcessInfo.processInfo.environment["VPNB_DOC_LANGUAGE"] ?? "en"
+        seedBypass()
+        _ = try renderDropdown(to: "\(lang)-dropdown-bypass.png")
+        _ = try renderSettings(page: .general, to: "\(lang)-settings-general.png")
+        _ = try renderSettings(page: .status, to: "\(lang)-settings-status.png")
+        seedCustom()
+        _ = try renderDropdown(to: "\(lang)-dropdown-custom.png")
+        _ = try renderSettings(page: .rules, to: "\(lang)-settings-rules.png")
+        _ = try renderSettings(page: .routes, to: "\(lang)-settings-routes.png")
+    }
+
     func testDropdownInBypassMode() throws {
         seedBypass()
         let size = try renderDropdown(to: "menu-bar.png")
@@ -2493,6 +2507,7 @@ final class DocScreenshotsTests: XCTestCase {
               on != languageInstalled else { return }
         languageInstalled = on
         languageBundle = on ? Bundle(url: repoRoot.appendingPathComponent("Sources/VPNBypassCore/Resources/\(language).lproj")) : nil
+        DropdownLayout.languageOverrideForTests = on ? language : nil
         // Text and String(localized:) reach the table through one of these three.
         for (name, swap) in [("localizedStringForKey:value:table:", #selector(Bundle.docScreenshotLocalizedString(forKey:value:table:))),
                              ("localizedStringForKey:value:table:localizations:",

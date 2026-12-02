@@ -8,13 +8,21 @@ See [Build from source](getting-started.md#build-from-source) and [Xcode](gettin
 
 ## Translations
 
-The app ships in English, Spanish and French. The texts live in `Sources/VPNBypassCore/Resources/<language>.lproj/Localizable.strings`, keyed by the English text, and a new string needs a line in all three files. To check them:
+The app defaults to English (`en`) and ships in 20 languages. Each language is one folder, `Sources/VPNBypassCore/Resources/<language>.lproj`, and those folders are the list: the Settings → General language picker shows one entry per folder, named by macOS in that language.
+
+The texts live in `Sources/VPNBypassCore/Resources/<language>.lproj/Localizable.strings`, keyed by the English text, plus the macOS permission prompts in `Sources/VPNBypassCore/Resources/<language>.lproj/InfoPlist.strings` and `Proxy/<language>.lproj/InfoPlist.strings`.
+
+### Adding a language
+
+1. Copy `Sources/VPNBypassCore/Resources/en.lproj` and `Proxy/en.lproj` to `<language>.lproj` beside them, and translate the values.
+2. Add the code to `CFBundleLocalizations` in `Info.plist` and in `Proxy/Info.plist`, by hand. Keep the `<!-- VERSION -->` comment in `Info.plist`: `scripts/bump-version.sh` needs it.
+3. Run the check:
 
 ```bash
 python3 scripts/check-localizations.py
 ```
 
-[The script](https://github.com/GeiserX/VPN-Bypass/blob/main/scripts/check-localizations.py) builds `VPNBypassCore` in a temporary directory with the compiler's `-emit-localized-strings` flag. The compiler then writes out every literal passed to `String(localized:)`, `Text`, `Button`, `.help` and the other localizable APIs, with the placeholder each interpolation becomes (`%lld` for an integer, `%@` for a string). The script fails when the Spanish or French file lacks one of those keys, or when a translation's placeholders differ from its key's. It also fails when the English, Spanish or French file has a key that no source file uses. Such a key means a lookup went back to a plain literal, or a string was removed and its line was not. Restore the lookup, or delete the line from all three files. The check only sees whether a key is used somewhere: when another source uses the same key, as with "Direct" or "VPN", a lookup can go back to a literal and the check stays green. Those labels need a test in `Tests/VPNBypassTests/LocalizationCoverageTests.swift`. The script skips keys with no letters, such as `%lld/%lld` or `8080`. Names that read the same in every language, such as `SOCKS5` or `example.com`, get a line whose value is the English text. CI runs the script after `swift test`.
+[The script](https://github.com/GeiserX/VPN-Bypass/blob/main/scripts/check-localizations.py) builds `VPNBypassCore` in a temporary directory with the compiler's `-emit-localized-strings` flag. The compiler then writes out every literal passed to `String(localized:)`, `Text`, `Button`, `.help` and the other localizable APIs, with the placeholder each interpolation becomes (`%lld` for an integer, `%@` for a string). The script fails when any translation lacks one of those keys, when a translation's placeholders differ from its key's, when `Info.plist` or `Proxy/Info.plist` lists other languages than the folders, or when any catalog has a key that no source file uses. Such a key means a lookup went back to a plain literal, or a string was removed and its line was not. Restore the lookup, or delete the line from every catalog. The check only sees whether a key is used somewhere: when another source uses the same key, as with "Direct" or "VPN", a lookup can go back to a literal and the check stays green. Those labels need a test in `Tests/VPNBypassTests/LocalizationCoverageTests.swift`. The script skips keys with no letters, such as `%lld/%lld` or `8080`. Names that read the same in every language, such as `SOCKS5` or `example.com`, get a line whose value is the English text. CI runs the script after `swift test`.
 
 The compiler only sees literals. A literal passed through a `String` parameter, or returned as a `String`, is shown as typed and never translated. Take a `LocalizedStringKey` instead, and the literal becomes a key.
 

@@ -1,0 +1,2 @@
+/* InfoPlist.strings — 한국어. Shown by macOS in the Automation prompt. */
+"NSAppleEventsUsageDescription" = "VPN Bypass는 현재 방문 중인 사이트를 목록에 추가할 수 있도록 브라우저의 활성 탭 주소를 읽습니다.";

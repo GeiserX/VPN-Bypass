@@ -1,0 +1,2 @@
+/* The approval alert macOS shows when per-app routing is turned on (Italiano). */
+"NSSystemExtensionUsageDescription" = "VPN Bypass utilizza questa estensione per il routing per app: le app nell'elenco si connettono al di fuori della VPN.";

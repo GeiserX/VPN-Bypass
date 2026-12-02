@@ -1711,24 +1711,32 @@ struct StatusBlock: View {
     }
 }
 
-/// The dropdown's width: as wide as its language needs, between 340 and 400 pt, so Spanish and
-/// French sit on one line where English does.
+/// The dropdown's width: 340 pt in English, 400 pt in every translation, so a longer
+/// language sits on one line where English does. One width for all translations needs no
+/// per-language guess.
 enum DropdownLayout {
     static let minWidth: CGFloat = 340
     static let maxWidth: CGFloat = 400
 
     static func width(language: String?) -> CGFloat {
-        let extra: CGFloat
-        switch language.map({ String($0.prefix(2)) }) {
-        case "es": extra = 40
-        case "fr": extra = 60
-        default: extra = 0
+        guard let language, language.split(separator: "-").first.map(String.init) != AppLanguage.defaultCode else {
+            return minWidth
         }
-        return min(maxWidth, minWidth + extra)
+        return maxWidth
     }
 
+    #if DEBUG
+    /// The language the offscreen screenshot tests render in.
+    nonisolated(unsafe) static var languageOverrideForTests: String?
+    #endif
+
     /// The width for the language the app runs in.
-    static var current: CGFloat { width(language: Bundle.main.preferredLocalizations.first) }
+    static var current: CGFloat {
+        #if DEBUG
+        if let language = languageOverrideForTests { return width(language: language) }
+        #endif
+        return width(language: Bundle.main.preferredLocalizations.first)
+    }
 }
 
 /// What the status block says, as a pure function of the app's state, so every state and its
