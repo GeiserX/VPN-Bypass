@@ -1,8 +1,9 @@
 // AboutPage.swift
 // The About page (section 3.5 of docs/design/APP-REWORK-PROPOSALS.md), which replaces Info: the
 // wordmark, one line with the version, licence and author, three buttons (Website, GitHub,
-// Report a problem…), one "Support the project" row whose popup holds the three ways to give,
-// and one "Referral discounts" row whose detail line says they are referral links before anyone opens it.
+// Report a problem…), one "Support the project" row whose popup holds the two ways to give,
+// one "Useful tools" row with AdGuard VPN and Raycast, and under them a small muted line that
+// says some of those are affiliate links.
 //
 // "Report a problem…" copies a diagnostics bundle and opens a new issue on GitHub. The bundle
 // carries versions, the VPN type, the mode, counts and recent warnings, and no names: every
@@ -18,24 +19,27 @@ enum AboutPage {
     static let websiteURL = URL(string: "https://geiserx.github.io/VPN-Bypass/")!
     static let repositoryURL = URL(string: "https://github.com/GeiserX/VPN-Bypass")!
 
-    /// The three ways to give, in the order the Support popup lists them.
-    struct SupportOption: Equatable {
+    /// One entry in a popup menu: a product name, the same in every language, and where it goes.
+    struct MenuLink: Equatable {
         let name: String
         let url: URL
     }
 
-    static let supportOptions: [SupportOption] = [
-        SupportOption(name: "GitHub Sponsors", url: URL(string: "https://github.com/sponsors/GeiserX")!),
-        SupportOption(name: "Buy Me a Coffee", url: URL(string: "https://buymeacoffee.com/geiser")!),
-        SupportOption(name: "Thanks.dev", url: URL(string: "https://thanks.dev/u/gh/geiserx")!),
+    /// The two ways to give, in the order the Support popup lists them.
+    static let supportOptions: [MenuLink] = [
+        MenuLink(name: "GitHub Sponsors", url: URL(string: "https://github.com/sponsors/GeiserX")!),
+        MenuLink(name: "Buy Me a Coffee", url: URL(string: "https://buymeacoffee.com/geiser")!),
     ]
 
-    /// Referral links. They sit in their own row, whose detail line is the short note,
-    /// so they never mix with the three direct ways to give.
+    /// Tools that pair well with VPN Bypass, in the order the Useful tools popup lists them.
+    /// They are affiliate links, so they sit in their own row, never among the ways to give.
+    static let usefulTools: [MenuLink] = [
+        MenuLink(name: "AdGuard VPN", url: URL(string: "https://adguard-vpn.com?aid=138805")!),
+        MenuLink(name: "Raycast", url: URL(string: "https://raycast.com/?via=sergio-fernandez")!),
+    ]
+
+    /// The last entry of the Useful tools popup: every tool and discount across GeiserX projects.
     static let referralsURL = URL(string: "https://geiserx.github.io/referrals/")!
-    static let cashPilotURL = URL(string: "https://github.com/GeiserX/CashPilot")!
-    /// A product name, the same in every language.
-    static let cashPilotName = "CashPilot"
 
     /// "Version 6.0.0 · GPL-3.0 · by GeiserX". The version is the bundle's, never typed in.
     static func versionLine(_ version: String, in bundle: Bundle = .main) -> String {
@@ -248,7 +252,7 @@ struct AboutTab: View {
             }
 
             GroupSection {
-                GeneralRow(String(localized: "Support the project"), detail: String(localized: "Three ways to give, in one menu")) {
+                GeneralRow(String(localized: "Support the project"), detail: String(localized: "Two ways to give, in one menu")) {
                     Menu {
                         ForEach(AboutPage.supportOptions, id: \.name) { option in
                             Button(option.name) { NSWorkspace.shared.open(option.url) }
@@ -260,20 +264,30 @@ struct AboutTab: View {
                     .fixedSize()
                     .accessibilityLabel(String(localized: "Support the project"))
                 }
-                GeneralRow(String(localized: "Referral discounts"),
-                           detail: String(localized: "Referral links: they support this project at no extra cost to you")) {
+                GeneralRow(String(localized: "Useful tools"),
+                           detail: String(localized: "AdGuard VPN, and a discount on Raycast Pro")) {
                     Menu {
-                        Button(String(localized: "Discounts and offers")) { NSWorkspace.shared.open(AboutPage.referralsURL) }
-                        Button(AboutPage.cashPilotName) { NSWorkspace.shared.open(AboutPage.cashPilotURL) }
+                        ForEach(AboutPage.usefulTools, id: \.name) { tool in
+                            Button(tool.name) { NSWorkspace.shared.open(tool.url) }
+                        }
+                        Divider()
+                        Button(String(localized: "More tools and discounts")) { NSWorkspace.shared.open(AboutPage.referralsURL) }
                     } label: {
                         Text("Choose…")
                     }
                     .menuStyle(.button)
                     .fixedSize()
-                    .accessibilityLabel(String(localized: "Referral discounts"))
+                    .accessibilityLabel(String(localized: "Useful tools"))
                 }
             }
             .frame(maxWidth: 460)
+
+            Text("Some tools above are affiliate links: the author may earn a small commission at no extra cost to you.")
+                .font(Theme.Font.detail)
+                .foregroundColor(Theme.textSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 460)
         }
         .frame(maxWidth: .infinity)
     }

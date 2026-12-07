@@ -921,11 +921,12 @@
 "Copies a diagnostics bundle with no names in it and opens a new issue" = "Kopiert ein Diagnosepaket ohne Namen und öffnet ein neues Issue";
 "Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "Diagnosedaten ohne Namen kopiert. Falls das Feld „Logs“ im Issue leer ist, füge sie dort ein.";
 "Support the project" = "Projekt unterstützen";
-"Three ways to give, in one menu" = "Drei Möglichkeiten zur Unterstützung in einem Menü";
+"Two ways to give, in one menu" = "Zwei Möglichkeiten zur Unterstützung in einem Menü";
 "Choose…" = "Auswählen…";
-"Referral discounts" = "Empfehlungsrabatte";
-"Referral links: they support this project at no extra cost to you" = "Empfehlungslinks: Sie unterstützen dieses Projekt ohne Mehrkosten für dich";
-"Discounts and offers" = "Rabatte und Angebote";
+"Useful tools" = "Nützliche Tools";
+"AdGuard VPN, and a discount on Raycast Pro" = "AdGuard VPN und ein Rabatt auf Raycast Pro";
+"More tools and discounts" = "Weitere Tools und Rabatte";
+"Some tools above are affiliate links: the author may earn a small commission at no extra cost to you." = "Einige der Tools oben sind Affiliate-Links: Der Autor erhält eventuell eine kleine Provision, ohne Mehrkosten für dich.";
 "Version %@ · GPL-3.0 · by GeiserX" = "Version %@ · GPL-3.0 · von GeiserX";
 "Open at login" = "Bei der Anmeldung öffnen";
 "Apply when a VPN connects" = "Anwenden, wenn ein VPN verbunden wird";

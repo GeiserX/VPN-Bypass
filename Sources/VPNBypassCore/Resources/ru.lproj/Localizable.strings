@@ -921,11 +921,12 @@
 "Copies a diagnostics bundle with no names in it and opens a new issue" = "Копирует диагностику без доменных имён и открывает новую задачу";
 "Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "Диагностика без имён скопирована. Если поле Logs в задаче пустое, вставьте её туда.";
 "Support the project" = "Поддержать проект";
-"Three ways to give, in one menu" = "Три способа поддержать в одном меню";
+"Two ways to give, in one menu" = "Два способа поддержать в одном меню";
 "Choose…" = "Выбрать…";
-"Referral discounts" = "Реферальные скидки";
-"Referral links: they support this project at no extra cost to you" = "Реферальные ссылки: поддерживают проект без доплаты для вас";
-"Discounts and offers" = "Скидки и предложения";
+"Useful tools" = "Полезные инструменты";
+"AdGuard VPN, and a discount on Raycast Pro" = "AdGuard VPN и скидка на Raycast Pro";
+"More tools and discounts" = "Другие инструменты и скидки";
+"Some tools above are affiliate links: the author may earn a small commission at no extra cost to you." = "Некоторые инструменты выше — партнёрские ссылки: автор может получить небольшую комиссию без доплаты с вашей стороны.";
 "Version %@ · GPL-3.0 · by GeiserX" = "Версия %@ · GPL-3.0 · от GeiserX";
 "Open at login" = "Открывать при входе";
 "Apply when a VPN connects" = "Применять при подключении VPN";

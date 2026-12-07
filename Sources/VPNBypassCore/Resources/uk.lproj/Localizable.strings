@@ -921,11 +921,12 @@
 "Copies a diagnostics bundle with no names in it and opens a new issue" = "Копіює пакет діагностики без доменних імен і відкриває нове звернення";
 "Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "Діагностику скопійовано без доменних імен. Якщо поле «Logs» у зверненні порожнє, вставте її туди.";
 "Support the project" = "Підтримати проєкт";
-"Three ways to give, in one menu" = "Три способи підтримати в одному меню";
+"Two ways to give, in one menu" = "Два способи підтримати в одному меню";
 "Choose…" = "Обрати…";
-"Referral discounts" = "Реферальні знижки";
-"Referral links: they support this project at no extra cost to you" = "Реферальні посилання: підтримують проєкт без доплати для вас";
-"Discounts and offers" = "Знижки та пропозиції";
+"Useful tools" = "Корисні інструменти";
+"AdGuard VPN, and a discount on Raycast Pro" = "AdGuard VPN і знижка на Raycast Pro";
+"More tools and discounts" = "Більше інструментів і знижок";
+"Some tools above are affiliate links: the author may earn a small commission at no extra cost to you." = "Деякі інструменти вище — партнерські посилання: автор може отримати невелику комісію без доплати з вашого боку.";
 "Version %@ · GPL-3.0 · by GeiserX" = "Версія %@ · GPL-3.0 · GeiserX";
 "Open at login" = "Відкривати під час входу";
 "Apply when a VPN connects" = "Застосовувати при підʼєднанні VPN";

@@ -921,11 +921,12 @@
 "Copies a diagnostics bundle with no names in it and opens a new issue" = "ينسخ حزمة تشخيص بلا أي أسماء ويفتح بلاغًا جديدًا";
 "Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "تم نسخ التشخيصات دون أي أسماء. إذا كان حقل السجلات في البلاغ فارغًا، الصقها هناك.";
 "Support the project" = "دعم المشروع";
-"Three ways to give, in one menu" = "ثلاث طرق للدعم، في قائمة واحدة";
+"Two ways to give, in one menu" = "طريقتان للدعم، في قائمة واحدة";
 "Choose…" = "اختيار…";
-"Referral discounts" = "خصومات الإحالة";
-"Referral links: they support this project at no extra cost to you" = "روابط إحالة: تدعم هذا المشروع دون أي تكلفة إضافية عليك";
-"Discounts and offers" = "الخصومات والعروض";
+"Useful tools" = "أدوات مفيدة";
+"AdGuard VPN, and a discount on Raycast Pro" = "AdGuard VPN، وخصم على Raycast Pro";
+"More tools and discounts" = "المزيد من الأدوات والخصومات";
+"Some tools above are affiliate links: the author may earn a small commission at no extra cost to you." = "بعض الأدوات أعلاه روابط تسويق بالعمولة: قد يحصل المطوّر على عمولة صغيرة دون أي تكلفة إضافية عليك.";
 "Version %@ · GPL-3.0 · by GeiserX" = "الإصدار %@ · GPL-3.0 · بواسطة GeiserX";
 "Open at login" = "الفتح عند تسجيل الدخول";
 "Apply when a VPN connects" = "التطبيق عند اتصال VPN";

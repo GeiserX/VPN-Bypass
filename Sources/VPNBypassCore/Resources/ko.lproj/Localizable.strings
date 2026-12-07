@@ -921,11 +921,12 @@
 "Copies a diagnostics bundle with no names in it and opens a new issue" = "도메인 이름이 제외된 진단 번들을 복사하고 새 이슈를 엽니다";
 "Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "도메인 이름이 제외된 진단 정보가 복사되었습니다. 이슈의 로그 입력란이 비어 있으면 거기에 붙여넣으세요.";
 "Support the project" = "프로젝트 후원";
-"Three ways to give, in one menu" = "한 메뉴에서 세 가지 후원 방법 제공";
+"Two ways to give, in one menu" = "한 메뉴에서 두 가지 후원 방법 제공";
 "Choose…" = "선택…";
-"Referral discounts" = "추천 할인";
-"Referral links: they support this project at no extra cost to you" = "추천 링크: 추가 비용 없이 이 프로젝트를 후원합니다";
-"Discounts and offers" = "할인 및 혜택";
+"Useful tools" = "유용한 도구";
+"AdGuard VPN, and a discount on Raycast Pro" = "AdGuard VPN, 그리고 Raycast Pro 할인";
+"More tools and discounts" = "더 많은 도구와 할인";
+"Some tools above are affiliate links: the author may earn a small commission at no extra cost to you." = "위 도구 중 일부는 제휴 링크입니다. 추가 비용 없이 개발자가 소액의 수수료를 받을 수 있습니다.";
 "Version %@ · GPL-3.0 · by GeiserX" = "버전 %@ · GPL-3.0 · GeiserX 제작";
 "Open at login" = "로그인 시 열기";
 "Apply when a VPN connects" = "VPN 연결 시 적용";

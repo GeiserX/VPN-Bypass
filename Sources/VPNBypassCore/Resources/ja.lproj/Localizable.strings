@@ -921,11 +921,12 @@
 "Copies a diagnostics bundle with no names in it and opens a new issue" = "ドメイン名を含まない診断情報をコピーし、新しい Issue を開きます";
 "Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "ドメイン名を含まない診断情報をコピーしました。Issue の Logs 欄が空の場合はそこにペーストしてください。";
 "Support the project" = "プロジェクトを支援";
-"Three ways to give, in one menu" = "3 つの支援方法から選べます";
+"Two ways to give, in one menu" = "2 つの支援方法から選べます";
 "Choose…" = "選択…";
-"Referral discounts" = "紹介割引";
-"Referral links: they support this project at no extra cost to you" = "紹介リンク：追加費用なしでこのプロジェクトを支援できます";
-"Discounts and offers" = "割引とオファー";
+"Useful tools" = "便利なツール";
+"AdGuard VPN, and a discount on Raycast Pro" = "AdGuard VPN と Raycast Pro の割引";
+"More tools and discounts" = "その他のツールと割引";
+"Some tools above are affiliate links: the author may earn a small commission at no extra cost to you." = "上記のツールの一部はアフィリエイトリンクです。追加費用なしで、作者に少額の手数料が入ることがあります。";
 "Version %@ · GPL-3.0 · by GeiserX" = "バージョン %@ · GPL-3.0 · by GeiserX";
 "Open at login" = "ログイン時に開く";
 "Apply when a VPN connects" = "VPN 接続時に自動適用";

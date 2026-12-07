@@ -921,11 +921,12 @@
 "Copies a diagnostics bundle with no names in it and opens a new issue" = "Menyalin bundel diagnostik tanpa nama apa pun dan membuka laporan masalah baru";
 "Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "Diagnostik disalin tanpa nama apa pun. Jika kolom Log pada laporan masalah kosong, tempelkan di sana.";
 "Support the project" = "Dukung proyek ini";
-"Three ways to give, in one menu" = "Tiga cara berdonasi, dalam satu menu";
+"Two ways to give, in one menu" = "Dua cara berdonasi, dalam satu menu";
 "Choose…" = "Pilih…";
-"Referral discounts" = "Diskon referal";
-"Referral links: they support this project at no extra cost to you" = "Tautan referal: mendukung proyek ini tanpa biaya tambahan bagi Anda";
-"Discounts and offers" = "Diskon dan penawaran";
+"Useful tools" = "Alat yang berguna";
+"AdGuard VPN, and a discount on Raycast Pro" = "AdGuard VPN, dan diskon untuk Raycast Pro";
+"More tools and discounts" = "Alat dan diskon lainnya";
+"Some tools above are affiliate links: the author may earn a small commission at no extra cost to you." = "Beberapa alat di atas adalah tautan afiliasi: pembuatnya mungkin mendapat komisi kecil tanpa biaya tambahan bagi Anda.";
 "Version %@ · GPL-3.0 · by GeiserX" = "Versi %@ · GPL-3.0 · oleh GeiserX";
 "Open at login" = "Buka saat masuk";
 "Apply when a VPN connects" = "Terapkan saat VPN terhubung";

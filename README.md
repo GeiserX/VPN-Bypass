@@ -72,20 +72,16 @@ What changed between versions is on the [Releases](https://github.com/GeiserX/VP
 
 [vpn-bypass-mcp](https://github.com/GeiserX/vpn-bypass-mcp): an MCP server that lets an AI agent such as Claude Code read and change VPN Bypass through the same socket as `vpnb`.
 
-## Support this project
+## Useful tools & discounts
 
-Some links below are referral links — using them supports this project at no extra cost to you.
+If you split traffic between a VPN and your normal connection on a Mac, these tools and discounts pair well with VPN Bypass:
 
-- Up to 20% off your first 12+ month plan (new customers) at [Hostinger VPS](https://www.hostinger.com/vps-hosting?REFERRALCODE=ZETQINFOOMAB) (code `ZETQINFOOMAB`): a Linux VPS for your own proxy or VPN endpoint, ready for Docker.
-- $20 credit at [Railway](https://railway.com?referralCode=QfZlHJ) when you sign up through this link and upgrade to a paid plan: run Git repos and Docker containers as a managed service.
-- [AdGuard VPN](https://adguard-vpn.com?aid=138805): a personal VPN for your Mac and phone. VPN Bypass sends the services you pick around its tunnel, like any other VPN.
-- 10% off Raycast Pro at [Raycast](https://raycast.com/?via=sergio-fernandez): a macOS launcher with script commands, handy for running `vpnb` from the keyboard.
+- **[AdGuard VPN](https://adguard-vpn.com?aid=138805)** — a privacy VPN for your Mac and phone; VPN Bypass sends the services you pick around its tunnel, like any other VPN.
+- **[Raycast](https://raycast.com/?via=sergio-fernandez)** — a macOS launcher with script commands, handy for running `vpnb` from the keyboard; **10% off** Raycast Pro.
+- **[CashPilot](https://github.com/GeiserX/CashPilot)** — another project by the same author: a self-hosted dashboard that puts idle homelab hardware to work.
+- More tools and discounts across GeiserX projects: **[geiserx.github.io/referrals](https://geiserx.github.io/referrals/)**, and the [tools page](https://geiserx.github.io/VPN-Bypass/tools/) on the docs site.
 
-Every GeiserX discount and way to help is on [geiserx.github.io/referrals](https://geiserx.github.io/referrals/), and the [support page](https://geiserx.github.io/VPN-Bypass/support/) has the full list.
-
-[CashPilot](https://github.com/GeiserX/CashPilot) is a self-hosted dashboard that runs passive-income apps on hardware you already have. What it earns depends on your country, ISP and hardware. Its sign-up links are referral links that also support these projects.
-
-A star on GitHub helps other people find the project. You can also back the work on [GitHub Sponsors](https://github.com/sponsors/geiserx) or [Buy Me a Coffee](https://www.buymeacoffee.com/geiser).
+<sub>Some links above may be affiliate links — if you use them, the author may earn a small commission at no extra cost to you, which helps keep VPN Bypass maintained. Direct support: [GitHub Sponsors](https://github.com/sponsors/geiserx) · [Buy Me a Coffee](https://www.buymeacoffee.com/geiser).</sub>
 
 ## License
 
