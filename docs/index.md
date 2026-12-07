@@ -133,6 +133,10 @@ flowchart LR
 - What changed between versions is on the [Releases](https://github.com/GeiserX/VPN-Bypass/releases) page. Planned work is in the [roadmap](https://github.com/GeiserX/VPN-Bypass/blob/main/ROADMAP.md).
 - To build it or send a fix, read [Development](development.md).
 
+## Support this project
+
+VPN Bypass is free. Hosting discounts, CashPilot and the direct ways to back the work are on [Support this project](support.md).
+
 ## License
 
 VPN Bypass is released under the [GPL-3.0-or-later](https://github.com/GeiserX/VPN-Bypass/blob/main/LICENSE) license.

@@ -923,6 +923,9 @@
 "Support the project" = "プロジェクトを支援";
 "Four ways to give, in one menu" = "4 つの支援方法から選べます";
 "Choose…" = "選択…";
+"Referral discounts" = "紹介割引";
+"Affiliate links: the maintainer earns a commission" = "アフィリエイトリンク：開発者に手数料が入ります";
+"Discounts and offers" = "割引とオファー";
 "Version %@ · GPL-3.0 · by GeiserX" = "バージョン %@ · GPL-3.0 · by GeiserX";
 "Open at login" = "ログイン時に開く";
 "Apply when a VPN connects" = "VPN 接続時に自動適用";

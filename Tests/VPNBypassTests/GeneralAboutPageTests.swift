@@ -68,7 +68,8 @@ final class GeneralAboutModelTests: XCTestCase {
                     "Advanced: SOCKS5 for VPNs that block UDP",
                     "In Custom mode, send traffic through a proxy with a route on the Routes page.",
                     "Version %@ · GPL-3.0 · by GeiserX", "Website", "Report a problem…", "Support the project",
-                    "Four ways to give, in one menu", "Choose…"]
+                    "Four ways to give, in one menu", "Choose…", "Referral discounts",
+                    "Affiliate links: the maintainer earns a commission", "Discounts and offers"]
         for language in ["es", "fr"] {
             let bundle = try ReworkSource.lproj(language)
             for key in keys {
@@ -87,6 +88,15 @@ final class GeneralAboutModelTests: XCTestCase {
         XCTAssertTrue(AboutPage.supportOptions.allSatisfy { $0.url.scheme == "https" })
         XCTAssertEqual(AboutPage.websiteURL.host, "geiserx.github.io")
         XCTAssertEqual(AboutPage.repositoryURL.path, "/GeiserX/VPN-Bypass")
+    }
+
+    /// Affiliate links live in their own row, never among the four direct ways to give.
+    func testReferralLinksStayOutOfTheWaysToGive() {
+        XCTAssertEqual(AboutPage.referralsURL.absoluteString, "https://geiserx.github.io/referrals/")
+        XCTAssertEqual(AboutPage.cashPilotURL.absoluteString, "https://github.com/GeiserX/CashPilot")
+        let direct = Set(AboutPage.supportOptions.map(\.url))
+        XCTAssertFalse(direct.contains(AboutPage.referralsURL))
+        XCTAssertFalse(direct.contains(AboutPage.cashPilotURL))
     }
 
     /// The fundraising colours left the UI with the four coloured buttons.

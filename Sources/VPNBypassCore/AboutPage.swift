@@ -1,7 +1,8 @@
 // AboutPage.swift
 // The About page (section 3.5 of docs/design/APP-REWORK-PROPOSALS.md), which replaces Info: the
 // wordmark, one line with the version, licence and author, three buttons (Website, GitHub,
-// Report a problem…) and one "Support the project" row whose popup holds the four ways to give.
+// Report a problem…), one "Support the project" row whose popup holds the four ways to give,
+// and one "Referral discounts" row that says it holds affiliate links before anyone opens it.
 //
 // "Report a problem…" copies a diagnostics bundle and opens a new issue on GitHub. The bundle
 // carries versions, the VPN type, the mode, counts and recent warnings, and no names: every
@@ -29,6 +30,13 @@ enum AboutPage {
         SupportOption(name: "Patreon", url: URL(string: "https://patreon.com/geiser")!),
         SupportOption(name: "Thanks.dev", url: URL(string: "https://thanks.dev/u/gh/geiserx")!),
     ]
+
+    /// Affiliate and referral links. They sit in their own row, whose detail line is the disclosure,
+    /// so they never mix with the four direct ways to give.
+    static let referralsURL = URL(string: "https://geiserx.github.io/referrals/")!
+    static let cashPilotURL = URL(string: "https://github.com/GeiserX/CashPilot")!
+    /// A product name, the same in every language.
+    static let cashPilotName = "CashPilot"
 
     /// "Version 6.0.0 · GPL-3.0 · by GeiserX". The version is the bundle's, never typed in.
     static func versionLine(_ version: String, in bundle: Bundle = .main) -> String {
@@ -252,6 +260,18 @@ struct AboutTab: View {
                     .menuStyle(.button)
                     .fixedSize()
                     .accessibilityLabel(String(localized: "Support the project"))
+                }
+                GeneralRow(String(localized: "Referral discounts"),
+                           detail: String(localized: "Affiliate links: the maintainer earns a commission")) {
+                    Menu {
+                        Button(String(localized: "Discounts and offers")) { NSWorkspace.shared.open(AboutPage.referralsURL) }
+                        Button(AboutPage.cashPilotName) { NSWorkspace.shared.open(AboutPage.cashPilotURL) }
+                    } label: {
+                        Text("Choose…")
+                    }
+                    .menuStyle(.button)
+                    .fixedSize()
+                    .accessibilityLabel(String(localized: "Referral discounts"))
                 }
             }
             .frame(maxWidth: 460)
