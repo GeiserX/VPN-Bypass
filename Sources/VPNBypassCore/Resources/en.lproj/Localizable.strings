@@ -921,10 +921,10 @@
 "Copies a diagnostics bundle with no names in it and opens a new issue" = "Copies a diagnostics bundle with no names in it and opens a new issue";
 "Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there.";
 "Support the project" = "Support the project";
-"Four ways to give, in one menu" = "Four ways to give, in one menu";
+"Three ways to give, in one menu" = "Three ways to give, in one menu";
 "Choose…" = "Choose…";
 "Referral discounts" = "Referral discounts";
-"Affiliate links: the maintainer earns a commission" = "Affiliate links: the maintainer earns a commission";
+"Referral links: they support this project at no extra cost to you" = "Referral links: they support this project at no extra cost to you";
 "Discounts and offers" = "Discounts and offers";
 "Version %@ · GPL-3.0 · by GeiserX" = "Version %@ · GPL-3.0 · by GeiserX";
 "Open at login" = "Open at login";

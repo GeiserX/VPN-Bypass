@@ -921,10 +921,10 @@
 "Copies a diagnostics bundle with no names in it and opens a new issue" = "बिना किसी नाम वाला डायग्नोस्टिक्स बंडल कॉपी करता है और एक नया इश्यू खोलता है";
 "Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "डायग्नोस्टिक्स बिना किसी नाम के कॉपी किए गए। यदि इश्यू का लॉग फ़ील्ड खाली है, तो उन्हें वहाँ पेस्ट करें।";
 "Support the project" = "परियोजना का समर्थन करें";
-"Four ways to give, in one menu" = "एक मेनू में योगदान के चार तरीके";
+"Three ways to give, in one menu" = "एक मेनू में योगदान के तीन तरीके";
 "Choose…" = "चुनें…";
 "Referral discounts" = "रेफ़रल छूट";
-"Affiliate links: the maintainer earns a commission" = "एफ़िलिएट लिंक: डेवलपर को कमीशन मिलता है";
+"Referral links: they support this project at no extra cost to you" = "रेफ़रल लिंक: बिना किसी अतिरिक्त लागत के इस प्रोजेक्ट का समर्थन करते हैं";
 "Discounts and offers" = "छूट और ऑफ़र";
 "Version %@ · GPL-3.0 · by GeiserX" = "संस्करण %@ · GPL-3.0 · GeiserX द्वारा";
 "Open at login" = "लॉगिन पर खोलें";

@@ -921,10 +921,10 @@
 "Copies a diagnostics bundle with no names in it and opens a new issue" = "Kopierar ett diagnostikpaket utan namn och öppnar ett nytt ärende";
 "Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "Diagnostik kopierad utan namn. Om ärendets loggfält är tomt klistrar du in den där.";
 "Support the project" = "Stöd projektet";
-"Four ways to give, in one menu" = "Fyra sätt att bidra, i en meny";
+"Three ways to give, in one menu" = "Tre sätt att bidra, i en meny";
 "Choose…" = "Välj…";
 "Referral discounts" = "Värvningsrabatter";
-"Affiliate links: the maintainer earns a commission" = "Affiliatelänkar: utvecklaren får provision";
+"Referral links: they support this project at no extra cost to you" = "Värvningslänkar: de stöder projektet utan extra kostnad för dig";
 "Discounts and offers" = "Rabatter och erbjudanden";
 "Version %@ · GPL-3.0 · by GeiserX" = "Version %@ · GPL-3.0 · av GeiserX";
 "Open at login" = "Öppna vid inloggning";

@@ -1,8 +1,8 @@
 // AboutPage.swift
 // The About page (section 3.5 of docs/design/APP-REWORK-PROPOSALS.md), which replaces Info: the
 // wordmark, one line with the version, licence and author, three buttons (Website, GitHub,
-// Report a problem…), one "Support the project" row whose popup holds the four ways to give,
-// and one "Referral discounts" row that says it holds affiliate links before anyone opens it.
+// Report a problem…), one "Support the project" row whose popup holds the three ways to give,
+// and one "Referral discounts" row whose detail line says they are referral links before anyone opens it.
 //
 // "Report a problem…" copies a diagnostics bundle and opens a new issue on GitHub. The bundle
 // carries versions, the VPN type, the mode, counts and recent warnings, and no names: every
@@ -18,7 +18,7 @@ enum AboutPage {
     static let websiteURL = URL(string: "https://geiserx.github.io/VPN-Bypass/")!
     static let repositoryURL = URL(string: "https://github.com/GeiserX/VPN-Bypass")!
 
-    /// The four ways to give, in the order the Support popup lists them.
+    /// The three ways to give, in the order the Support popup lists them.
     struct SupportOption: Equatable {
         let name: String
         let url: URL
@@ -27,12 +27,11 @@ enum AboutPage {
     static let supportOptions: [SupportOption] = [
         SupportOption(name: "GitHub Sponsors", url: URL(string: "https://github.com/sponsors/GeiserX")!),
         SupportOption(name: "Buy Me a Coffee", url: URL(string: "https://buymeacoffee.com/geiser")!),
-        SupportOption(name: "Patreon", url: URL(string: "https://patreon.com/geiser")!),
         SupportOption(name: "Thanks.dev", url: URL(string: "https://thanks.dev/u/gh/geiserx")!),
     ]
 
-    /// Affiliate and referral links. They sit in their own row, whose detail line is the disclosure,
-    /// so they never mix with the four direct ways to give.
+    /// Referral links. They sit in their own row, whose detail line is the short note,
+    /// so they never mix with the three direct ways to give.
     static let referralsURL = URL(string: "https://geiserx.github.io/referrals/")!
     static let cashPilotURL = URL(string: "https://github.com/GeiserX/CashPilot")!
     /// A product name, the same in every language.
@@ -249,7 +248,7 @@ struct AboutTab: View {
             }
 
             GroupSection {
-                GeneralRow(String(localized: "Support the project"), detail: String(localized: "Four ways to give, in one menu")) {
+                GeneralRow(String(localized: "Support the project"), detail: String(localized: "Three ways to give, in one menu")) {
                     Menu {
                         ForEach(AboutPage.supportOptions, id: \.name) { option in
                             Button(option.name) { NSWorkspace.shared.open(option.url) }
@@ -262,7 +261,7 @@ struct AboutTab: View {
                     .accessibilityLabel(String(localized: "Support the project"))
                 }
                 GeneralRow(String(localized: "Referral discounts"),
-                           detail: String(localized: "Affiliate links: the maintainer earns a commission")) {
+                           detail: String(localized: "Referral links: they support this project at no extra cost to you")) {
                     Menu {
                         Button(String(localized: "Discounts and offers")) { NSWorkspace.shared.open(AboutPage.referralsURL) }
                         Button(AboutPage.cashPilotName) { NSWorkspace.shared.open(AboutPage.cashPilotURL) }

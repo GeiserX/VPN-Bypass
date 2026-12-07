@@ -921,10 +921,10 @@
 "Copies a diagnostics bundle with no names in it and opens a new issue" = "도메인 이름이 제외된 진단 번들을 복사하고 새 이슈를 엽니다";
 "Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "도메인 이름이 제외된 진단 정보가 복사되었습니다. 이슈의 로그 입력란이 비어 있으면 거기에 붙여넣으세요.";
 "Support the project" = "프로젝트 후원";
-"Four ways to give, in one menu" = "한 메뉴에서 네 가지 후원 방법 제공";
+"Three ways to give, in one menu" = "한 메뉴에서 세 가지 후원 방법 제공";
 "Choose…" = "선택…";
 "Referral discounts" = "추천 할인";
-"Affiliate links: the maintainer earns a commission" = "제휴 링크: 개발자가 수수료를 받습니다";
+"Referral links: they support this project at no extra cost to you" = "추천 링크: 추가 비용 없이 이 프로젝트를 후원합니다";
 "Discounts and offers" = "할인 및 혜택";
 "Version %@ · GPL-3.0 · by GeiserX" = "버전 %@ · GPL-3.0 · GeiserX 제작";
 "Open at login" = "로그인 시 열기";

@@ -921,10 +921,10 @@
 "Copies a diagnostics bundle with no names in it and opens a new issue" = "ドメイン名を含まない診断情報をコピーし、新しい Issue を開きます";
 "Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "ドメイン名を含まない診断情報をコピーしました。Issue の Logs 欄が空の場合はそこにペーストしてください。";
 "Support the project" = "プロジェクトを支援";
-"Four ways to give, in one menu" = "4 つの支援方法から選べます";
+"Three ways to give, in one menu" = "3 つの支援方法から選べます";
 "Choose…" = "選択…";
 "Referral discounts" = "紹介割引";
-"Affiliate links: the maintainer earns a commission" = "アフィリエイトリンク：開発者に手数料が入ります";
+"Referral links: they support this project at no extra cost to you" = "紹介リンク：追加費用なしでこのプロジェクトを支援できます";
 "Discounts and offers" = "割引とオファー";
 "Version %@ · GPL-3.0 · by GeiserX" = "バージョン %@ · GPL-3.0 · by GeiserX";
 "Open at login" = "ログイン時に開く";

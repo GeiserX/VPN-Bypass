@@ -74,16 +74,16 @@ What changed between versions is on the [Releases](https://github.com/GeiserX/VP
 
 ## Support this project
 
-**Disclosure.** The hosting links below are affiliate links: if you sign up through them, the maintainer earns a commission at no extra cost to you.
+Some links below are referral links — using them supports this project at no extra cost to you.
 
-- Up to 20% off your first plan of 12 months or more at [Hostinger VPS](https://www.hostinger.com/vps-hosting?REFERRALCODE=ZETQINFOOMAB) (code `ZETQINFOOMAB`): a Linux VPS for your own proxy or VPN endpoint, ready for Docker.
-- $20 of credit at [Railway](https://railway.com?referralCode=QfZlHJ), once you upgrade to a paid plan: run Git repos and Docker containers as a managed service.
+- Up to 20% off your first 12+ month plan at [Hostinger VPS](https://www.hostinger.com/vps-hosting?REFERRALCODE=ZETQINFOOMAB) (code `ZETQINFOOMAB`): a Linux VPS for your own proxy or VPN endpoint, ready for Docker.
+- $20 credit at [Railway](https://railway.com?referralCode=QfZlHJ) when you upgrade to a paid plan: run Git repos and Docker containers as a managed service.
 
 Every GeiserX discount and way to help is on [geiserx.github.io/referrals](https://geiserx.github.io/referrals/), and the [support page](https://geiserx.github.io/VPN-Bypass/support/) has the full list.
 
 [CashPilot](https://github.com/GeiserX/CashPilot) is a self-hosted dashboard that runs passive-income apps on hardware you already have. What it earns depends on your country, ISP and hardware. Its sign-up links are referral links that also support these projects.
 
-A star on GitHub helps other people find the project. You can also back the work on [GitHub Sponsors](https://github.com/sponsors/geiserx), [Patreon](https://www.patreon.com/geiser) or [Buy Me a Coffee](https://www.buymeacoffee.com/geiser).
+A star on GitHub helps other people find the project. You can also back the work on [GitHub Sponsors](https://github.com/sponsors/geiserx) or [Buy Me a Coffee](https://www.buymeacoffee.com/geiser).
 
 ## License
 

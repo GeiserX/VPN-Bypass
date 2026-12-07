@@ -921,10 +921,10 @@
 "Copies a diagnostics bundle with no names in it and opens a new issue" = "复制了不含名称的诊断包并打开新问题";
 "Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "诊断信息已复制（不含名称）。若日志字段为空，请粘贴至此。";
 "Support the project" = "支持项目";
-"Four ways to give, in one menu" = "在一个菜单中提供四种方式";
+"Three ways to give, in one menu" = "在一个菜单中提供三种方式";
 "Choose…" = "选择…";
 "Referral discounts" = "推荐优惠";
-"Affiliate links: the maintainer earns a commission" = "联盟链接：维护者会获得佣金";
+"Referral links: they support this project at no extra cost to you" = "推荐链接：支持本项目，不会让你多花钱";
 "Discounts and offers" = "折扣与优惠";
 "Version %@ · GPL-3.0 · by GeiserX" = "版本 %@ · GPL-3.0 · by GeiserX";
 "Open at login" = "登录时打开";

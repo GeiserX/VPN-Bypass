@@ -921,10 +921,10 @@
 "Copies a diagnostics bundle with no names in it and opens a new issue" = "Copia un informe de diagnóstico sin nombres y abre una incidencia nueva";
 "Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "Diagnóstico copiado, sin nombres. Si el campo Logs de la incidencia está vacío, pégalo ahí.";
 "Support the project" = "Apoyar el proyecto";
-"Four ways to give, in one menu" = "Cuatro formas de aportar, en un menú";
+"Three ways to give, in one menu" = "Tres formas de aportar, en un menú";
 "Choose…" = "Elegir…";
 "Referral discounts" = "Descuentos por referido";
-"Affiliate links: the maintainer earns a commission" = "Enlaces de afiliado: el autor recibe una comisión";
+"Referral links: they support this project at no extra cost to you" = "Enlaces de referido: apoyan este proyecto sin coste extra para ti";
 "Discounts and offers" = "Descuentos y ofertas";
 "Version %@ · GPL-3.0 · by GeiserX" = "Versión %@ · GPL-3.0 · por GeiserX";
 "Open at login" = "Abrir al iniciar sesión";

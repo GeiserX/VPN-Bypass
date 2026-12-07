@@ -68,8 +68,8 @@ final class GeneralAboutModelTests: XCTestCase {
                     "Advanced: SOCKS5 for VPNs that block UDP",
                     "In Custom mode, send traffic through a proxy with a route on the Routes page.",
                     "Version %@ · GPL-3.0 · by GeiserX", "Website", "Report a problem…", "Support the project",
-                    "Four ways to give, in one menu", "Choose…", "Referral discounts",
-                    "Affiliate links: the maintainer earns a commission", "Discounts and offers"]
+                    "Three ways to give, in one menu", "Choose…", "Referral discounts",
+                    "Referral links: they support this project at no extra cost to you", "Discounts and offers"]
         for language in ["es", "fr"] {
             let bundle = try ReworkSource.lproj(language)
             for key in keys {
@@ -82,15 +82,15 @@ final class GeneralAboutModelTests: XCTestCase {
 
     // MARK: About
 
-    func testAboutHasOneVersionLineAndFourWaysToGive() {
+    func testAboutHasOneVersionLineAndThreeWaysToGive() {
         XCTAssertEqual(AboutPage.versionLine("6.0.0"), "Version 6.0.0 · GPL-3.0 · by GeiserX")
-        XCTAssertEqual(AboutPage.supportOptions.map(\.name), ["GitHub Sponsors", "Buy Me a Coffee", "Patreon", "Thanks.dev"])
+        XCTAssertEqual(AboutPage.supportOptions.map(\.name), ["GitHub Sponsors", "Buy Me a Coffee", "Thanks.dev"])
         XCTAssertTrue(AboutPage.supportOptions.allSatisfy { $0.url.scheme == "https" })
         XCTAssertEqual(AboutPage.websiteURL.host, "geiserx.github.io")
         XCTAssertEqual(AboutPage.repositoryURL.path, "/GeiserX/VPN-Bypass")
     }
 
-    /// Affiliate links live in their own row, never among the four direct ways to give.
+    /// Referral links live in their own row, never among the three direct ways to give.
     func testReferralLinksStayOutOfTheWaysToGive() {
         XCTAssertEqual(AboutPage.referralsURL.absoluteString, "https://geiserx.github.io/referrals/")
         XCTAssertEqual(AboutPage.cashPilotURL.absoluteString, "https://github.com/GeiserX/CashPilot")
@@ -288,7 +288,7 @@ final class GeneralAboutViewTests: XCTestCase {
     func testAboutHasThreeButtonsAndOneSupportRow() {
         setMode(.bypass)
         let texts = texts(on: .about)
-        for name in ["Website", "GitHub", "Report a problem…", "Support the project", "Four ways to give, in one menu"] {
+        for name in ["Website", "GitHub", "Report a problem…", "Support the project", "Three ways to give, in one menu"] {
             XCTAssertTrue(texts.contains(name), "\(name) missing from About: \(texts.sorted())")
         }
         XCTAssertTrue(texts.contains { $0.hasPrefix("Version ") && $0.hasSuffix("· GPL-3.0 · by GeiserX") })
