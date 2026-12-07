@@ -76,8 +76,8 @@ What changed between versions is on the [Releases](https://github.com/GeiserX/VP
 
 **Disclosure.** The hosting links below are affiliate links: if you sign up through them, the maintainer earns a commission at no extra cost to you.
 
-- 20% off your first plan at [Hostinger VPS](https://www.hostinger.com/vps-hosting?REFERRALCODE=ZETQINFOOMAB) (code `ZETQINFOOMAB`): a Linux VPS for your own proxy or VPN endpoint, ready for Docker.
-- $20 of starter credit at [Railway](https://railway.com?referralCode=QfZlHJ): run Git repos and Docker containers as a managed service.
+- Up to 20% off your first plan of 12 months or more at [Hostinger VPS](https://www.hostinger.com/vps-hosting?REFERRALCODE=ZETQINFOOMAB) (code `ZETQINFOOMAB`): a Linux VPS for your own proxy or VPN endpoint, ready for Docker.
+- $20 of credit at [Railway](https://railway.com?referralCode=QfZlHJ), once you upgrade to a paid plan: run Git repos and Docker containers as a managed service.
 
 Every GeiserX discount and way to help is on [geiserx.github.io/referrals](https://geiserx.github.io/referrals/), and the [support page](https://geiserx.github.io/VPN-Bypass/support/) has the full list.
 
