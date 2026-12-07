@@ -76,8 +76,10 @@ What changed between versions is on the [Releases](https://github.com/GeiserX/VP
 
 Some links below are referral links — using them supports this project at no extra cost to you.
 
-- Up to 20% off your first 12+ month plan at [Hostinger VPS](https://www.hostinger.com/vps-hosting?REFERRALCODE=ZETQINFOOMAB) (code `ZETQINFOOMAB`): a Linux VPS for your own proxy or VPN endpoint, ready for Docker.
-- $20 credit at [Railway](https://railway.com?referralCode=QfZlHJ) when you upgrade to a paid plan: run Git repos and Docker containers as a managed service.
+- Up to 20% off your first 12+ month plan (new customers) at [Hostinger VPS](https://www.hostinger.com/vps-hosting?REFERRALCODE=ZETQINFOOMAB) (code `ZETQINFOOMAB`): a Linux VPS for your own proxy or VPN endpoint, ready for Docker.
+- $20 credit at [Railway](https://railway.com?referralCode=QfZlHJ) when you sign up through this link and upgrade to a paid plan: run Git repos and Docker containers as a managed service.
+- [AdGuard VPN](https://adguard-vpn.com?aid=138805): a personal VPN for your Mac and phone. VPN Bypass sends the services you pick around its tunnel, like any other VPN.
+- 10% off Raycast Pro at [Raycast](https://raycast.com/?via=sergio-fernandez): a macOS launcher with script commands, handy for running `vpnb` from the keyboard.
 
 Every GeiserX discount and way to help is on [geiserx.github.io/referrals](https://geiserx.github.io/referrals/), and the [support page](https://geiserx.github.io/VPN-Bypass/support/) has the full list.
 

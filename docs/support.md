@@ -8,8 +8,15 @@ Some links below are referral links — using them supports this project at no e
 
 | What you get | Provider | Good for |
 |---|---|---|
-| Up to 20% off your first 12+ month plan (code `ZETQINFOOMAB`) | [Hostinger VPS](https://www.hostinger.com/vps-hosting?REFERRALCODE=ZETQINFOOMAB) | a Linux VPS, ready for Docker, to run your own proxy or VPN endpoint for a [Custom route](routing.md) |
-| $20 credit when you upgrade to a paid plan | [Railway](https://railway.com?referralCode=QfZlHJ) | running Git repos and Docker containers as a managed service, no server to look after |
+| Up to 20% off your first 12+ month plan, new customers (code `ZETQINFOOMAB`) | [Hostinger VPS](https://www.hostinger.com/vps-hosting?REFERRALCODE=ZETQINFOOMAB) | a Linux VPS, ready for Docker, to run your own proxy or VPN endpoint for a [Custom route](routing.md) |
+| $20 credit when you sign up through this link and upgrade to a paid plan | [Railway](https://railway.com?referralCode=QfZlHJ) | running Git repos and Docker containers as a managed service, no server to look after |
+
+## VPN and Mac tools
+
+| What you get | Provider | Good for |
+|---|---|---|
+| A personal VPN for macOS, iOS and other devices | [AdGuard VPN](https://adguard-vpn.com?aid=138805) | a VPN of your own; VPN Bypass sends the services you pick around its tunnel, like any other VPN |
+| 10% off Raycast Pro | [Raycast](https://raycast.com/?via=sergio-fernandez) | a macOS launcher with script commands, handy for running `vpnb` from the keyboard |
 
 See all offers and ways to support GeiserX on [geiserx.github.io/referrals](https://geiserx.github.io/referrals/). In the app, open Settings > About > Referral discounts and choose Discounts and offers to open the same page.
 
