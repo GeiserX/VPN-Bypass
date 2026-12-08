@@ -6,7 +6,7 @@ Tools and discounts that pair well with VPN Bypass, from a VPN of your own to ru
 
 | Tool | How it helps | Discount / code |
 |---|---|---|
-| [AdGuard VPN](https://adguard-vpn.com?aid=138805) | A privacy VPN for macOS, iOS and other devices. VPN Bypass sends the services you pick around its tunnel, like any other VPN | — |
+| [AdGuard VPN](https://adguard-vpn.com?aid=138805) | A privacy VPN for macOS, iOS and other devices. In the default Bypass mode, VPN Bypass sends the services you pick around its tunnel, like any other VPN | — |
 | [Raycast](https://raycast.com/?via=sergio-fernandez) | A macOS launcher with script commands, handy for running `vpnb` from the keyboard | **10% off** Raycast Pro |
 
 In the app, open Settings > About > Useful tools and choose AdGuard VPN or Raycast.
