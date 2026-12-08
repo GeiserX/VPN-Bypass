@@ -921,8 +921,12 @@
 "Copies a diagnostics bundle with no names in it and opens a new issue" = "复制了不含名称的诊断包并打开新问题";
 "Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "诊断信息已复制（不含名称）。若日志字段为空，请粘贴至此。";
 "Support the project" = "支持项目";
-"Four ways to give, in one menu" = "在一个菜单中提供四种方式";
+"Two ways to give, in one menu" = "在一个菜单中提供两种方式";
 "Choose…" = "选择…";
+"Useful tools" = "实用工具";
+"AdGuard VPN, and a discount on Raycast Pro" = "AdGuard VPN，以及 Raycast Pro 折扣";
+"More tools and discounts" = "更多工具与优惠";
+"Some tools above are affiliate links: the author may earn a small commission at no extra cost to you." = "上面的部分工具是推广链接：作者可能会获得少量佣金，不会让你多花钱。";
 "Version %@ · GPL-3.0 · by GeiserX" = "版本 %@ · GPL-3.0 · by GeiserX";
 "Open at login" = "登录时打开";
 "Apply when a VPN connects" = "VPN 连接后应用规则";

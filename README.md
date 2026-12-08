@@ -72,6 +72,17 @@ What changed between versions is on the [Releases](https://github.com/GeiserX/VP
 
 [vpn-bypass-mcp](https://github.com/GeiserX/vpn-bypass-mcp): an MCP server that lets an AI agent such as Claude Code read and change VPN Bypass through the same socket as `vpnb`.
 
+## Useful tools & discounts
+
+If you split traffic between a VPN and your normal connection on a Mac, these tools and discounts pair well with VPN Bypass:
+
+- **[AdGuard VPN](https://adguard-vpn.com?aid=138805)** — a privacy VPN for your Mac and phone; VPN Bypass sends the services you pick around its tunnel, like any other VPN.
+- **[Raycast](https://raycast.com/?via=sergio-fernandez)** — a macOS launcher with script commands, handy for running `vpnb` from the keyboard; **10% off** Raycast Pro.
+- **[CashPilot](https://github.com/GeiserX/CashPilot)** — another project by the same author: a self-hosted dashboard that puts idle homelab hardware to work.
+- More tools and discounts across GeiserX projects: **[geiserx.github.io/referrals](https://geiserx.github.io/referrals/)**, and the [tools page](https://geiserx.github.io/VPN-Bypass/tools/) on the docs site.
+
+<sub>Some links above may be affiliate links — if you use them, the author may earn a small commission at no extra cost to you, which helps keep VPN Bypass maintained. Direct support: [GitHub Sponsors](https://github.com/sponsors/geiserx) · [Buy Me a Coffee](https://www.buymeacoffee.com/geiser).</sub>
+
 ## License
 
 [GPL-3.0-or-later](LICENSE). Made possible by generous supporters: **Lee**.

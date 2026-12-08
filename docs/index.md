@@ -133,6 +133,10 @@ flowchart LR
 - What changed between versions is on the [Releases](https://github.com/GeiserX/VPN-Bypass/releases) page. Planned work is in the [roadmap](https://github.com/GeiserX/VPN-Bypass/blob/main/ROADMAP.md).
 - To build it or send a fix, read [Development](development.md).
 
+## Useful tools & discounts
+
+Looking for a privacy VPN that works cleanly with split tunneling, or 10% off Raycast Pro to run `vpnb` from the keyboard? See [Tools & Discounts](tools.md).
+
 ## License
 
 VPN Bypass is released under the [GPL-3.0-or-later](https://github.com/GeiserX/VPN-Bypass/blob/main/LICENSE) license.

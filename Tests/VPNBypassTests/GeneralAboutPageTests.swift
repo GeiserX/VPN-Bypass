@@ -68,7 +68,9 @@ final class GeneralAboutModelTests: XCTestCase {
                     "Advanced: SOCKS5 for VPNs that block UDP",
                     "In Custom mode, send traffic through a proxy with a route on the Routes page.",
                     "Version %@ · GPL-3.0 · by GeiserX", "Website", "Report a problem…", "Support the project",
-                    "Four ways to give, in one menu", "Choose…"]
+                    "Two ways to give, in one menu", "Choose…", "Useful tools",
+                    "AdGuard VPN, and a discount on Raycast Pro", "More tools and discounts",
+                    "Some tools above are affiliate links: the author may earn a small commission at no extra cost to you."]
         for language in ["es", "fr"] {
             let bundle = try ReworkSource.lproj(language)
             for key in keys {
@@ -81,12 +83,25 @@ final class GeneralAboutModelTests: XCTestCase {
 
     // MARK: About
 
-    func testAboutHasOneVersionLineAndFourWaysToGive() {
+    func testAboutHasOneVersionLineAndTwoWaysToGive() {
         XCTAssertEqual(AboutPage.versionLine("6.0.0"), "Version 6.0.0 · GPL-3.0 · by GeiserX")
-        XCTAssertEqual(AboutPage.supportOptions.map(\.name), ["GitHub Sponsors", "Buy Me a Coffee", "Patreon", "Thanks.dev"])
+        XCTAssertEqual(AboutPage.supportOptions.map(\.name), ["GitHub Sponsors", "Buy Me a Coffee"])
         XCTAssertTrue(AboutPage.supportOptions.allSatisfy { $0.url.scheme == "https" })
         XCTAssertEqual(AboutPage.websiteURL.host, "geiserx.github.io")
         XCTAssertEqual(AboutPage.repositoryURL.path, "/GeiserX/VPN-Bypass")
+    }
+
+    /// The useful tools are affiliate links: they keep their referral codes and live in their own
+    /// row, never among the direct ways to give.
+    func testUsefulToolsStayOutOfTheWaysToGive() {
+        XCTAssertEqual(AboutPage.usefulTools.map(\.name), ["AdGuard VPN", "Raycast"])
+        XCTAssertEqual(AboutPage.usefulTools.map(\.url.absoluteString),
+                       ["https://adguard-vpn.com?aid=138805", "https://raycast.com/?via=sergio-fernandez"])
+        XCTAssertEqual(AboutPage.referralsURL.absoluteString, "https://geiserx.github.io/referrals/")
+        let direct = Set(AboutPage.supportOptions.map(\.url))
+        for url in AboutPage.usefulTools.map(\.url) + [AboutPage.referralsURL] {
+            XCTAssertFalse(direct.contains(url), "\(url) is among the ways to give")
+        }
     }
 
     /// The fundraising colours left the UI with the four coloured buttons.
@@ -278,12 +293,17 @@ final class GeneralAboutViewTests: XCTestCase {
     func testAboutHasThreeButtonsAndOneSupportRow() {
         setMode(.bypass)
         let texts = texts(on: .about)
-        for name in ["Website", "GitHub", "Report a problem…", "Support the project", "Four ways to give, in one menu"] {
+        for name in ["Website", "GitHub", "Report a problem…", "Support the project", "Two ways to give, in one menu",
+                     "Useful tools", "AdGuard VPN, and a discount on Raycast Pro",
+                     "Some tools above are affiliate links: the author may earn a small commission at no extra cost to you."] {
             XCTAssertTrue(texts.contains(name), "\(name) missing from About: \(texts.sorted())")
         }
         XCTAssertTrue(texts.contains { $0.hasPrefix("Version ") && $0.hasSuffix("· GPL-3.0 · by GeiserX") })
         for gone in ["GitHub Sponsors", "Patreon", "Your 100x Engineer, with ❤️", "Blog"] {
             XCTAssertFalse(texts.contains(gone), "\(gone) is still on the page")
+        }
+        for gone in ["Thanks.dev", "Referral discounts", "AdGuard VPN", "Raycast"] {
+            XCTAssertFalse(texts.contains(gone), "\(gone) shows outside its menu")
         }
     }
 

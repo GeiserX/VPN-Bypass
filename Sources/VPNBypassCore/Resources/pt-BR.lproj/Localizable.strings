@@ -921,8 +921,12 @@
 "Copies a diagnostics bundle with no names in it and opens a new issue" = "Copia um pacote de diagnóstico sem nomes e abre uma nova ocorrência";
 "Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "Diagnósticos copiados, sem nomes. Se o campo de registros da ocorrência estiver vazio, cole-os lá.";
 "Support the project" = "Apoiar o projeto";
-"Four ways to give, in one menu" = "Quatro formas de contribuir, em um só menu";
+"Two ways to give, in one menu" = "Duas formas de contribuir, em um só menu";
 "Choose…" = "Escolher…";
+"Useful tools" = "Ferramentas úteis";
+"AdGuard VPN, and a discount on Raycast Pro" = "AdGuard VPN, e um desconto no Raycast Pro";
+"More tools and discounts" = "Mais ferramentas e descontos";
+"Some tools above are affiliate links: the author may earn a small commission at no extra cost to you." = "Algumas ferramentas acima são links de afiliado: o autor pode receber uma pequena comissão sem custo extra para você.";
 "Version %@ · GPL-3.0 · by GeiserX" = "Versão %@ · GPL-3.0 · por GeiserX";
 "Open at login" = "Abrir ao iniciar sessão";
 "Apply when a VPN connects" = "Aplicar quando uma VPN conectar";

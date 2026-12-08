@@ -921,8 +921,12 @@
 "Copies a diagnostics bundle with no names in it and opens a new issue" = "Kopierar ett diagnostikpaket utan namn och öppnar ett nytt ärende";
 "Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "Diagnostik kopierad utan namn. Om ärendets loggfält är tomt klistrar du in den där.";
 "Support the project" = "Stöd projektet";
-"Four ways to give, in one menu" = "Fyra sätt att bidra, i en meny";
+"Two ways to give, in one menu" = "Två sätt att bidra, i en meny";
 "Choose…" = "Välj…";
+"Useful tools" = "Användbara verktyg";
+"AdGuard VPN, and a discount on Raycast Pro" = "AdGuard VPN, och rabatt på Raycast Pro";
+"More tools and discounts" = "Fler verktyg och rabatter";
+"Some tools above are affiliate links: the author may earn a small commission at no extra cost to you." = "Några av verktygen ovan är affiliatelänkar: upphovspersonen kan få en liten provision utan extra kostnad för dig.";
 "Version %@ · GPL-3.0 · by GeiserX" = "Version %@ · GPL-3.0 · av GeiserX";
 "Open at login" = "Öppna vid inloggning";
 "Apply when a VPN connects" = "Tillämpa när en VPN ansluter";

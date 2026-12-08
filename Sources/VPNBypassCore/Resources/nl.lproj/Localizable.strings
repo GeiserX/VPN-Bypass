@@ -921,8 +921,12 @@
 "Copies a diagnostics bundle with no names in it and opens a new issue" = "Kopieert een diagnosepakket zonder namen en opent een nieuw probleemrapport";
 "Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "Diagnosegegevens gekopieerd, zonder namen. Als het veld Logboeken in het probleemrapport leeg is, plak ze daar dan in.";
 "Support the project" = "Steun het project";
-"Four ways to give, in one menu" = "Vier manieren om bij te dragen, in één menu";
+"Two ways to give, in one menu" = "Twee manieren om bij te dragen, in één menu";
 "Choose…" = "Kies…";
+"Useful tools" = "Handige tools";
+"AdGuard VPN, and a discount on Raycast Pro" = "AdGuard VPN, en korting op Raycast Pro";
+"More tools and discounts" = "Meer tools en kortingen";
+"Some tools above are affiliate links: the author may earn a small commission at no extra cost to you." = "Sommige tools hierboven zijn affiliate-links: de maker kan een kleine commissie krijgen, zonder extra kosten voor jou.";
 "Version %@ · GPL-3.0 · by GeiserX" = "Versie %@ · GPL-3.0 · door GeiserX";
 "Open at login" = "Open bij inloggen";
 "Apply when a VPN connects" = "Toepassen wanneer een VPN verbindt";

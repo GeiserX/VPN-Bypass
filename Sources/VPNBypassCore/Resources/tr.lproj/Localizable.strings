@@ -921,8 +921,12 @@
 "Copies a diagnostics bundle with no names in it and opens a new issue" = "İçinde ad bulunmayan bir tanılama paketi kopyalar ve yeni bir sorun kaydı açar";
 "Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "Tanılama verileri ad içermeden kopyalandı. Sorun kaydının Logs alanı boşsa oraya yapıştırın.";
 "Support the project" = "Projeyi destekle";
-"Four ways to give, in one menu" = "Tek menüde destek olmanın dört yolu";
+"Two ways to give, in one menu" = "Tek menüde destek olmanın iki yolu";
 "Choose…" = "Seç…";
+"Useful tools" = "Faydalı araçlar";
+"AdGuard VPN, and a discount on Raycast Pro" = "AdGuard VPN ve Raycast Pro’da indirim";
+"More tools and discounts" = "Daha fazla araç ve indirim";
+"Some tools above are affiliate links: the author may earn a small commission at no extra cost to you." = "Yukarıdaki araçlardan bazıları satış ortaklığı bağlantılarıdır: geliştirici, size ek maliyet olmadan küçük bir komisyon kazanabilir.";
 "Version %@ · GPL-3.0 · by GeiserX" = "Sürüm %@ · GPL-3.0 · GeiserX tarafından";
 "Open at login" = "Oturum açıldığında başlat";
 "Apply when a VPN connects" = "VPN bağlandığında uygula";

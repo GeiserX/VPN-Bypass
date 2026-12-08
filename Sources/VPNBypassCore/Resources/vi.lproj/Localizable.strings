@@ -921,8 +921,12 @@
 "Copies a diagnostics bundle with no names in it and opens a new issue" = "Sao chép gói chẩn đoán (không chứa tên miền) và mở một báo cáo lỗi mới";
 "Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "Đã sao chép chẩn đoán (không chứa tên miền). Nếu ô Nhật ký của báo cáo đang trống, hãy dán vào đó.";
 "Support the project" = "Ủng hộ dự án";
-"Four ways to give, in one menu" = "Bốn cách ủng hộ trong một menu";
+"Two ways to give, in one menu" = "Hai cách ủng hộ trong một menu";
 "Choose…" = "Chọn…";
+"Useful tools" = "Công cụ hữu ích";
+"AdGuard VPN, and a discount on Raycast Pro" = "AdGuard VPN, và giảm giá Raycast Pro";
+"More tools and discounts" = "Thêm công cụ và ưu đãi";
+"Some tools above are affiliate links: the author may earn a small commission at no extra cost to you." = "Một số công cụ ở trên là liên kết tiếp thị: tác giả có thể nhận một khoản hoa hồng nhỏ mà bạn không tốn thêm chi phí.";
 "Version %@ · GPL-3.0 · by GeiserX" = "Phiên bản %@ · GPL-3.0 · bởi GeiserX";
 "Open at login" = "Mở khi đăng nhập";
 "Apply when a VPN connects" = "Áp dụng khi kết nối VPN";
