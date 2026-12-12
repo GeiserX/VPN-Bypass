@@ -463,16 +463,32 @@ final class WildcardForwarder {
     private static func exchange(_ bytes: [UInt8], query: DNSWire.Message, servers: [String], port: UInt16,
                                  ifIndex: UInt32?, overTCP: Bool) -> [UInt8]? {
         let deadline = DispatchTime.now() + upstreamBudget
-        for server in servers {
-            if !overTCP, let reply = udpExchange(bytes, query: query, server: server, port: port, ifIndex: ifIndex, deadline: deadline),
-               let parsed = DNSWire.parse(reply), !parsed.isTruncated {
-                return reply
+        for (index, server) in servers.enumerated() {
+            // Each server gets an equal share of what is left, so one that never answers cannot
+            // spend the whole budget before the next is asked. A server that answers at once
+            // still returns at once; a share it does not use goes to the servers after it.
+            guard let left = secondsLeft(deadline) else { return nil }
+            let serverDeadline = DispatchTime.now() + left / Double(servers.count - index)
+            if !overTCP {
+                // UDP takes half the share, so TCP to the same server still gets its turn.
+                let udpDeadline = DispatchTime.now() + left / Double(servers.count - index) / 2
+                if let reply = udpExchange(bytes, query: query, server: server, port: port, ifIndex: ifIndex, deadline: udpDeadline),
+                   let parsed = DNSWire.parse(reply), !parsed.isTruncated {
+                    return reply
+                }
             }
-            if let reply = tcpExchange(bytes, query: query, server: server, port: port, ifIndex: ifIndex, deadline: deadline) {
+            if let reply = tcpExchange(bytes, query: query, server: server, port: port, ifIndex: ifIndex, deadline: serverDeadline) {
                 return reply
             }
         }
         return nil
+    }
+
+    /// Seconds left before `deadline`; nil when none are.
+    static func secondsLeft(_ deadline: DispatchTime) -> TimeInterval? {
+        let now = DispatchTime.now()
+        guard now < deadline else { return nil }
+        return Double(deadline.uptimeNanoseconds - now.uptimeNanoseconds) / 1_000_000_000
     }
 
     /// Seconds left before `deadline`, at most `upstreamTimeout`; nil when none are.
@@ -560,24 +576,31 @@ final class WildcardForwarder {
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         setTimeouts(fd, seconds: timeout)
-        guard connect(fd, to: server, port: port, timeout: timeout), writeFramed(fd, bytes), let reply = readFramed(fd),
+        guard connect(fd, to: server, port: port, timeout: timeout), writeFramed(fd, bytes, deadline: deadline),
+              let reply = readFramed(fd, deadline: deadline),
               let parsed = DNSWire.parse(reply), DNSWire.answers(parsed, query: query) else { return nil }
         return reply
     }
 
-    /// One message with its two-byte length (RFC 1035 4.2.2).
-    static func readFramed(_ fd: Int32) -> [UInt8]? {
-        guard let head = readExactly(fd, 2) else { return nil }
+    /// One message with its two-byte length (RFC 1035 4.2.2). With a `deadline`, every wait is
+    /// bounded by the time left before it, so a server that trickles bytes cannot hold the
+    /// lookup past its budget; without one, the socket's own timeouts apply.
+    static func readFramed(_ fd: Int32, deadline: DispatchTime? = nil) -> [UInt8]? {
+        guard let head = readExactly(fd, 2, deadline: deadline) else { return nil }
         let length = Int(head[0]) << 8 | Int(head[1])
         guard length >= 12 else { return nil }
-        return readExactly(fd, length)
+        return readExactly(fd, length, deadline: deadline)
     }
 
-    static func writeFramed(_ fd: Int32, _ bytes: [UInt8]) -> Bool {
+    static func writeFramed(_ fd: Int32, _ bytes: [UInt8], deadline: DispatchTime? = nil) -> Bool {
         guard bytes.count <= 0xFFFF else { return false }
         let framed = [UInt8(bytes.count >> 8), UInt8(bytes.count & 0xFF)] + bytes
         var sent = 0
         while sent < framed.count {
+            if let deadline {
+                guard let left = secondsLeft(deadline) else { return false }
+                setTimeouts(fd, seconds: left)
+            }
             let n = framed[sent...].withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
             guard n > 0 else { return false }
             sent += n
@@ -585,10 +608,14 @@ final class WildcardForwarder {
         return true
     }
 
-    private static func readExactly(_ fd: Int32, _ count: Int) -> [UInt8]? {
+    private static func readExactly(_ fd: Int32, _ count: Int, deadline: DispatchTime? = nil) -> [UInt8]? {
         var out = [UInt8](repeating: 0, count: count)
         var got = 0
         while got < count {
+            if let deadline {
+                guard let left = secondsLeft(deadline) else { return nil }
+                setTimeouts(fd, seconds: left)
+            }
             let n = out[got...].withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
             guard n > 0 else { return nil }
             got += n
