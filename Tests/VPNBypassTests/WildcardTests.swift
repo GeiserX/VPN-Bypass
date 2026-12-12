@@ -684,6 +684,45 @@ final class WildcardPlannerTests: XCTestCase {
         XCTAssertEqual(WildcardPlanner.physicalDNS(interface: nil, resolvers: resolvers, fallback: ["8.8.8.8"]), ["8.8.8.8"])
     }
 
+    /// Tailscale with "Use Tailscale DNS" scopes 100.100.100.100 to the physical interface
+    /// too, and publishes it as the default resolver with no interface. It answers only inside
+    /// Tailscale's tunnel: asked over a socket bound to en8 or a VPN's utun, every lookup under
+    /// the wildcard hung (2026-12-12, a split VPN with no DNS of its own up). Around the VPN the
+    /// Settings fallback is asked instead; into a tunnel with no DNS of its own the wildcard is
+    /// left out, so its names resolve as they would without it.
+    func testMagicDNSIsNeverAWildcardUpstream() {
+        let resolvers = ScutilDNS.parse("""
+            DNS configuration (for scoped queries)
+
+            resolver #1
+              nameserver[0] : 100.100.100.100
+              if_index : 13 (en8)
+
+            resolver #2
+              nameserver[0] : 192.168.10.102
+              nameserver[1] : 192.168.10.1
+              if_index : 17 (en0)
+
+            resolver #3
+              nameserver[0] : 100.100.100.100
+              if_index : 38 (utun4)
+            """)
+        XCTAssertEqual(WildcardPlanner.physicalDNS(interface: "en8", resolvers: resolvers, fallback: ["1.1.1.1", "8.8.8.8"]),
+                       ["1.1.1.1", "8.8.8.8"])
+        XCTAssertEqual(WildcardPlanner.physicalDNS(interface: "en0", resolvers: resolvers, fallback: ["1.1.1.1"]),
+                       ["192.168.10.102", "192.168.10.1"])
+
+        var tailscaleEverywhere = env
+        tailscaleEverywhere.physicalDNS = [ProtectedDestinations.magicDNS]
+        tailscaleEverywhere.vpnDNS = [ProtectedDestinations.magicDNS]
+        XCTAssertEqual(WildcardPlanner.plan(bypassConfig(), env: tailscaleEverywhere).specs, [])
+        var c = bypassConfig()
+        c.routingMode = .vpnOnly
+        let plan = WildcardPlanner.plan(c, env: tailscaleEverywhere)
+        XCTAssertEqual(plan.specs, [])
+        XCTAssertEqual(plan.skipped["corp.example.net"], "no DNS server is known for utun4")
+    }
+
     func testTheGuardExcludesOurGatewaysDNSServersAndVPNOnlyRanges() {
         var c = bypassConfig()
         c.inverseDomains.append(DomainEntry(domain: "34.200.0.0/16", isCIDR: true))

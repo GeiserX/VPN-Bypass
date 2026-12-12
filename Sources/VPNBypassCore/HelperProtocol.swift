@@ -260,7 +260,10 @@ struct HelperConstants {
     // row of a name it pins, so the pin wins. Neither hosts writer writes or flushes when the
     // file would not change; both then reply `hostsUnchanged`. A 2.8.0 or later helper installs
     // this one itself (updateHelper), with no password.
-    static let helperVersion = "2.11.0"
+    // 2.11.1: the wildcard forwarder gives up on its upstreams after 4 s in all and answers
+    // SERVFAIL; a TCP connect to a server the bound interface cannot reach no longer blocks
+    // for minutes.
+    static let helperVersion = "2.11.1"
     static let bundleID = "com.geiserx.vpnbypass.helper"
     static let hostMarkerStart = "# VPN-BYPASS-MANAGED - START"
     static let hostMarkerEnd = "# VPN-BYPASS-MANAGED - END"

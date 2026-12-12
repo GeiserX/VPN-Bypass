@@ -302,7 +302,7 @@ enum WildcardPlanner {
                 // The physical network's resolver, when it is known, answers the names an earlier
                 // rule claims; with none, those names get no answer and the rest are blocked.
                 let known = env.localGateway != nil && env.physicalInterface != nil
-                let servers = Array(env.physicalDNS.filter { WildcardIPv4.parse($0) != nil && !$0.hasPrefix("127.") }.prefix(4))
+                let servers = Array(env.physicalDNS.filter(isUsableUpstream).prefix(4))
                 let withUpstream = known && !servers.isEmpty
                 // Names another resolver serves (Tailscale's MagicDNS, a VPN's split DNS) under a blocked
                 // suffix still go to it: the blackhole answers only what is ours to answer. A blackhole
@@ -337,7 +337,7 @@ enum WildcardPlanner {
                 skipped[item.suffix] = "its route is not up"
                 continue
             }
-            let servers = Array(upstream.filter { WildcardIPv4.parse($0) != nil && !$0.hasPrefix("127.") }.prefix(4))
+            let servers = Array(upstream.filter(isUsableUpstream).prefix(4))
             guard !servers.isEmpty else {
                 skipped[item.suffix] = "no DNS server is known for \(interface)"
                 continue
@@ -358,9 +358,17 @@ enum WildcardPlanner {
     /// The DNS servers around the VPN: what macOS has for the physical interface now, so a
     /// new network brings its own; `fallback` (Settings) when it has none we can ask.
     static func physicalDNS(interface: String?, resolvers: [ScutilDNS.Resolver], fallback: [String]) -> [String] {
-        let usable: (String) -> Bool = { WildcardIPv4.parse($0) != nil && !$0.hasPrefix("127.") }
-        let current = interface.map { ScutilDNS.nameservers(forInterface: $0, in: resolvers) }?.filter(usable) ?? []
-        return current.isEmpty ? fallback.filter(usable) : current
+        let current = interface.map { ScutilDNS.nameservers(forInterface: $0, in: resolvers) }?.filter(isUsableUpstream) ?? []
+        return current.isEmpty ? fallback.filter(isUsableUpstream) : current
+    }
+
+    /// A server the forwarder can ask over a socket bound to the wildcard's interface: IPv4,
+    /// not on this Mac, and not Tailscale's MagicDNS. Tailscale with "Use Tailscale DNS" puts
+    /// 100.100.100.100 on every interface, the physical one included, but the address answers
+    /// only inside Tailscale's own tunnel: bound to Wi-Fi or Ethernet (or a VPN's utun) the
+    /// query goes nowhere, and every lookup under the wildcard hung (2026-12-12).
+    static func isUsableUpstream(_ server: String) -> Bool {
+        WildcardIPv4.parse(server) != nil && !server.hasPrefix("127.") && server != ProtectedDestinations.magicDNS
     }
 
     /// The addresses no wildcard may learn, on top of the helper's fixed list: our gateways,
