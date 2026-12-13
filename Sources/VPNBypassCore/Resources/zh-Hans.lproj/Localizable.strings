@@ -378,7 +378,7 @@
 "Checked the only address" = "已检查唯一地址";
 "Checked all %lld addresses" = "已检查所有 %lld 地址";
 "Checked %lld of %lld addresses" = "已检查 %1$lld / %2$lld 个地址";
-"Checked 1 of %lld addresses" = "已检查 %lld 地址中的第 1 个";
+"Checked 1 of %lld addresses" = "已检查 1 / %lld 个地址";
 "(single addresses only)" = "(仅单个地址)";
 "All reachable." = "所有地址都可以访问。";
 "1 not reachable" = "1 个目标不可达";
