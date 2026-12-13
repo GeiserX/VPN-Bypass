@@ -33,6 +33,10 @@ final class WildcardForwarder {
     /// its route's "last seen" keeps moving.
     static let ttlCap: UInt32 = 300
     static let upstreamTimeout: TimeInterval = 2
+    /// The longest one lookup asks upstreams, every server and both transports together. Past
+    /// it the client gets SERVFAIL, before its own resolver gives up on us: a lookup that never
+    /// answers stalls every name under the suffix, a quick failure does not.
+    static let upstreamBudget: TimeInterval = 4
     /// The longest a reply waits for its routes. Past it their install is called off if it has
     /// not started, and the addresses go out without a route around the VPN, or not at all
     /// into a tunnel (`WildcardLookup.withheldAddresses`).
@@ -458,16 +462,40 @@ final class WildcardForwarder {
 
     private static func exchange(_ bytes: [UInt8], query: DNSWire.Message, servers: [String], port: UInt16,
                                  ifIndex: UInt32?, overTCP: Bool) -> [UInt8]? {
-        for server in servers {
-            if !overTCP, let reply = udpExchange(bytes, query: query, server: server, port: port, ifIndex: ifIndex),
-               let parsed = DNSWire.parse(reply), !parsed.isTruncated {
-                return reply
+        let deadline = DispatchTime.now() + upstreamBudget
+        for (index, server) in servers.enumerated() {
+            // Each server gets an equal share of what is left, so one that never answers cannot
+            // spend the whole budget before the next is asked. A server that answers at once
+            // still returns at once; a share it does not use goes to the servers after it.
+            guard let left = secondsLeft(deadline) else { return nil }
+            let serverDeadline = DispatchTime.now() + left / Double(servers.count - index)
+            if !overTCP {
+                // UDP takes half the share, so TCP to the same server still gets its turn.
+                let udpDeadline = DispatchTime.now() + left / Double(servers.count - index) / 2
+                if let reply = udpExchange(bytes, query: query, server: server, port: port, ifIndex: ifIndex, deadline: udpDeadline),
+                   let parsed = DNSWire.parse(reply), !parsed.isTruncated {
+                    return reply
+                }
             }
-            if let reply = tcpExchange(bytes, query: query, server: server, port: port, ifIndex: ifIndex) {
+            if let reply = tcpExchange(bytes, query: query, server: server, port: port, ifIndex: ifIndex, deadline: serverDeadline) {
                 return reply
             }
         }
         return nil
+    }
+
+    /// Seconds left before `deadline`; nil when none are.
+    static func secondsLeft(_ deadline: DispatchTime) -> TimeInterval? {
+        let now = DispatchTime.now()
+        guard now < deadline else { return nil }
+        return Double(deadline.uptimeNanoseconds - now.uptimeNanoseconds) / 1_000_000_000
+    }
+
+    /// Seconds left before `deadline`, at most `upstreamTimeout`; nil when none are.
+    private static func timeLeft(_ deadline: DispatchTime) -> TimeInterval? {
+        let now = DispatchTime.now()
+        guard now < deadline else { return nil }
+        return min(upstreamTimeout, Double(deadline.uptimeNanoseconds - now.uptimeNanoseconds) / 1_000_000_000)
     }
 
     private static func serverAddress(_ server: String, port: UInt16) -> sockaddr_in? {
@@ -493,29 +521,48 @@ final class WildcardForwarder {
     }
 
     private static func setTimeouts(_ fd: Int32, seconds: TimeInterval) {
+        // A zero timeval means "never time out".
+        let seconds = max(seconds, 0.001)
         var tv = timeval(tv_sec: Int(seconds), tv_usec: Int32((seconds - Double(Int(seconds))) * 1_000_000))
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
     }
 
-    private static func connect(_ fd: Int32, to server: String, port: UInt16) -> Bool {
+    /// Connects within `timeout`. SO_SNDTIMEO does not bound a blocking TCP connect: to a
+    /// server the bound interface cannot reach, the forwarder sat in connect() for minutes with
+    /// the client long gone (2026-12-12), so the connect is non-blocking and polled.
+    private static func connect(_ fd: Int32, to server: String, port: UInt16, timeout: TimeInterval) -> Bool {
         guard var addr = serverAddress(server, port: port) else { return false }
-        return withUnsafePointer(to: &addr) {
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { return false }
+        defer { _ = fcntl(fd, F_SETFL, flags) }
+        let started = withUnsafePointer(to: &addr) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
+                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0 ? 0 : errno
             }
         }
+        if started == 0 { return true }
+        guard started == EINPROGRESS else { return false }
+        var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+        guard poll(&pfd, 1, Int32(max(1, (timeout * 1000).rounded(.up)))) == 1 else { return false }
+        var error: Int32 = 0
+        var length = socklen_t(MemoryLayout<Int32>.size)
+        return getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) == 0 && error == 0
     }
 
-    static func udpExchange(_ bytes: [UInt8], query: DNSWire.Message, server: String, port: UInt16, ifIndex: UInt32?) -> [UInt8]? {
+    static func udpExchange(_ bytes: [UInt8], query: DNSWire.Message, server: String, port: UInt16, ifIndex: UInt32?,
+                            deadline lookupDeadline: DispatchTime) -> [UInt8]? {
+        guard let timeout = timeLeft(lookupDeadline) else { return nil }
         let fd = boundSocket(type: SOCK_DGRAM, ifIndex: ifIndex)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
-        setTimeouts(fd, seconds: upstreamTimeout)
-        guard connect(fd, to: server, port: port), send(fd, bytes, bytes.count, 0) == bytes.count else { return nil }
-        let deadline = DispatchTime.now() + upstreamTimeout
+        setTimeouts(fd, seconds: timeout)
+        guard connect(fd, to: server, port: port, timeout: timeout), send(fd, bytes, bytes.count, 0) == bytes.count else { return nil }
+        let deadline = DispatchTime.now() + timeout
         var buffer = [UInt8](repeating: 0, count: 65535)
-        while DispatchTime.now() < deadline {
+        // Each wait is bounded by the time left, so stray datagrams cannot stretch the exchange.
+        while let left = secondsLeft(deadline) {
+            setTimeouts(fd, seconds: left)
             let n = recv(fd, &buffer, buffer.count, 0)
             guard n > 0 else { return nil }
             let reply = Array(buffer[0..<n])
@@ -524,30 +571,38 @@ final class WildcardForwarder {
         return nil
     }
 
-    static func tcpExchange(_ bytes: [UInt8], query: DNSWire.Message, server: String, port: UInt16, ifIndex: UInt32?) -> [UInt8]? {
+    static func tcpExchange(_ bytes: [UInt8], query: DNSWire.Message, server: String, port: UInt16, ifIndex: UInt32?,
+                            deadline: DispatchTime) -> [UInt8]? {
+        guard let timeout = timeLeft(deadline) else { return nil }
         let fd = boundSocket(type: SOCK_STREAM, ifIndex: ifIndex)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
-        // SO_SNDTIMEO also bounds a blocking connect on Darwin.
-        setTimeouts(fd, seconds: upstreamTimeout)
-        guard connect(fd, to: server, port: port), writeFramed(fd, bytes), let reply = readFramed(fd),
+        setTimeouts(fd, seconds: timeout)
+        guard connect(fd, to: server, port: port, timeout: timeout), writeFramed(fd, bytes, deadline: deadline),
+              let reply = readFramed(fd, deadline: deadline),
               let parsed = DNSWire.parse(reply), DNSWire.answers(parsed, query: query) else { return nil }
         return reply
     }
 
-    /// One message with its two-byte length (RFC 1035 4.2.2).
-    static func readFramed(_ fd: Int32) -> [UInt8]? {
-        guard let head = readExactly(fd, 2) else { return nil }
+    /// One message with its two-byte length (RFC 1035 4.2.2). With a `deadline`, every wait is
+    /// bounded by the time left before it, so a server that trickles bytes cannot hold the
+    /// lookup past its budget; without one, the socket's own timeouts apply.
+    static func readFramed(_ fd: Int32, deadline: DispatchTime? = nil) -> [UInt8]? {
+        guard let head = readExactly(fd, 2, deadline: deadline) else { return nil }
         let length = Int(head[0]) << 8 | Int(head[1])
         guard length >= 12 else { return nil }
-        return readExactly(fd, length)
+        return readExactly(fd, length, deadline: deadline)
     }
 
-    static func writeFramed(_ fd: Int32, _ bytes: [UInt8]) -> Bool {
+    static func writeFramed(_ fd: Int32, _ bytes: [UInt8], deadline: DispatchTime? = nil) -> Bool {
         guard bytes.count <= 0xFFFF else { return false }
         let framed = [UInt8(bytes.count >> 8), UInt8(bytes.count & 0xFF)] + bytes
         var sent = 0
         while sent < framed.count {
+            if let deadline {
+                guard let left = secondsLeft(deadline) else { return false }
+                setTimeouts(fd, seconds: left)
+            }
             let n = framed[sent...].withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
             guard n > 0 else { return false }
             sent += n
@@ -555,10 +610,14 @@ final class WildcardForwarder {
         return true
     }
 
-    private static func readExactly(_ fd: Int32, _ count: Int) -> [UInt8]? {
+    private static func readExactly(_ fd: Int32, _ count: Int, deadline: DispatchTime? = nil) -> [UInt8]? {
         var out = [UInt8](repeating: 0, count: count)
         var got = 0
         while got < count {
+            if let deadline {
+                guard let left = secondsLeft(deadline) else { return nil }
+                setTimeouts(fd, seconds: left)
+            }
             let n = out[got...].withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
             guard n > 0 else { return nil }
             got += n
