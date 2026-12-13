@@ -560,7 +560,9 @@ final class WildcardForwarder {
         guard connect(fd, to: server, port: port, timeout: timeout), send(fd, bytes, bytes.count, 0) == bytes.count else { return nil }
         let deadline = DispatchTime.now() + timeout
         var buffer = [UInt8](repeating: 0, count: 65535)
-        while DispatchTime.now() < deadline {
+        // Each wait is bounded by the time left, so stray datagrams cannot stretch the exchange.
+        while let left = secondsLeft(deadline) {
+            setTimeouts(fd, seconds: left)
             let n = recv(fd, &buffer, buffer.count, 0)
             guard n > 0 else { return nil }
             let reply = Array(buffer[0..<n])
