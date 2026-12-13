@@ -120,7 +120,7 @@ final class DocScreenshotsTests: XCTestCase {
     func testDropdownInBypassMode() throws {
         seedBypass()
         let size = try renderDropdown(to: "menu-bar.png")
-        XCTAssertEqual(size.width, 680)
+        XCTAssertEqual(size.width, DropdownLayout.current * 2)
     }
 
     func testDropdownOnFirstRun() throws {
@@ -131,7 +131,7 @@ final class DocScreenshotsTests: XCTestCase {
         FirstRunSetup.regionOverride = "ES"
         defer { FirstRunSetup.regionOverride = nil }
         let size = try renderDropdown(to: "first-run.png")
-        XCTAssertEqual(size.width, 680)
+        XCTAssertEqual(size.width, DropdownLayout.current * 2)
     }
 
     func testDropdownInVPNOnlyMode() throws {
@@ -145,7 +145,7 @@ final class DocScreenshotsTests: XCTestCase {
         rm.activeRoutes = routes
         rm.lastRouteChange = .init(kind: .applied, at: Date().addingTimeInterval(-19), routeCount: 3, failedCount: 0)
         let size = try renderDropdown(to: "vpn-only.png")
-        XCTAssertEqual(size.width, 680)
+        XCTAssertEqual(size.width, DropdownLayout.current * 2)
     }
 
     /// VPN Only with the VPN down, as a user without the block setting sees it.
