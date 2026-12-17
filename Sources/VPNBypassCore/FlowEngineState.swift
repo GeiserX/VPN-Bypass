@@ -159,12 +159,15 @@ public enum FlowEngineState: Equatable, Sendable {
     }
 
     /// What an `OSSystemExtensionError` code means for the engine (SystemExtensions'
-    /// `OSSystemExtensionErrorCode`): 2 missing entitlement and 4 extension not found are a build
-    /// without the extension; 3 the app outside /Applications; 10 a system policy (MDM); 13 an
-    /// authorization the user did not give. The rest fail with the code in the log.
+    /// `OSSystemExtensionErrorCode`): 2 missing entitlement is a build without the extension; 3
+    /// the app outside /Applications; 10 a system policy (MDM); 13 an authorization the user did
+    /// not give. The rest fail with the code in the log, so the switch stays usable for a retry.
+    /// 4 (extension not found) is one of them: a request is filed only when `support` found the
+    /// extension in the bundle, so 4 means macOS's own record of it is broken (a replacement left
+    /// half done, issue #297), not this build. As `unavailable` it greyed out the switch for good.
     static func forActivationError(code: Int) -> FlowEngineState {
         switch code {
-        case 2, 4: return .unavailable(.notInThisBuild)
+        case 2: return .unavailable(.notInThisBuild)
         case 3: return .blocked(.notInApplications)
         case 10: return .blocked(.forbiddenByPolicy)
         default: return .failed(.activationFailed)

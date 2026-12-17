@@ -74,6 +74,10 @@ Settings > General > Per-app routing says why in its status line, and `vpnb engi
 - the app bound its connection to a network interface itself: the group counts those as "bound to a network interface", and they keep their route;
 - in Custom mode, the rule for the app is not the first rule that matches it, or its route is not Direct.
 
+### "macOS could not turn the extension on" (code 4)
+
+The log says `the activation request failed (code 4)`. The extension is in the app, but macOS's own record of it is broken. This can happen when an update of the extension stops before it finishes. Restart the Mac, then turn per-app routing on again. If it still fails, send the output of `systemextensionsctl list` with your report. Versions before 6.5.3 showed this as "Not in this build" and greyed out the switch.
+
 A VPN that sends everything into its tunnel with two routes (`0.0.0.0/1` and `128.0.0.0/1`) without becoming the Mac's main network service, as `wg-quick` does, can leave the physical interface with no route of its own. Connections tied to that interface then cannot connect, so the extension stops taking them for 30 seconds at a time and the app goes through the VPN instead.
 
 ### Every new connection hangs for about 5 seconds
