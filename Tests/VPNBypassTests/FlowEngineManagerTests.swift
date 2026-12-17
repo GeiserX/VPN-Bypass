@@ -560,7 +560,7 @@ final class FlowEngineManagerTests: XCTestCase {
         system.activationAnswer = .failed(code: 4)
         engine.setEnabled(true)
         XCTAssertEqual(engine.state, .failed(.activationFailed))
-        XCTAssertTrue(PerAppRoutingGroup.switchEnabled(engine.state))
+        XCTAssertTrue(PerAppRouting.switchEnabled(engine.state))
         XCTAssertEqual(system.activationRequests, 1)
         system.activationAnswer = .activated
         engine.setEnabled(true)
