@@ -534,9 +534,10 @@ final class FlowEngineManagerTests: XCTestCase {
     }
 
     func testBlockedReasonsComeFromTheActivationError() async {
-        for (code, state) in [(3, FlowEngineState.blocked(.notInApplications)), (10, .blocked(.forbiddenByPolicy)),
-                              (2, .unavailable(.notInThisBuild)), (1, .failed(.activationFailed)),
-                              (4, .failed(.activationFailed))] {
+        let cases: [(Int, FlowEngineState)] = [(3, .blocked(.notInApplications)), (10, .blocked(.forbiddenByPolicy)),
+                                               (2, .unavailable(.notInThisBuild)), (1, .failed(.activationFailed)),
+                                               (4, .failed(.activationFailed))]
+        for (code, state) in cases {
             let s = FakeFlowEngineSystem()
             s.activationAnswer = .failed(code: code)
             let e = makeEngine(s)
