@@ -290,7 +290,8 @@ final class FlowEngineManager: ObservableObject {
             case .willCompleteAfterReboot:
                 self.state = .blocked(.needsRestart)
             case .failed(let code):
-                self.log(.warning, "Per-app routing: the activation request failed (code \(code))")
+                self.log(.warning, "Per-app routing: the activation request failed (code \(code))"
+                    + (code == 4 ? ": macOS cannot find the extension it has on record. Restart the Mac, then turn per-app routing on again" : ""))
                 self.state = FlowEngineState.forActivationError(code: code)
             }
         })

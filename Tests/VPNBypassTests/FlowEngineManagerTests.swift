@@ -534,8 +534,10 @@ final class FlowEngineManagerTests: XCTestCase {
     }
 
     func testBlockedReasonsComeFromTheActivationError() async {
-        for (code, state) in [(3, FlowEngineState.blocked(.notInApplications)), (10, .blocked(.forbiddenByPolicy)),
-                              (2, .unavailable(.notInThisBuild)), (1, .failed(.activationFailed))] {
+        let cases: [(Int, FlowEngineState)] = [(3, .blocked(.notInApplications)), (10, .blocked(.forbiddenByPolicy)),
+                                               (2, .unavailable(.notInThisBuild)), (1, .failed(.activationFailed)),
+                                               (4, .failed(.activationFailed))]
+        for (code, state) in cases {
             let s = FakeFlowEngineSystem()
             s.activationAnswer = .failed(code: code)
             let e = makeEngine(s)
@@ -550,6 +552,20 @@ final class FlowEngineManagerTests: XCTestCase {
         enabled = false
         e.setEnabled(true)
         XCTAssertEqual(e.state, .blocked(.needsRestart))
+    }
+
+    /// #297: code 4 on a build that has the extension is macOS's broken record of it, not a build
+    /// without it. The switch stays usable, and turning it on again files a new request.
+    func testExtensionNotFoundOnASupportedBuildCanBeRetried() async {
+        system.activationAnswer = .failed(code: 4)
+        engine.setEnabled(true)
+        XCTAssertEqual(engine.state, .failed(.activationFailed))
+        XCTAssertTrue(PerAppRouting.switchEnabled(engine.state))
+        XCTAssertEqual(system.activationRequests, 1)
+        system.activationAnswer = .activated
+        engine.setEnabled(true)
+        XCTAssertEqual(system.activationRequests, 2)
+        await until("active after the retry") { engine.state == .active }
     }
 
     func testDecliningTheConfigurationTurnsTheSwitchBackOff() async {
