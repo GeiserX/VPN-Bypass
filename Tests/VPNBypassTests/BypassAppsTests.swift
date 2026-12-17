@@ -411,4 +411,20 @@ final class BypassAppsTests: XCTestCase {
         XCTAssertEqual(again.bypassApps[0].id, id)
         XCTAssertNotEqual(again.bypassApps[1].id, id)
     }
+
+    /// #297: the chooser finds apps kept in a subfolder of /Applications, one level down, and
+    /// never looks inside an app bundle.
+    func testAppBundlesLookOneLevelIntoSubfolders() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("apps-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        for dir in ["Top.app/Contents/Helpers/Inner.app", "Media/IINA.app", "Media/Deeper/Far.app", ".Hidden/Secret.app", "Utilities/Tool.app"] {
+            try fm.createDirectory(at: root.appendingPathComponent(dir), withIntermediateDirectories: true)
+        }
+        try Data().write(to: root.appendingPathComponent("notes.txt"))
+        let names = { (urls: [URL]) in urls.map { $0.path.replacingOccurrences(of: root.path + "/", with: "") } }
+        XCTAssertEqual(names(BypassApps.appBundles(in: root.path, subfolders: true)), ["Media/IINA.app", "Top.app", "Utilities/Tool.app"])
+        XCTAssertEqual(names(BypassApps.appBundles(in: root.path, subfolders: false)), ["Top.app"])
+        XCTAssertEqual(BypassApps.appBundles(in: root.appendingPathComponent("missing").path, subfolders: true), [])
+    }
 }
