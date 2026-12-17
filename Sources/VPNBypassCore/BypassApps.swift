@@ -271,9 +271,27 @@ enum BypassApps {
         return take(running) + take(installed)
     }
 
-    /// The candidates on this Mac. Reads every app's Info.plist in /Applications, the system's
-    /// apps in /System/Applications, both Utilities folders and ~/Applications, so call it off
-    /// the main thread.
+    /// The app bundles in `folder`, and in its subfolders when `subfolders` is true: one level
+    /// down, so /Applications/Setapp/IINA.app is found, but nothing inside an app bundle.
+    static func appBundles(in folder: String, subfolders: Bool, fileManager: FileManager = .default) -> [URL] {
+        let base = URL(fileURLWithPath: folder)
+        var out: [URL] = []
+        for name in ((try? fileManager.contentsOfDirectory(atPath: folder)) ?? []).sorted() where !name.hasPrefix(".") {
+            let url = base.appendingPathComponent(name)
+            if name.hasSuffix(".app") {
+                out.append(url)
+                continue
+            }
+            var isDir: ObjCBool = false
+            guard subfolders, fileManager.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else { continue }
+            out += appBundles(in: url.path, subfolders: false, fileManager: fileManager)
+        }
+        return out
+    }
+
+    /// The candidates on this Mac. Reads every app's Info.plist in /Applications and
+    /// ~/Applications (with their subfolders, Utilities among them) and in the system's
+    /// /System/Applications and its Utilities, so call it off the main thread.
     static func loadCandidates(listed: [BypassApp]) async -> [Candidate] {
         let running = await MainActor.run {
             NSWorkspace.shared.runningApplications.compactMap { app -> Candidate? in
@@ -282,13 +300,11 @@ enum BypassApps {
                                  bundleID: id, isRunning: true)
             }
         }
-        let folders = ["/Applications", "/Applications/Utilities", "/System/Applications",
-                       "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
+        let folders = [("/Applications", true), (NSHomeDirectory() + "/Applications", true),
+                       ("/System/Applications", false), ("/System/Applications/Utilities", false)]
         var installed: [Candidate] = []
-        for folder in folders {
-            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
-            for name in names where name.hasSuffix(".app") {
-                let url = URL(fileURLWithPath: folder).appendingPathComponent(name)
+        for (folder, subfolders) in folders {
+            for url in appBundles(in: folder, subfolders: subfolders) {
                 guard let bundle = Bundle(url: url), let id = bundle.bundleIdentifier else { continue }
                 installed.append(Candidate(url: url, name: displayName(url, bundle: bundle), bundleID: id, isRunning: false))
             }
