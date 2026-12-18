@@ -467,6 +467,18 @@ final class CoexistenceGuardTests: XCTestCase {
         XCTAssertEqual(system.starts, 2)
     }
 
+    func testOffAfterWithdrawalDoesNotStrandTheNextTurnOn() async {
+        engine.turnOnAnyway()
+        await until("active") { engine.state == .active }
+        engine.withdrawAllowance()
+        await until("held") { engine.state == .blocked(.otherTransparentProxy) }
+        engine.setEnabled(false)
+        engine.readCoexistence = { .unreadable }
+        engine.setEnabled(true)
+        await until("guard decision") { engine.coexistenceReadFailed && engine.state != .starting }
+        XCTAssertEqual(engine.state, .active, "an unreadable store does not block a fresh turn-on")
+    }
+
     func testWithdrawalAllowsExplicitReapprovalAfterUnreadableScan() async {
         engine.turnOnAnyway()
         await until("active") { engine.state == .active }

@@ -498,6 +498,16 @@ final class SafetyNetManagerTests: XCTestCase {
         XCTAssertTrue(status.contains("\(invalid.count) invalid and 0 extra"), status)
     }
 
+    func testLooseIPv4FormsAreInvalidTargets() async {
+        let loose = ["1.1", "16843009", "0x01010101", "1.1.1.1%en0", "01.1.1.1.1", "1.1.1.", "１.1.1.1"]
+        engine.configuredTargets = { loose.map { $0 + ":443" } + ["8.8.8.8:443"] }
+        engine.setEnabled(true)
+        await until("active") { engine.state == .active }
+        XCTAssertEqual(engine.activeTargets.targets.map(\.host), ["8.8.8.8"])
+        let status = engine.status().textLines.joined()
+        XCTAssertTrue(status.contains("\(loose.count) invalid and 0 extra"), status)
+    }
+
     func testInvalidTargetsDifferFromOptOut() async {
         engine.configuredTargets = { ["9.9.9.9:abc", "127.0.0.1:80"] }
         var warnings = [String]()

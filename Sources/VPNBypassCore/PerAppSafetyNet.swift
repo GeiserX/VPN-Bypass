@@ -240,9 +240,18 @@ enum ConnectivityProbe {
         init?(rawValue: String) {
             let pieces = rawValue.split(separator: ":", omittingEmptySubsequences: false)
             guard pieces.count == 2, let port = UInt16(pieces[1]), port > 0,
-                  let address = IPv4Address(String(pieces[0])), Self.isPublic(address) else { return nil }
+                  let address = Self.strictIPv4(pieces[0]), Self.isPublic(address) else { return nil }
             self.host = address.rawValue.map(String.init).joined(separator: ".")
             self.port = port
+        }
+
+        /// Four dotted decimal octets only. `IPv4Address` also takes `1.1`, `16843009`, hex
+        /// and `%scope` forms, so a typo could probe a host other than the one written.
+        private static func strictIPv4(_ text: Substring) -> IPv4Address? {
+            let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+            guard parts.count == 4, parts.allSatisfy({ !$0.isEmpty && $0.count <= 3 && $0.allSatisfy(\.isASCII) && $0.allSatisfy(\.isNumber) && UInt8($0) != nil })
+            else { return nil }
+            return IPv4Address(String(text))
         }
 
         /// Public unicast only. IANA's IPv4 Special-Purpose Address Registry lists two

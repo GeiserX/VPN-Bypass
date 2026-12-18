@@ -537,6 +537,8 @@ final class FlowEngineManager: ObservableObject {
         wantsOn = false
         attempt += 1
         approveFirstScan = false
+        // A withdrawal waits for a clear look only while routing is wanted; off ends it.
+        awaitingClearScan = false
         coexistenceRetryTask?.cancel()
         coexistenceRetryTask = nil
         established = false
