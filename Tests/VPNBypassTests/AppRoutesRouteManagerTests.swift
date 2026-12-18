@@ -15,7 +15,11 @@ final class AppRoutesRouteManagerTests: XCTestCase {
     private let ruleID = UUID().uuidString
     private var appSource: String { AppRouteSource.source(for: ruleID) }
 
+    /// config.json as it was (a removed service and the Routes switch save it).
+    private var savedFile: Data?
+
     override func setUp() async throws {
+        savedFile = try? Data(contentsOf: rm.configURL)
         saved = (rm.config, rm.activeRoutes, rm.pendingKernelAdds, rm.pendingAppKernelAdds, rm.appRoutes.helper, rm.localGateway)
         var c = Config()
         c.manageHostsFile = false
@@ -37,6 +41,11 @@ final class AppRoutesRouteManagerTests: XCTestCase {
         rm.addBlockRoutesBatchOverrideForTests = nil
         rm.updateHostsFileOverrideForTests = nil
         rm.setPauseStateForTests(nil)
+        if let savedFile {
+            try savedFile.write(to: rm.configURL, options: .atomic)
+        } else {
+            try? FileManager.default.removeItem(at: rm.configURL)
+        }
     }
 
     private func route(_ dest: String, _ source: String, gateway: String? = nil) -> RouteManager.ActiveRoute {
@@ -265,20 +274,92 @@ final class AppRoutesRouteManagerTests: XCTestCase {
                        "never the generic batch for an app: route, whatever its gateway")
     }
 
-    func testRemovingAServiceNamedLikeAPerAppSourceLeavesThePerAppRoute() async {
+    func testRemovingAServiceNamedLikeAPerAppSourceRemovesItsRouteAndLeavesThePerAppRoute() async {
         var generic: [String] = []
         rm.removeRouteOverrideForTests = { dest in generic.append(dest); return true }
         defer { rm.removeRouteOverrideForTests = nil }
         rm.config.routingMode = .bypass
-        rm.config.services.append(ServiceEntry(id: "custom_collide", name: appSource, enabled: true,
-                                               domains: ["example.com"], ipRanges: [], isCustom: true))
-        rm.activeRoutes = [route("2.2.2.2", appSource)]
+        let service = ServiceEntry(id: "custom_collide", name: appSource, enabled: true,
+                                   domains: ["example.com"], ipRanges: [], isCustom: true)
+        XCTAssertFalse(AppRouteSource.isAppRoute(service.name), "the name never reads as a per-app source")
+        XCTAssertEqual(service.name, "app: " + ruleID)
+        rm.config.services.append(service)
+        rm.activeRoutes = [route("1.1.1.1", service.name), route("2.2.2.2", appSource)]
         rm.removeCustomService("custom_collide")
         for _ in 0..<200 where rm.config.services.contains(where: { $0.id == "custom_collide" }) || !rm.tryAcquireRouteOperationForTests() {
             await Task.yield()
         }
         rm.releaseRouteOperationForTests()
-        XCTAssertTrue(generic.isEmpty, "a per-app entry never goes to the generic delete")
+        XCTAssertEqual(generic, ["1.1.1.1"], "the service's own route is removed")
+        XCTAssertEqual(rm.activeRoutes.map(\.destination), ["2.2.2.2"], "the real per-app row stays for the guarded engine")
+    }
+
+    func testAServiceNamedLikeAPerAppSourceIsRenamedOnLoadAndEdit() throws {
+        let json = #"{"id":"custom_x","name":"\#(appSource)","enabled":true,"domains":[],"ipRanges":["52.1.2.0/24"],"isCustom":true}"#
+        var decoded = try JSONDecoder().decode(ServiceEntry.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.name, "app: " + ruleID, "a saved or imported file is covered too")
+        decoded.name = appSource
+        XCTAssertEqual(decoded.name, "app: " + ruleID)
+        decoded.name = "app:x"
+        XCTAssertEqual(decoded.name, "app:x", "any other name is left as it is")
+        XCTAssertEqual(AppRouteSource.unreserved("Netflix"), "Netflix")
+    }
+
+    // MARK: - Remove All's result counts the guarded deletes (F14)
+
+    func testRemovingOnlyPerAppRoutesIsAnOperationWithAResult() async {
+        let fake = FakeAppRoutesHelper()
+        fake.ours = ["2.2.2.2": gw]
+        rm.appRoutes.helper = fake
+        rm.removeRoutesBatchOverrideForTests = { dests in (dests.count, 0, [], nil) }
+        rm.lastRouteChange = nil
+        rm.activeRoutes = [route("2.2.2.2", appSource)]
+        await rm.removeAllRoutes()
+        XCTAssertEqual(rm.lastRouteChange?.kind, .removedAll)
+        XCTAssertEqual(rm.lastRouteChange?.failedCount, 0)
+    }
+
+    func testAFailedGuardedDeleteIsInTheRemoveAllResult() async {
+        let fake = FakeAppRoutesHelper()
+        fake.ours = ["2.2.2.2": gw]
+        fake.answerRemoves = false
+        rm.appRoutes.helper = fake
+        rm.removeRoutesBatchOverrideForTests = { dests in (dests.count, 0, [], nil) }
+        rm.activeRoutes = [route("1.1.1.1", "example.com"), route("2.2.2.2", appSource)]
+        await rm.removeAllRoutes()
+        XCTAssertEqual(rm.lastRouteChange?.kind, .removedAll)
+        XCTAssertEqual(rm.lastRouteChange?.failedCount, 1, "the generic batch succeeded; the per-app delete did not")
+        XCTAssertEqual(rm.lastRouteChange?.failures.map(\.target), ["2.2.2.2"])
+        XCTAssertEqual(rm.lastRouteChange?.failures.first?.kind, .notRemoved)
         XCTAssertEqual(rm.activeRoutes.map(\.destination), ["2.2.2.2"])
+    }
+
+    // MARK: - engine.off under Routes waits for the teardown (F27, ARCH1)
+
+    func testTurningRoutesOffWaitsForTheGuardedTeardown() async {
+        let fake = FakeAppRoutesHelper()
+        fake.ours = ["2.2.2.2": gw]
+        rm.appRoutes.helper = fake
+        rm.config.flowEngine = FlowEngineSetting().with(method: .routes).switched(true)
+        rm.activeRoutes = [route("2.2.2.2", appSource)]
+        let outcome = await PerAppSwitch.shared.turnRoutesOffAndWait(timeout: 5)
+        XCTAssertEqual(outcome, .init(remaining: 0, inFlight: 0, settled: true))
+        XCTAssertNil(fake.ours["2.2.2.2"], "removed before the answer said so")
+        XCTAssertFalse(rm.config.flowEngine.routesEnabled)
+    }
+
+    func testTurningRoutesOffReportsARouteItCouldNotRemove() async {
+        let fake = FakeAppRoutesHelper()
+        fake.ours = ["2.2.2.2": gw]
+        fake.answerRemoves = false
+        rm.appRoutes.helper = fake
+        rm.config.flowEngine = FlowEngineSetting().with(method: .routes).switched(true)
+        rm.activeRoutes = [route("2.2.2.2", appSource)]
+        rm.pendingAppKernelAdds = ["151.101.1.9": gw]
+        let outcome = await PerAppSwitch.shared.turnRoutesOffAndWait(timeout: 2)
+        XCTAssertFalse(outcome.settled)
+        XCTAssertEqual(outcome.remaining, 1, "kept for the retry, and said so")
+        XCTAssertEqual(outcome.inFlight, 1, "an add whose removal is not confirmed")
+        XCTAssertFalse(ControlSurface.routesOffMessage(outcome).contains("were removed"))
     }
 }

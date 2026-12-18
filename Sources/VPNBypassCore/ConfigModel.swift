@@ -599,7 +599,12 @@ struct DomainEntry: Codable, Identifiable, Equatable {
 
 struct ServiceEntry: Codable, Identifiable {
     let id: String
-    var name: String
+    /// Never "app:" and a UUID: a service's routes are tracked under its name, and that is the
+    /// source of a per-app route (`AppRouteSource`), whose removal only the Routes engine may do.
+    /// Such a name gets a space after the colon on creation, edit, load and import.
+    var name: String {
+        didSet { name = AppRouteSource.unreserved(name) }
+    }
     var enabled: Bool
     var domains: [String]
     var ipRanges: [String]
@@ -611,7 +616,7 @@ struct ServiceEntry: Codable, Identifiable {
 
     init(id: String, name: String, enabled: Bool, domains: [String], ipRanges: [String], isCustom: Bool = false) {
         self.id = id
-        self.name = name
+        self.name = AppRouteSource.unreserved(name)
         self.enabled = enabled
         self.domains = domains
         self.ipRanges = ipRanges
@@ -621,7 +626,7 @@ struct ServiceEntry: Codable, Identifiable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
-        name = try container.decode(String.self, forKey: .name)
+        name = AppRouteSource.unreserved(try container.decode(String.self, forKey: .name))
         enabled = try container.decode(Bool.self, forKey: .enabled)
         domains = try container.decode([String].self, forKey: .domains)
         ipRanges = try container.decode([String].self, forKey: .ipRanges)

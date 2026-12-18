@@ -15,14 +15,20 @@ final class PerAppSwitchTests: XCTestCase {
     private var savedConfig: Config!
     private var savedSet: ((Bool) -> Void)!
     private var savedAvailable: (() -> Bool)!
+    private var savedRemoval: (() -> FlowEngineRemoval?)!
+    /// config.json as it was: `setMethod`, `setOn` and the extension's switch save to the shared
+    /// test file, and a later `loadConfig()` in this process must not read this class's fixture.
+    private var savedFile: Data?
     private var extensionCalls: [Bool] = []
     private var available = true
     private let appID = UUID()
 
     override func setUp() async throws {
         savedConfig = rm.config
+        savedFile = try? Data(contentsOf: rm.configURL)
         savedSet = sw.setExtensionEnabled
         savedAvailable = sw.extensionSwitchEnabled
+        savedRemoval = sw.extensionRemoval
         extensionCalls = []
         available = true
         sw.setExtensionEnabled = { [unowned self] in self.extensionCalls.append($0) }
@@ -36,7 +42,22 @@ final class PerAppSwitchTests: XCTestCase {
     override func tearDown() async throws {
         sw.setExtensionEnabled = savedSet
         sw.extensionSwitchEnabled = savedAvailable
+        sw.extensionRemoval = savedRemoval
         rm.config = savedConfig
+        if let savedFile {
+            try savedFile.write(to: rm.configURL, options: .atomic)
+        } else {
+            try? FileManager.default.removeItem(at: rm.configURL)
+        }
+    }
+
+    func testRoutesStatusCarriesTheExtensionRemoval() {
+        rm.config.flowEngine = FlowEngineSetting().with(method: .routes).switched(true)
+        sw.extensionRemoval = { .removing }
+        XCTAssertEqual(sw.status().removal, "removing", "engine.remove under Routes is polled through engine.status")
+        XCTAssertEqual(sw.status().method, PerAppMethod.routes.rawValue)
+        sw.extensionRemoval = { nil }
+        XCTAssertNil(sw.status().removal)
     }
 
     func testExtensionOnToRoutesIsOneSaveAndNeverTurnsTheExtensionOff() {

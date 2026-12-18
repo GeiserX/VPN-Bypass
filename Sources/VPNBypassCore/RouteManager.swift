@@ -52,6 +52,8 @@ final class RouteManager: ObservableObject {
     @Published var ruleBlocks: [ActiveRoute] = []
     /// Bumped when the rule blocks are released, so an install that finishes after it can tell.
     var ruleBlockEpoch = 0
+    /// How many times a block change asked the Routes engine for a pass (`requestAppRoutesSync`).
+    var appRoutesSyncRequests = 0
     /// The Block routes `removeUnusedBlockRoutes` took out last, so Undo of their rule puts them back.
     var droppedBlockRoutes: [Route] = []
     /// The retry waiting after a failed list download, by list (GeoDataStore.swift).
@@ -2749,6 +2751,10 @@ final class RouteManager: ObservableObject {
         let allSourceEntries: [(destination: String, gateway: String, source: String)] =
             build.allSourceEntries.map { ($0.destination, $0.gateway, $0.source) }
 
+        // Crash recovery, as on the cache path: a first run, or a setup whose routes are all
+        // learned (Routes only), has no DNS cache and starts here.
+        await startupSweepBeforeApply(wanted: routesToAdd.map { $0.destination })
+
         // Diff-before-mutate (VPN-Bypass-3sc.2): if the desired route set already
         // matches what is active (same destination+gateway pairs), re-running
         // delete-before-add for every route is pure churn that pressures the VPN's
@@ -2770,8 +2776,7 @@ final class RouteManager: ObservableObject {
             lastUpdate = Date()
             // The routes are live (a skip needs a non-empty desired set), so wildcards learn
             // again, as after a commit: a Resume whose pause could not remove them lands here.
-            wildcards.routesApplied()
-            appRoutes.routesApplied()
+            resumeLearningAfterSkip(epoch: epoch)
             return
         }
 
@@ -2907,9 +2912,17 @@ final class RouteManager: ObservableObject {
         var routesToAdd: [(destination: String, gateway: String, isNetwork: Bool, source: String)] = []
         var allSourceEntries: [(destination: String, gateway: String, source: String)] = []
         for r in compiled {
-            routesToAdd.append((destination: r.destination, gateway: r.gateway, isNetwork: r.isNetwork, source: r.source))
-            allSourceEntries.append((destination: r.destination, gateway: r.gateway, source: r.source))
+            // A rule's pattern is its routes' source. One that reads as a per-app source (a
+            // service id "app:<uuid>" from an imported file) would hide its routes from every
+            // listed-route path, so it is tracked under a source that does not parse.
+            let source = AppRouteSource.unreserved(r.source)
+            routesToAdd.append((destination: r.destination, gateway: r.gateway, isNetwork: r.isNetwork, source: source))
+            allSourceEntries.append((destination: r.destination, gateway: r.gateway, source: source))
         }
+
+        // Crash recovery, as on the classic paths, from the cache or not. The blocks the rules
+        // want are kept too: swept here, they would be off until `applyRuleBlocks` below.
+        await startupSweepBeforeApply(wanted: routesToAdd.map { $0.destination } + compiledAll.blocks.map(\.destination))
 
         // Diff-before-mutate: skip a no-op re-apply to avoid route-table churn that
         // pressures a VPN's route monitor (same guard the legacy full apply uses).
@@ -2920,8 +2933,8 @@ final class RouteManager: ObservableObject {
             orphanFirstSeen.removeAll()
             log(.info, "Custom routes already current (\(activePairs.count)) — skipping re-apply to avoid route-table churn")
             lastUpdate = Date()
-            wildcards.routesApplied()   // as the classic skip path
-            appRoutes.routesApplied()
+            // As the classic skip path; a teardown since the start leaves its blocks out too.
+            guard resumeLearningAfterSkip(epoch: epoch) else { return false }
             // No route changed, but a block may have: a rule edited, switched off or moved to another route.
             await applyRuleBlocks(compiledAll.blocks, epoch: epoch)
             // The list rules' names too; nothing is sent when they are the ones the helper holds.
@@ -3143,6 +3156,9 @@ final class RouteManager: ObservableObject {
         var failedDests: Set<String> = []
         // What each address was routed for, read before the model forgets it.
         let routedFor = activeRoutes.map { (destination: $0.destination, source: $0.source) }
+        // The Routes method's addresses, removed through its guarded delete: one whose entry is
+        // still there afterwards was not removed, and the result says so with the rest.
+        let appDestinations = Set(activeRoutes.filter { AppRouteSource.isAppRoute($0.source) }.map(\.destination))
         /// Each failed address with its own batch's reason, for Status > Problems.
         var removeFailures: [RouteFailure] = []
         var appReleased = false
@@ -3227,9 +3243,13 @@ final class RouteManager: ObservableObject {
         dnsCache.removeAll()
         lastUpdate = Date()
         // A removal with nothing installed is a no-op and must not hide the last apply's result.
-        if !destinations.isEmpty {
-            lastRouteChange = RouteChangeOutcome(kind: .removedAll, at: Date(), routeCount: routedAddressCount, failedCount: failedDests.count,
-                                                 failures: removeFailures)
+        // Per-app routes count as installed: removing only those is an operation too.
+        if !destinations.isEmpty || !appDestinations.isEmpty {
+            let appFailed = Self.appRemovalFailures(before: appDestinations, after: activeRoutes)
+            let newAppFailed = appFailed.subtracting(failedDests)
+            let failures = removeFailures + RouteFailure.batch(.notRemoved, failed: newAppFailed, sources: routedFor, error: nil)
+            lastRouteChange = RouteChangeOutcome(kind: .removedAll, at: Date(), routeCount: routedAddressCount,
+                                                 failedCount: failedDests.union(appFailed).count, failures: failures)
         }
 
         if config.manageHostsFile {
@@ -3252,6 +3272,12 @@ final class RouteManager: ObservableObject {
         log(.info, activeRoutes.isEmpty ? "All routes removed" : "Routes removed (\(activeRoutes.count) entries retained from failed kernel removals)")
     }
     
+    /// The per-app addresses a Remove All Routes did not remove: those `before` whose per-app
+    /// entry is still tracked once the guarded release ran (it keeps the entry of a failed delete).
+    nonisolated static func appRemovalFailures(before: Set<String>, after routes: [ActiveRoute]) -> Set<String> {
+        before.intersection(routes.filter { AppRouteSource.isAppRoute($0.source) }.map(\.destination))
+    }
+
     // MARK: - Pause
 
     /// Takes the app's routes out, so traffic follows the VPN's own routes, until `length` is
@@ -3541,8 +3567,7 @@ final class RouteManager: ObservableObject {
         // Crash recovery first: clear tagged leftovers a previous run stranded, keeping what
         // this apply wants (those become zero-event no-ops in the reconciling batch below).
         // Routes a wildcard learned in the previous run are not leftovers while it is listed.
-        await startupSweepIfNeeded(desired: routesToAdd.map { $0.destination } + wildcards.ledgerDestinations(config: config)
-                                   + appRoutes.ledgerDestinations(config: config))
+        await startupSweepBeforeApply(wanted: routesToAdd.map { $0.destination })
 
         // Same diff-before-mutate as the full apply. A Bypass reconnect keeps its routes across
         // the drop, and they are what the cache holds, so re-adding them all would be a write
@@ -3554,9 +3579,7 @@ final class RouteManager: ObservableObject {
             orphanFirstSeen.removeAll()
             log(.info, "Routes already current (\(activePairs.count)) — skipping re-apply from cache")
             lastUpdate = Date()
-            wildcards.routesApplied()
-            appRoutes.routesApplied()
-            return true
+            return resumeLearningAfterSkip(epoch: epoch)
         }
 
         log(.info, "Applying \(routesToAdd.count) routes from cache (\(isInverse ? "VPN Only" : "Bypass") mode)...")
@@ -3599,6 +3622,22 @@ final class RouteManager: ObservableObject {
         // A failed add is not retried by the DNS refresh after it, which adds only addresses
         // whose answer changed: false sends Resume on to the full apply, which re-adds it.
         return batchFailureCount == 0
+    }
+
+    /// A no-op apply found the routes current: wildcards and the Routes method learn again, as
+    /// after a commit, but only when no teardown (Remove All Routes, a pause, a quit) bumped
+    /// `routeEpoch` since `epoch`, the apply's start. A route that teardown failed to remove still
+    /// matches; learning around it would resume without an apply. False when stale: the skip
+    /// then counts as an apply that did not commit, as `commitAppliedRoutes` does.
+    @discardableResult
+    func resumeLearningAfterSkip(epoch: UInt64) -> Bool {
+        guard routeEpoch == epoch else {
+            log(.info, "Re-apply skipped and stale: routes were cleared meanwhile, so learning waits for the next apply")
+            return false
+        }
+        wildcards.routesApplied()
+        appRoutes.routesApplied()
+        return true
     }
 
     /// Partition the stale kernel routes (active destinations no longer in the new set)
@@ -6285,13 +6324,27 @@ final class RouteManager: ObservableObject {
     func startupSweepIfNeeded(desired: [String]) async {
         guard !didStartupSweep else { return }
         didStartupSweep = true
-        guard let table = RouteKernel.currentTable() else { return }
+        guard let table = (startupSweepTableForTests ?? RouteKernel.currentTable)() else { return }
         // A per-app route in the ledger is the Routes engine's to remove, through the guarded
         // delete at its launch cleanup, whether Routes is still on or not.
         let orphans = Self.orphanedDestinations(table: table, desired: Set(desired).union(appRoutes.ledgerAllDestinations()))
         guard !orphans.isEmpty else { return }
         log(.warning, "Startup sweep: removing \(orphans.count) route(s) left by a previous run")
         _ = await removeRoutesBatchVia(orphans)
+    }
+
+    /// The startup sweep at an apply's start (once per launch, on every apply path): keeps what
+    /// this apply wants (`wanted`), the addresses in both learned-route ledgers (wildcards, and
+    /// the Routes method's, which its launch cleanup adopts or removes through the guarded
+    /// delete), and anything already tracked or in flight. Only a tagged route none of these
+    /// name is a leftover. Without a ledger row (a crash before its delayed save), a learned
+    /// route is one: nothing would remove it otherwise.
+    func startupSweepBeforeApply(wanted: [String]) async {
+        guard !didStartupSweep else { return }
+        let tracked = (activeRoutes + ruleBlocks + blockedRoutes).map(\.destination)
+            + Array(pendingKernelAdds) + Array(pendingAppKernelAdds.keys)
+        await startupSweepIfNeeded(desired: wanted + tracked + wildcards.ledgerDestinations(config: config)
+                                   + appRoutes.ledgerDestinations(config: config))
     }
 
     /// The only sanctioned way to batch-add routes to the kernel. Records destinations as
@@ -6777,6 +6830,10 @@ final class RouteManager: ObservableObject {
     var currentNetworkInterface: String?
     private var arpRecheckTask: Task<Void, Never>?
     var routeEpochForTests: UInt64 { routeEpoch }
+    /// The table the startup sweep reads; nil reads the kernel.
+    var startupSweepTableForTests: (() -> [RouteKernel.KernelRoute]?)?
+    /// Lets a test run the once-per-launch startup sweep again.
+    func resetStartupSweepForTests() { didStartupSweep = false }
 
     private func applyRoutesForDomain(_ domain: String, gateway: String, source: String? = nil, persistCache: Bool = true) async -> [ActiveRoute]? {
         // Paused: an entry turned on is saved and routed by Resume, not a failure to retry.

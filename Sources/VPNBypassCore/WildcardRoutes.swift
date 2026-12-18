@@ -428,7 +428,8 @@ enum WildcardPlanner {
         for gateway in [env.localGateway, env.vpnGateway] + specs.map(\.gateway) {
             if let gateway, WildcardIPv4.parse(gateway) != nil { hosts.insert(gateway) }
         }
-        let ranges = config.inverseDomains.filter { $0.enabled && $0.isCIDR }.map(\.domain)
+        // Written as the helper's strict parser reads them: a saved "52.0.0.0/08" is not dropped.
+        let ranges = config.inverseDomains.filter { $0.enabled && $0.isCIDR }.compactMap { AppRoutesGuard.canonical($0.domain) }
         return WildcardSafetyGuard(excludedHosts: hosts.sorted(), excludedRanges: ranges)
     }
 }

@@ -151,11 +151,11 @@ read -rs PASS && printf '%s' "$PASS" | vpnb route.set id=<uuid> pass:-
 - `vpnb engine.status` shows the method (`systemExtension` or `routes`), switch, state and reason, compiled app rules count, and either the extension's per-rule connection counts or the Routes method's server and socket counts.
 - `vpnb engine.method method=routes|extension` (alias `systemExtension`) chooses the method while keeping the switch on or off. Switching from the extension to Routes disables the extension without asking for a password.
 - `vpnb engine.on [method=routes|extension] [anyway=yes]` turns per-app routing on, optionally selecting the method first. Under the extension method it is subject to the [coexistence check](coexistence.md#other-transparent-proxies-per-app-routing) and macOS approvals, and `anyway=yes` approves the proxies in the latest scan (**approval lasts until VPN Bypass quits or per-app routing turns off**). Under Routes, `anyway=yes` is rejected as `invalid_args`.
-- `vpnb engine.off` turns routing off and clears pending and active approvals. Under Routes it removes all learned per-app routes at once; under the extension method, if routing was on, it also removes the extension (which requires the administrator password).
-- `vpnb engine.remove` removes the extension and its configuration even when the switch is already off or the Routes method is selected.
+- `vpnb engine.off` turns routing off and clears pending and active approvals. Under Routes it removes all learned per-app routes at once and waits up to 5 seconds for that: the reply says the routes were removed, or how many are not removed yet (the app keeps trying, and `vpnb engine.routes` lists them). Under the extension method, if routing was on, it also removes the extension (which requires the administrator password).
+- `vpnb engine.remove` removes the extension and its configuration even when the switch is already off or the Routes method is selected. Under Routes it removes only the extension: the Routes method stays on or off as it was.
 - `vpnb engine.routes` (read-only) lists every server address currently routed by the Routes method, with the app name, gateway, last-seen age, and expiry window.
 
-Both removal commands return as soon as they request removal. Scripts can check the `removal` field in `engine.status` for `removing`, `removed`, `needsRestart` (macOS will finish at the next restart) or `failed`.
+Both commands return as soon as they request the extension's removal. Scripts can check the `removal` field in `engine.status`, under either method, for `removing`, `removed`, `needsRestart` (macOS will finish at the next restart) or `failed`.
 
 The `coexistence` field shows `blocked` (state `blocked`, reason `otherTransparentProxy`) or `allowed` (Turn On Anyway), with product names in `otherProxies`. A new proxy detected during a session shows as `unapproved`. If the store cannot be checked, the field shows `unreadable`.
 

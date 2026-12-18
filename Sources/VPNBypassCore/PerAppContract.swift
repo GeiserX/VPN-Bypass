@@ -123,6 +123,14 @@ enum AppRouteSource {
         let id = String(source.dropFirst(prefix.count))
         return UUID(uuidString: id) == nil ? nil : id
     }
+
+    /// The source is reserved: a service named "app:" and a UUID would have its routes taken for
+    /// per-app routes and never removed. Such a name gets a space after the colon ("app: <uuid>"),
+    /// which no longer parses; any other name is returned as it is.
+    static func unreserved(_ name: String) -> String {
+        guard isAppRoute(name) else { return name }
+        return prefix + " " + name.dropFirst(prefix.count)
+    }
 }
 
 /// The only writer of the per-app switch and method: the UI toggle, the Method picker, Use Routes
@@ -153,6 +161,8 @@ final class PerAppSwitch: ObservableObject {
     var setExtensionEnabled: (Bool) -> Void = { FlowEngineManager.shared.setEnabled($0) }
     /// Whether the extension's switch can be turned on on this Mac now; a seam for tests.
     var extensionSwitchEnabled: () -> Bool = { PerAppRouting.switchEnabled(FlowEngineManager.shared.state) }
+    /// Where the extension's removal stands (`engine.remove`); a seam for tests.
+    var extensionRemoval: () -> FlowEngineRemoval? = { FlowEngineManager.shared.removal }
 
     var method: PerAppMethod { manager.config.flowEngine.method }
     var isOn: Bool { manager.config.flowEngine.isOn }
@@ -243,6 +253,8 @@ final class PerAppSwitch: ObservableObject {
         case .routes:
             s = FlowEngineStatus(routes: manager.appRoutes.status, enabled: isOn, appRules: appRules,
                                  extensionInstalled: FlowEngineManager.shared.mayBeInstalled)
+            // `engine.remove` works under Routes too, and scripts poll this field for it.
+            s.removal = extensionRemoval()?.rawValue
         case .systemExtension:
             s = FlowEngineManager.shared.status()
             s.method = PerAppMethod.systemExtension.rawValue
@@ -250,6 +262,46 @@ final class PerAppSwitch: ObservableObject {
         }
         s.noAppsCause = noAppsCause?.rawValue
         return s
+    }
+
+    /// What turning the Routes method off left, for `vpnb engine.off`.
+    struct RoutesOffOutcome: Equatable {
+        /// Addresses still routed around the VPN for an app: a removal that failed keeps its
+        /// route, and the engine tries it again.
+        var remaining: Int
+        /// Per-app adds still out, whose answer has not come; they are taken out when it does.
+        var inFlight: Int
+        /// The pass ran and nothing is left.
+        var settled: Bool
+    }
+
+    /// The Routes switch off (`vpnb engine.off`), then the engine's pass at once rather than after
+    /// the debounce, and a wait of at most `timeout` for its guarded teardown: until no per-app
+    /// route is held and no add is out, until a removal fails (it waits for the engine's retry),
+    /// or until the time is up. The answer says what is left; it never claims more.
+    func turnRoutesOffAndWait(timeout: TimeInterval = 5) async -> RoutesOffOutcome {
+        setOn(false)
+        let engine = manager.appRoutes
+        // A retry already due says nothing about this pass; only one scheduled during it does.
+        let retryDueBefore = engine.retryScheduled
+        engine.requestSync()
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            let left = routesLeft()
+            let passRan = engine.state == .off
+            if passRan && left.remaining == 0 && left.inFlight == 0 {
+                return RoutesOffOutcome(remaining: 0, inFlight: 0, settled: true)
+            }
+            if (passRan && !retryDueBefore && engine.retryScheduled) || Date() >= deadline {
+                return RoutesOffOutcome(remaining: left.remaining, inFlight: left.inFlight, settled: false)
+            }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+    }
+
+    private func routesLeft() -> (remaining: Int, inFlight: Int) {
+        let held = Set(manager.activeRoutes.filter { AppRouteSource.isAppRoute($0.source) }.map(\.destination))
+        return (held.count, manager.pendingAppKernelAdds.count)
     }
 
     /// The Routes engine's counts under the Routes method; nil under the system extension.
