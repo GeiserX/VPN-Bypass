@@ -82,7 +82,7 @@ A VPN that sends everything into its tunnel with two routes (`0.0.0.0/1` and `12
 
 ### Everything stops when per-app routing is on
 
-If every connection on the Mac stalls as soon as per-app routing is on, and works again once it is off, another app's transparent proxy is usually running beside it (Proxifier, AdGuard for Mac, a security product). Users on macOS 27.2.1 have reported that two transparent proxies together can stall every connection. See [Other transparent proxies](coexistence.md#other-transparent-proxies-per-app-routing).
+If every connection on the Mac stalls as soon as per-app routing is on, and works again once it is off, another app's transparent proxy is usually running beside it (Proxifier, AdGuard for Mac, a security product). A user on macOS 27.2.1 reported that two transparent proxies together stalled every connection. See [Other transparent proxies](coexistence.md#other-transparent-proxies-per-app-routing).
 
 - Per-app routing now waits instead of starting when it finds one. Settings > General shows "Another app's transparent proxy is active", and `vpnb engine.status` shows `blocked` with `otherTransparentProxy`. Leave it that way, or turn the other proxy off in its own app or in System Settings > Network > Filters & Proxies. Per-app routing tries again every 30 seconds.
 - If you chose **Turn On Anyway** and the stall comes back, click **Stop Allowing** or turn per-app routing off.

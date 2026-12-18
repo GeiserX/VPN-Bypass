@@ -17,9 +17,10 @@
 // the log, the General page and `vpnb engine.status`, until the user turns it on. Failing with
 // the session down means the network is down: the session starts again, and nothing is confirmed
 // again for 5 minutes, then 10, 20 and 30 after each further such confirmation. The baseline is
-// kept, so a stall whose confirmation failed by chance is still caught at the next one; it ages
-// out after 10 minutes, so a network that stays down restarts the session at most twice. Pure:
-// the manager owns the timer and the connects.
+// kept (a pass since the session started too, across that restart), so a stall whose
+// confirmation failed by chance is still caught at the next one. A network that stays down
+// restarts the session at most once every 30 minutes. Pure: the manager owns the timer and the
+// connects.
 
 import Foundation
 import Network
@@ -81,6 +82,9 @@ struct PerAppSafetyNet: Equatable {
     private(set) var backoffUntil: Date?
     private(set) var nextBackoff: TimeInterval = firstBackoff
     private(set) var recheckFailures = 0
+    /// The session is starting again after a confirmation that failed (`.restart`): that start
+    /// keeps `passedThisSession`, because it is still the same run of per-app routing.
+    private var restartingAfterConfirm = false
 
     /// A test that passed shows connections work here: one with the session down in the last
     /// `baselineSeconds`, or one since this session started.
@@ -98,7 +102,11 @@ struct PerAppSafetyNet: Equatable {
 
     /// The session connected (again).
     mutating func sessionStarted() {
-        passedThisSession = false
+        if restartingAfterConfirm {
+            restartingAfterConfirm = false
+        } else {
+            passedThisSession = false
+        }
         failures = []
         recheckFailures = 0
         if phase != .tripped, phase != .rechecking { phase = backoffUntil == nil ? .watching : .backingOff }
@@ -140,7 +148,9 @@ struct PerAppSafetyNet: Equatable {
         }
         // The network is down, or the test failed by chance: a pause before the next
         // confirmation, so a down network never stops and starts the session in a loop. The
-        // baseline stays: a real stall is still caught at the next confirmation.
+        // baseline stays, the pass from this session too: a real stall is still caught at the
+        // next confirmation, however long after turning on it started.
+        restartingAfterConfirm = true
         backoffUntil = now.addingTimeInterval(nextBackoff)
         nextBackoff = min(nextBackoff * 2, Self.maxBackoff)
         phase = .backingOff

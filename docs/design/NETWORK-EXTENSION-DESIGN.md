@@ -489,8 +489,9 @@ stall after a crash.
     more failures in a row, 5 s apart, then turn per-app routing off and keep it off (`failed`,
     `connectionsStalled`), and a pass goes back to watching (an outage that ended meanwhile). A failure
     with the session down means the network is down: the session starts again, and nothing is confirmed
-    for 5 minutes, then 10, 20 and 30. The baseline is kept, so a confirmation that failed by chance
-    does not leave a real stall unchecked; it ages out after 10 minutes. A firewall that blocks those two
+    for 5 minutes, then 10, 20 and 30. The baseline is kept, a pass since the session started too, so
+    a confirmation that failed by chance does not leave a real stall unchecked, however late the stall
+    began. A network that stays down stops the session at most once every 30 minutes. A firewall that blocks those two
     addresses leaves no baseline, so the safety net stays inactive there.
 
 ### 3.8 Logging and privacy

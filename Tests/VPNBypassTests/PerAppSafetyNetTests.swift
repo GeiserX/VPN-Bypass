@@ -133,13 +133,23 @@ final class PerAppSafetyNetTests: XCTestCase {
         net.sessionStarted()
         for s in stride(from: 440.0, through: 2000, by: 20) {
             XCTAssertEqual(net.probed(passed: false, networkUp: true, at: at(s)), .none,
-                           "after the doubled backoff the baseline has aged out: a down network stops the session at most twice")
+                           "after the doubled backoff the turn-on baseline has aged out and no test passed in this session: nothing to compare against")
         }
         XCTAssertEqual(net.probed(passed: true, networkUp: true, at: at(2020)), .none)
         XCTAssertEqual(net.phase, .watching, "the way out: a test that passes")
         _ = net.probed(passed: false, networkUp: true, at: at(2040))
         _ = net.probed(passed: false, networkUp: true, at: at(2060))
         XCTAssertEqual(net.probed(passed: false, networkUp: true, at: at(2080)), .confirm)
+        XCTAssertEqual(net.confirmed(passed: false, at: at(2083)), .restart)
+        net.sessionStarted()
+        var confirms = 0
+        for s in stride(from: 2100.0, through: 2100 + 7200, by: 20) where net.probed(passed: false, networkUp: true, at: at(s)) == .confirm {
+            confirms += 1
+            XCTAssertEqual(net.confirmed(passed: false, at: at(s + 3)), .restart)
+            net.sessionStarted()
+        }
+        XCTAssertGreaterThan(confirms, 0, "the pass from this session survives the restart, so it keeps checking")
+        XCTAssertLessThanOrEqual(confirms, 4, "the backoff grows to 30 minutes: a network that stays down stops the session at most 4 times in two hours")
     }
 
     /// A stall whose session-down test failed by chance (slow teardown, both addresses failing
@@ -160,6 +170,26 @@ final class PerAppSafetyNetTests: XCTestCase {
         net.sessionStarted()
         _ = net.probed(passed: false, networkUp: true, at: at(t + 1))
         XCTAssertEqual(net.probed(passed: false, networkUp: true, at: at(t + 6)), .turnOff)
+    }
+
+    /// A stall that starts long after turning on: the only baseline is a pass in this session.
+    /// A confirmation that failed (slow teardown, both addresses failing at that moment) restarts
+    /// the session, and that restart must keep the pass, or the net goes dormant while every
+    /// connection stays stalled.
+    func testALateStallIsStillCaughtAfterAFailedConfirmation() {
+        var net = watching()
+        XCTAssertEqual(net.probed(passed: true, networkUp: true, at: at(700)), .none)
+        for s in [1000.0, 1020, 1040] { _ = net.probed(passed: false, networkUp: true, at: at(s)) }
+        XCTAssertEqual(net.phase, .confirming)
+        XCTAssertEqual(net.confirmed(passed: false, at: at(1043)), .restart)
+        net.sessionStarted()
+        var t = 1060.0
+        var action = PerAppSafetyNet.Action.none
+        while action != .confirm, t < 1060 + 7200 {
+            action = net.probed(passed: false, networkUp: true, at: at(t))
+            t += 20
+        }
+        XCTAssertEqual(action, .confirm, "the pass from this session survives the safety net's own restart")
     }
 
     func testTheBackoffDoublesUpToHalfAnHour() {
