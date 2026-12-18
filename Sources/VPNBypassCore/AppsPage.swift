@@ -42,7 +42,9 @@ enum AppsPage {
                     parts.append(ProcessRule.rowNote(.vpnClientApp, in: bundle))
                 } else if served {
                     if method == .routes {
-                        parts.append(AppRoutesWords.appRowDetail(count: routesCounts(app.id.uuidString), in: bundle))
+                        if let detail = AppRoutesWords.appRowDetail(count: routesCounts(app.id.uuidString), in: bundle) {
+                            parts.append(detail)
+                        }
                     } else {
                         let c = counters(app.id.uuidString)
                         parts.append(ProcessRule.rowNote(nil, claimed: c?.claimed ?? 0, bound: c?.bound ?? 0, in: bundle))
@@ -51,6 +53,12 @@ enum AppsPage {
                 let detail = parts.isEmpty ? nil : parts.joined(separator: " · ")
                 return Row(app: app, detail: detail, isServed: served)
             }
+    }
+
+    /// The Routes method's counts by rule id. The first entry wins: two process rules a hand-edited
+    /// or imported config gave one id carry the same counts, and a duplicate must not trap.
+    static func routesLookup(_ status: AppRoutesStatus) -> [String: AppRoutesRuleCount] {
+        Dictionary((status.rules ?? []).map { ($0.ruleId, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// The line above the list while per-app routing does not serve it, or the shared-destination
@@ -121,7 +129,7 @@ struct AppsTab: View {
         let serving = perApp.servingState
         let declined = perApp.declinedTeams
         let rStatus = perApp.routesStatus() ?? appRoutes.status
-        let routesByRule = Dictionary(uniqueKeysWithValues: (rStatus.rules ?? []).map { ($0.ruleId, $0) })
+        let routesByRule = AppsPage.routesLookup(rStatus)
         let rows = AppsPage.rows(apps, engine: serving, listIsLive: listIsLive, search: searchText,
                                  counters: { engine.counters(forRule: $0) },
                                  turnedDown: { BypassApps.isTurnedDown($0, declinedTeams: declined) },

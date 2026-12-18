@@ -53,10 +53,18 @@ final class WildcardEngine {
 
     var isServing: Bool { !(servedSpecs ?? []).isEmpty }
     var dnsFacts: WildcardDNSFacts {
-        WildcardDNSFacts(configured: WildcardPlanner.configured(manager.config).count,
-                         served: served.count,
-                         skipped: lastSkipped,
-                         usesLocalServer: served.contains(where: { $0.localUpstream }))
+        let configured = WildcardPlanner.configured(manager.config)
+        return WildcardDNSFacts(configured: configured.count,
+                                served: served.count,
+                                skipped: Self.currentSkipped(lastSkipped, configured: configured),
+                                usesLocalServer: served.contains(where: { $0.localUpstream }))
+    }
+
+    /// The skip reasons of the wildcards still configured. `lastSkipped` keeps a removed one until
+    /// the next plan (it also holds the warnings back), and Diagnostics must not count it.
+    static func currentSkipped(_ skipped: [String: String], configured: [WildcardPlanner.Configured]) -> [String: String] {
+        let suffixes = Set(configured.map(\.suffix))
+        return skipped.filter { suffixes.contains($0.key) }
     }
     /// The wildcards the helper's forwarder serves now, and the guard it was sent, so `vpnb why`
     /// can ask of a name what the forwarder asks.

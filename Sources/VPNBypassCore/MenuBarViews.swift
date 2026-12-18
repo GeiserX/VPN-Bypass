@@ -853,8 +853,7 @@ struct MenuContent: View {
             }
         case .showInSettings(let page):
             return RowAction(kind: .other, name: ControlNames.showInSettings(row.name), systemImage: "gearshape") {
-                // The page opens filtered to the row; the "Left from earlier" row has no entry.
-                if row.icon != .leftover && row.icon != .app { SettingsPageRequest.shared.search = row.name }
+                SettingsPageRequest.shared.search = RoutedBySource.settingsSearch(for: row)
                 openSettings(page: page)
             }
         case .copyAddresses:
@@ -1564,6 +1563,18 @@ enum RoutedBySource {
         case (_, .app): return .apps
         case (_, .service): return .services
         default: return .domains
+        }
+    }
+
+    /// The search Show in Settings opens the page with: the row's name, so the page shows its
+    /// entry. An app row (Apps, or Rules in Custom mode) clears the search instead: its name says
+    /// "(app)", and a search left from before could hide the app. The "Left from earlier" row has
+    /// no entry, so nil leaves the page's search as it is.
+    static func settingsSearch(for row: Row) -> String? {
+        switch row.icon {
+        case .leftover: return nil
+        case .app: return ""
+        default: return row.name
         }
     }
 
