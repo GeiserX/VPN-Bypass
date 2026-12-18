@@ -1309,3 +1309,4 @@
 "Running beside %@ because you chose Turn On Anyway." = "Fonctionne à côté de %@ parce que vous avez choisi Activer quand même.";
 "Turn On Anyway" = "Activer quand même";
 "Stop Allowing" = "Ne plus autoriser";
+"Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Les connexions se bloquaient pendant que le routage par app fonctionnait et ont repris une fois arrêté, donc il a été désactivé. L'extension réseau d'une autre app est probablement en cause.";

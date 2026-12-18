@@ -1309,3 +1309,4 @@
 "Running beside %@ because you chose Turn On Anyway." = "'그래도 켜기'를 선택했으므로 %@와(과) 함께 실행 중입니다.";
 "Turn On Anyway" = "그래도 켜기";
 "Stop Allowing" = "허용 중단";
+"Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "앱별 라우팅이 실행되는 동안 연결이 멈췄다가 중지하자 다시 작동했으므로 꺼졌습니다. 다른 앱의 네트워크 확장 프로그램이 방해하고 있을 가능성이 높습니다.";

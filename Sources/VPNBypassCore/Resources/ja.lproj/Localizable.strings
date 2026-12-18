@@ -1309,3 +1309,4 @@
 "Running beside %@ because you chose Turn On Anyway." = "「それでもオンにする」を選んだため、%@ と並行して動作しています。";
 "Turn On Anyway" = "それでもオンにする";
 "Stop Allowing" = "許可をやめる";
+"Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "アプリ別ルーティングの動作中に接続が止まり、停止すると再び動作したため、オフにしました。別のアプリのネットワーク機能拡張が干渉している可能性があります。";

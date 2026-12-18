@@ -1,0 +1,180 @@
+// PerAppSafetyNet.swift
+// Turns per-app routing off by itself when connections stall while it runs and work once it
+// stops: the case the coexistence guard (`ProxyCoexistence`) cannot see, such as another app's
+// transparent proxy it does not recognise, or one that started later (issue #297).
+//
+// Design: docs/design/NETWORK-EXTENSION-DESIGN.md, 3.7. While the session runs, the app makes a
+// short TCP connect to two public addresses every 20 s (`ConnectivityProbe`). The extension sees
+// that connect and declines it as the app's own (FlowDecider step 2), so the test goes through
+// the same decline path as every app the user did not list. Failures count only while the
+// network is up and with a baseline: a test that passed with the session down in the last 10
+// minutes, or one that passed since the session started. Three failures in a row, at least 30 s
+// apart from the first to the last, start the confirmation: the app stops the session and tests
+// again. Passing then means per-app routing was the cause: it is turned off and stays off, with
+// the reason in the log, the General page and `vpnb engine.status`, until the user turns it on.
+// Failing then means the network is down: the session starts again, the baseline is dropped (so
+// nothing counts until a test passes again), and nothing is confirmed again for 5 minutes, then
+// 10, 20 and 30 after each further such confirmation, until the user turns per-app routing on
+// again. So a down or flapping network restarts the session at most that often. Pure: the
+// manager owns the timer and the connects.
+
+import Foundation
+import Network
+
+struct PerAppSafetyNet: Equatable {
+    /// How often the connection test runs while the session is up.
+    static let probeSeconds: TimeInterval = 20
+    /// Failed tests in a row that start the confirmation.
+    static let failuresToConfirm = 3
+    /// The least time from the first of those failures to the last.
+    static let minFailingSpan: TimeInterval = 30
+    /// How long a test that passed with the session down stays a baseline.
+    static let baselineSeconds: TimeInterval = 600
+    /// After a confirmation that found the network down: no confirmation for this long, then
+    /// twice as long after the next one, up to `maxBackoff`.
+    static let firstBackoff: TimeInterval = 300
+    static let maxBackoff: TimeInterval = 1800
+
+    enum Action: Equatable {
+        case none
+        /// Stop the session and test again (`confirmed`).
+        case confirm
+        /// Per-app routing stalled connections: turn it off and keep it off.
+        case turnOff
+        /// The network is down: start the session again.
+        case restart
+    }
+
+    /// Where it stands; the raw value is `engine.status`'s `safetyNet`.
+    enum Phase: String, Equatable {
+        /// No session yet.
+        case idle
+        case watching
+        /// The session is stopped for the test that decides.
+        case confirming
+        /// The network was down at the last confirmation: nothing is confirmed until the backoff ends.
+        case backingOff
+        /// It turned per-app routing off.
+        case tripped
+    }
+
+    private(set) var phase: Phase = .idle
+    private(set) var passedWithSessionDownAt: Date?
+    private(set) var passedThisSession = false
+    private(set) var failures: [Date] = []
+    private(set) var backoffUntil: Date?
+    private(set) var nextBackoff: TimeInterval = firstBackoff
+
+    /// A test that passed shows connections work here: one with the session down in the last
+    /// `baselineSeconds`, or one since this session started.
+    func hasBaseline(at now: Date) -> Bool {
+        if passedThisSession { return true }
+        guard let t = passedWithSessionDownAt else { return false }
+        let age = now.timeIntervalSince(t)
+        return age >= 0 && age < Self.baselineSeconds
+    }
+
+    /// A test made before the session started (turning per-app routing on).
+    mutating func probedWithSessionDown(passed: Bool, at now: Date) {
+        if passed { passedWithSessionDownAt = now }
+    }
+
+    /// The session connected (again).
+    mutating func sessionStarted() {
+        passedThisSession = false
+        failures = []
+        if phase != .tripped { phase = backoffUntil == nil ? .watching : .backingOff }
+    }
+
+    /// A test made while the session runs.
+    mutating func probed(passed: Bool, networkUp: Bool, at now: Date) -> Action {
+        guard phase == .watching || phase == .backingOff else { return .none }
+        if let until = backoffUntil, now >= until || now < until.addingTimeInterval(-Self.maxBackoff) {
+            backoffUntil = nil
+            phase = .watching
+        }
+        if passed {
+            passedThisSession = true
+            failures = []
+            return .none
+        }
+        guard backoffUntil == nil, networkUp, hasBaseline(at: now) else {
+            failures = []
+            return .none
+        }
+        failures = Array((failures + [now]).suffix(Self.failuresToConfirm))
+        guard failures.count == Self.failuresToConfirm,
+              now.timeIntervalSince(failures[0]) >= Self.minFailingSpan else { return .none }
+        failures = []
+        phase = .confirming
+        return .confirm
+    }
+
+    /// The test made with the session stopped.
+    mutating func confirmed(passed: Bool, at now: Date) -> Action {
+        guard phase == .confirming else { return .none }
+        if passed {
+            passedWithSessionDownAt = now
+            phase = .tripped
+            return .turnOff
+        }
+        // The network is down: no baseline until a test passes again, and a pause before the
+        // next confirmation, so a down network never stops and starts the session in a loop.
+        passedWithSessionDownAt = nil
+        backoffUntil = now.addingTimeInterval(nextBackoff)
+        nextBackoff = min(nextBackoff * 2, Self.maxBackoff)
+        phase = .backingOff
+        return .restart
+    }
+
+    /// Turned on by hand: starts over, keeping only a recent baseline.
+    mutating func reset() {
+        let baseline = passedWithSessionDownAt
+        self = PerAppSafetyNet()
+        passedWithSessionDownAt = baseline
+    }
+}
+
+/// The safety net's connection test: a TCP connect, no DNS and no data, to two public addresses
+/// on port 443; either one getting through within 5 s passes. Made from the app, so the extension
+/// declines it as the app's own connection (FlowDecider step 2): the decline path every unlisted
+/// app's connection takes.
+enum ConnectivityProbe {
+    static let targets: [(host: String, port: UInt16)] = [("1.1.1.1", 443), ("8.8.8.8", 443)]
+    static let timeoutSeconds: Double = 5
+
+    static func run() async -> Bool {
+        await withCheckedContinuation { continuation in
+            let queue = DispatchQueue(label: "com.geiserx.vpn-bypass.connectivity-probe")
+            queue.async {
+                var done = false
+                var failed = 0
+                var connections: [NWConnection] = []
+                func finish(_ ok: Bool) {
+                    guard !done else { return }
+                    done = true
+                    connections.forEach { $0.cancel() }
+                    continuation.resume(returning: ok)
+                }
+                for target in targets {
+                    guard let port = NWEndpoint.Port(rawValue: target.port) else { continue }
+                    let connection = NWConnection(host: NWEndpoint.Host(target.host), port: port, using: .tcp)
+                    connection.stateUpdateHandler = { state in
+                        switch state {
+                        case .ready:
+                            finish(true)
+                        case .failed:
+                            failed += 1
+                            if failed == targets.count { finish(false) }
+                        default:
+                            break
+                        }
+                    }
+                    connections.append(connection)
+                    connection.start(queue: queue)
+                }
+                queue.asyncAfter(deadline: .now() + timeoutSeconds) { finish(false) }
+            }
+        }
+    }
+}

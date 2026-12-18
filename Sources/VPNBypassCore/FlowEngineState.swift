@@ -51,6 +51,9 @@ public enum FlowEngineState: Equatable, Sendable {
         case startFailed
         /// The user said no to the proxy configuration, so per-app routing is off again.
         case configurationDeclined
+        /// Connections stalled while it ran and worked once its session stopped, so the app
+        /// turned it off (`PerAppSafetyNet`, issue #297).
+        case connectionsStalled
     }
 
     case unavailable(Unavailable)
@@ -155,6 +158,8 @@ public enum FlowEngineState: Equatable, Sendable {
             return String(localized: "Per-app routing would not start. Your listed apps use the VPN.", bundle: bundle)
         case .failed(.configurationDeclined):
             return String(localized: "The proxy configuration was not allowed, so per-app routing is off. Nothing else changed.", bundle: bundle)
+        case .failed(.connectionsStalled):
+            return String(localized: "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way.", bundle: bundle)
         }
     }
 
@@ -249,14 +254,18 @@ public struct FlowEngineStatus: Codable, Equatable, Sendable {
     /// Other apps' transparent proxies running now (`ProxyCoexistence`), by app name; omitted when
     /// none. Product names of what is installed, never an app the user listed.
     public var otherProxies: [String]? = nil
+    /// `PerAppSafetyNet.Phase` code while per-app routing is on: `watching`, `confirming`,
+    /// `backingOff` or `tripped`; omitted when off or without the safety net.
+    public var safetyNet: String? = nil
     /// `CoexistenceGuard` code while another transparent proxy runs: `blocked` (it waits for
     /// `engine.on anyway=yes`) or `allowed` (Turn On Anyway was chosen for these); omitted otherwise.
     public var coexistence: String? = nil
 
     public init(enabled: Bool, state: FlowEngineState, reply: FlowEngineReplySummary? = nil, appVersion: String? = nil,
-                removal: FlowEngineRemoval? = nil, retry: FlowEngineStartRetry? = nil,
+                removal: FlowEngineRemoval? = nil, retry: FlowEngineStartRetry? = nil, safetyNet: String? = nil,
                 coexistence: CoexistenceGuard = .clear, otherProxies: [String] = []) {
         self.enabled = enabled
+        self.safetyNet = safetyNet
         self.removal = removal?.rawValue
         self.retry = retry?.rawValue
         if coexistence != .clear {
@@ -288,6 +297,7 @@ public struct FlowEngineStatus: Codable, Equatable, Sendable {
         if let extensionVersion { line += "  extension: \(extensionVersion)" }
         if updateWaiting == true { line += "  update waiting" }
         if let removal { line += "  extension removal: \(removal)" }
+        if let safetyNet { line += "  safety net: \(safetyNet)" }
         switch retry.flatMap(FlowEngineStartRetry.init(rawValue:)) {
         case .waitingForNetwork: line += "  retry: when the network is up"
         case .onNextChange: line += "  retry: on the next change of the network or the settings"

@@ -1309,3 +1309,4 @@
 "Running beside %@ because you chose Turn On Anyway." = "Đang chạy cùng %@ vì bạn đã chọn Vẫn bật.";
 "Turn On Anyway" = "Vẫn bật";
 "Stop Allowing" = "Ngừng cho phép";
+"Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Các kết nối bị treo khi định tuyến theo ứng dụng chạy và hoạt động lại khi nó dừng, nên nó đã được tắt. Có thể phần mở rộng mạng của một ứng dụng khác đang cản trở.";

@@ -1309,3 +1309,4 @@
 "Running beside %@ because you chose Turn On Anyway." = "Yine de Aç'ı seçtiğiniz için %@ ile birlikte çalışıyor.";
 "Turn On Anyway" = "Yine de Aç";
 "Stop Allowing" = "İzin Vermeyi Durdur";
+"Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Uygulama bazlı yönlendirme çalışırken bağlantılar durdu ve durdurulunca yeniden çalıştı, bu yüzden kapatıldı. Büyük olasılıkla başka bir uygulamanın ağ genişletmesi engel oluyor.";

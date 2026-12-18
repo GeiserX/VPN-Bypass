@@ -1309,3 +1309,4 @@
 "Running beside %@ because you chose Turn On Anyway." = "Draait naast %@ omdat je Toch inschakelen hebt gekozen.";
 "Turn On Anyway" = "Toch inschakelen";
 "Stop Allowing" = "Niet meer toestaan";
+"Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Verbindingen liepen vast terwijl routering per app draaide en werkten weer zodra die stopte, dus is die uitgeschakeld. Waarschijnlijk zit de netwerkextensie van een andere app in de weg.";

@@ -1309,3 +1309,4 @@
 "Running beside %@ because you chose Turn On Anyway." = "因为您选择了“仍然开启”，正在与 %@ 一起运行。";
 "Turn On Anyway" = "仍然开启";
 "Stop Allowing" = "停止允许";
+"Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "按应用路由运行时连接卡住，停止后又恢复正常，因此已将其关闭。很可能是另一个应用的网络扩展造成了干扰。";

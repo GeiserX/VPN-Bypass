@@ -1309,3 +1309,4 @@
 "Running beside %@ because you chose Turn On Anyway." = "Працює поруч із %@, бо ви вибрали «Усе одно ввімкнути».";
 "Turn On Anyway" = "Усе одно ввімкнути";
 "Stop Allowing" = "Більше не дозволяти";
+"Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "З'єднання зависали, поки працювала маршрутизація за програмами, і знову запрацювали після її зупинки, тому її вимкнено. Імовірно, заважає мережеве розширення іншої програми.";

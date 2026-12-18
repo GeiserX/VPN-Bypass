@@ -1309,3 +1309,4 @@
 "Running beside %@ because you chose Turn On Anyway." = "Körs bredvid %@ eftersom du valde Slå på ändå.";
 "Turn On Anyway" = "Slå på ändå";
 "Stop Allowing" = "Sluta tillåta";
+"Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Anslutningar stannade medan dirigering per app kördes och fungerade igen när den stoppades, så den stängdes av. Troligen står en annan apps nätverkstillägg i vägen.";

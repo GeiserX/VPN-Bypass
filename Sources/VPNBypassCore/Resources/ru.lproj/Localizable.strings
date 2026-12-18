@@ -1309,3 +1309,4 @@
 "Running beside %@ because you chose Turn On Anyway." = "Работает рядом с %@, потому что вы выбрали «Всё равно включить».";
 "Turn On Anyway" = "Всё равно включить";
 "Stop Allowing" = "Больше не разрешать";
+"Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Соединения зависали, пока работала маршрутизация по приложениям, и снова заработали после её остановки, поэтому она выключена. Вероятно, мешает сетевое расширение другого приложения.";

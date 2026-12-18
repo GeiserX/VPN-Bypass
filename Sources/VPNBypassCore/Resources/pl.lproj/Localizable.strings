@@ -1309,3 +1309,4 @@
 "Running beside %@ because you chose Turn On Anyway." = "Działa obok %@, ponieważ wybrano Włącz mimo to.";
 "Turn On Anyway" = "Włącz mimo to";
 "Stop Allowing" = "Przestań zezwalać";
+"Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Połączenia zatrzymywały się podczas działania routingu dla aplikacji i znów działały po jego zatrzymaniu, więc został wyłączony. Prawdopodobnie przeszkadza rozszerzenie sieciowe innej aplikacji.";

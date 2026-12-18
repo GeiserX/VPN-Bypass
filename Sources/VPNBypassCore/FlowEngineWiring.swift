@@ -19,6 +19,7 @@ extension FlowEngineManager {
             rm.saveConfig()
         }
         readCoexistence = { await Task.detached { ProxyCoexistence.read() }.value }
+        probe = { await ConnectivityProbe.run() }
         allowedProxies = { rm.config.flowEngine.allowedProxies }
         saveAllowedProxies = { keys in
             rm.config.flowEngine.allowedProxies = keys

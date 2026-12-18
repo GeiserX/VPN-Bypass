@@ -1309,3 +1309,4 @@
 "Running beside %@ because you chose Turn On Anyway." = "Berjalan bersama %@ karena Anda memilih Tetap Aktifkan.";
 "Turn On Anyway" = "Tetap Aktifkan";
 "Stop Allowing" = "Berhenti Mengizinkan";
+"Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Koneksi macet saat perutean per aplikasi berjalan dan kembali berfungsi setelah dihentikan, jadi fitur ini dimatikan. Kemungkinan ekstensi jaringan milik aplikasi lain menghalangi.";
