@@ -187,6 +187,26 @@ final class BlockRoutePlanTests: XCTestCase {
         XCTAssertEqual(spec?.block, true)
     }
 
+    func testABlockWithOnlyALoopbackResolverAsksItWhenTheHelperCan() {
+        var local = env
+        local.physicalDNS = []
+        local.physicalUpstream = WildcardPlanner.PhysicalUpstream(servers: ["127.0.0.54"], local: true)
+        let spec = WildcardPlanner.plan(custom([rule(.suffix, "ads.example.com", block, order: 0)]), env: local).specs.first
+        XCTAssertEqual(spec?.upstream, ["127.0.0.54"])
+        XCTAssertEqual(spec?.localUpstream, true)
+    }
+
+    func testAnOlderHelperStillBlocksWhenTheOnlyResolverIsOnThisMac() {
+        var old = env
+        old.physicalDNS = []
+        old.physicalUpstream = WildcardPlanner.PhysicalUpstream(servers: ["127.0.0.54"], local: true)
+        old.localUpstreamSupported = false
+        let plan = WildcardPlanner.plan(custom([rule(.suffix, "ads.example.com", block, order: 0)]), env: old)
+        XCTAssertEqual(plan.specs.first?.dictionary, ["suffix": "ads.example.com", "block": "1"],
+                       "the block holds as before 6.7.0; only the excluded names go unanswered")
+        XCTAssertTrue(plan.skipped.isEmpty)
+    }
+
     func testABlockAboveARuleWins() {
         let specs = WildcardPlanner.configured(custom([rule(.suffix, "ads.example.com", block, order: 0),
                                                        rule(.suffix, "ads.example.com", direct, order: 1)]))

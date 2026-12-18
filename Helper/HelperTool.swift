@@ -733,7 +733,10 @@ class HelperTool: NSObject, HelperProtocol {
             }
             var installed: [String] = []
             var refused: [String: String] = [:]
-            for ip in ips {
+            var seen = Set<String>()
+            // Each address once: a repeat would read the stale snapshot, try a second
+            // RTM_ADD and come back EEXIST, refusing a route this call just installed.
+            for ip in ips where seen.insert(ip).inserted {
                 guard isValidIP(ip) else { refused[ip] = "invalid"; continue }
                 if let reason = guardContext.refusal(for: ip) {
                     refused[ip] = self.appRouteRefusal(reason)
@@ -772,20 +775,19 @@ class HelperTool: NSObject, HelperProtocol {
             guard let self, let snapshot = self.appRouteSnapshot() else { reply([], ips); return }
             var removed: [String] = []
             var kept: [String] = []
-            for ip in ips {
+            var seen = Set<String>()
+            for ip in ips where seen.insert(ip).inserted {
                 guard isValidIP(ip) else { kept.append(ip); continue }
                 guard let current = snapshot[ip] else {
                     removed.append(ip)
                     continue
                 }
-                guard RouteKernel.appRouteMayGo(current: current, gateway: gateway),
-                      let spec = self.specFor(destination: ip, gateway: gateway, isNetwork: false) else {
+                guard RouteKernel.appRouteMayGo(current: current, gateway: gateway) else {
                     kept.append(ip)
                     continue
                 }
                 let result = self.deleteRoute(destination: ip)
                 result.success ? removed.append(ip) : kept.append(ip)
-                _ = spec // validation above also rejects a vanished interface gateway
             }
             reply(removed, kept)
         }

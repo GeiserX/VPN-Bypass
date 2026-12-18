@@ -310,19 +310,17 @@ enum WildcardPlanner {
                 // The physical network's resolver, when it is known, answers the names an earlier
                 // rule claims; with none, those names get no answer and the rest are blocked.
                 let known = env.localGateway != nil && env.physicalInterface != nil
-                let physical = env.physicalUpstream.servers.isEmpty && !env.physicalDNS.isEmpty ? PhysicalUpstream(servers: env.physicalDNS, local: false) : env.physicalUpstream
-                let rawServers = physical.local ? physical.servers : (env.physicalDNS.isEmpty ? physical.servers : env.physicalDNS)
-                let servers = Array(rawServers.filter {
+                // A local server an older helper can't ask leaves the excluded names unanswered,
+                // as before 6.7.0; the block itself still holds.
+                let physical = effectivePhysical(env)
+                let askable = !physical.local || env.localUpstreamSupported
+                let servers = askable ? Array(physical.servers.filter {
                     physical.local ? isUsableLocalUpstream($0) : isUsableUpstream($0)
-                }.prefix(4))
+                }.prefix(4)) : []
                 let withUpstream = known && !servers.isEmpty
                 // Names another resolver serves (Tailscale's MagicDNS, a VPN's split DNS) under a blocked
                 // suffix still go to it: the blackhole answers only what is ours to answer. A blackhole
                 // asks no upstream of its own, so every resolver for the domain counts.
-                if physical.local && !env.localUpstreamSupported {
-                    skipped[item.suffix] = "the physical DNS server is on this Mac; the helper needs an update to ask it"
-                    continue
-                }
                 let spec = WildcardSpec(suffix: item.suffix, gateway: withUpstream ? env.localGateway! : "",
                                         upstream: withUpstream ? servers : [],
                                         interface: withUpstream ? env.physicalInterface! : "",
@@ -342,8 +340,9 @@ enum WildcardPlanner {
             case .block:
                 continue
             case .physical:
-                (gateway, interface, upstream) = (env.localGateway, env.physicalInterface, env.physicalUpstream.servers.isEmpty && !env.physicalDNS.isEmpty ? env.physicalDNS : env.physicalUpstream.servers)
-                localUpstream = !env.physicalUpstream.servers.isEmpty && env.physicalUpstream.local
+                let physical = effectivePhysical(env)
+                (gateway, interface, upstream) = (env.localGateway, env.physicalInterface, physical.servers)
+                localUpstream = physical.local
             case .vpn:
                 (gateway, interface, upstream) = (env.vpnGateway, env.vpnInterface, env.vpnDNS)
             case .pinned(let route):
@@ -388,12 +387,19 @@ enum WildcardPlanner {
         let configured = fallback.filter(isUsableUpstream)
         if !configured.isEmpty { return PhysicalUpstream(servers: configured, local: false) }
         guard let interface else { return PhysicalUpstream(servers: [], local: false) }
+        // Only the interface's own scoped resolver: never the unscoped one (that is the system
+        // stub, which would send the question straight back) and never the forwarder's port.
         let local = resolvers.filter {
             $0.scoped && $0.domain == nil && $0.interface == interface
                 && ($0.port == nil || $0.port == 53) && !$0.isWildcardForwarder
         }.flatMap(\.nameservers).filter(isUsableLocalUpstream)
-        guard !local.isEmpty, local.count <= 4 else { return PhysicalUpstream(servers: Array(local.prefix(4)), local: !local.isEmpty) }
-        return PhysicalUpstream(servers: local, local: true)
+        return PhysicalUpstream(servers: Array(local.prefix(4)), local: !local.isEmpty)
+    }
+
+    /// The physical choice the planner uses. A caller that set only `physicalDNS` (older code
+    /// paths and tests) gets those servers as plain ones.
+    static func effectivePhysical(_ env: Environment) -> PhysicalUpstream {
+        env.physicalUpstream.servers.isEmpty ? PhysicalUpstream(servers: env.physicalDNS, local: false) : env.physicalUpstream
     }
 
     static func physicalDNS(interface: String?, resolvers: [ScutilDNS.Resolver], fallback: [String]) -> [String] {
