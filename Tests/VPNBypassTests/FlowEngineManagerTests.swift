@@ -1092,6 +1092,13 @@ final class ProcessRuleServingTests: XCTestCase {
         XCTAssertEqual(toRoutes?.ok, true)
         XCTAssertEqual(RouteManager.shared.config.flowEngine.method, .routes)
 
+        // A bad anyway= value is refused before the method changes.
+        let badAnyway = ControlSurface.engine("engine.on", args: ["method": "extension", "anyway": "maybe"])
+        XCTAssertEqual(badAnyway?.ok, false)
+        if badAnyway?.error?.code == "invalid_args" {
+            XCTAssertEqual(RouteManager.shared.config.flowEngine.method, .routes)
+        }
+
         let anywayOnRoutes = ControlSurface.engine("engine.on", args: ["anyway": "yes"])
         XCTAssertEqual(anywayOnRoutes?.ok, false)
         XCTAssertEqual(anywayOnRoutes?.error?.code, "invalid_args")

@@ -116,7 +116,8 @@ enum Diagnostics {
             "Settings: apply on connect \(onOff(i.autoApply)), /etc/hosts \(onOff(i.hostsFile)), path check \(onOff(i.pathCheck)), look up again \(i.refreshEvery.map { "every \(Int($0)) s" } ?? "never"), SOCKS5 proxy \(onOff(i.globalProxy)), lookups \(onOff(i.lookups))",
         ]
         lines += perAppLines(i)
-        lines += i.dnsLines
+        // Counts only by design; redacted too, so a suffix or a dotless name never leaks.
+        lines += i.dnsLines.map { redact($0, names: i.names) }
         if i.profilesCount > 0 {
             lines.append("Profiles: \(i.profilesCount), \(i.hasActiveProfile ? "one in use" : "none in use") (the Apps list belongs to each profile)")
         }

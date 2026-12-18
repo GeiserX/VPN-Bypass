@@ -144,6 +144,15 @@ final class PerAppSurfacesTests: XCTestCase {
         XCTAssertFalse(summary?.rows.contains { $0.icon == .leftover } == true)
     }
 
+    func testRoutedBySourceLeavesAnAppRouteWithoutAnEntryAsLeftover() {
+        // The entry was deleted while its route waits for cleanup: no name to show, no "app:<uuid>".
+        let source = AppRouteSource.source(for: UUID().uuidString)
+        let installed = [RoutedBySource.InstalledRoute(destination: "151.101.1.1", source: source)]
+        let summary = RoutedBySource.make(mode: .bypass, config: RouteManager.Config(), routes: installed, busy: false)
+        XCTAssertEqual(summary?.rows.map(\.icon), [.leftover])
+        XCTAssertFalse(summary?.rows.contains { $0.name.contains("app:") } == true)
+    }
+
     // MARK: - Remove Extension under Routes & stateLine with 0 app rules
 
     func testShowsRemoveButtonUnderRoutesWhenExtensionMayBeInstalled() {

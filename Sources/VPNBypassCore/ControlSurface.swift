@@ -224,16 +224,20 @@ public enum ControlSurface {
                 return ControlResponse(ok: false, error: ControlError(code: "unavailable",
                     message: "per-app routing cannot run here: \(engine.state.reasonCode ?? "unavailable")"))
             }
+            // Refuse a bad argument before anything changes.
+            if let anyway = args["anyway"], !["yes", "true", "1"].contains(anyway.lowercased()) {
+                return ControlResponse(ok: false, error: ControlError(code: "invalid_args",
+                    message: "engine.on takes anyway=yes to start beside another app's transparent proxy"))
+            }
+            // Moving from Routes while it is on already turns the extension on (setMethod).
+            var turnedOnByMethod = false
             if let m = requestedMethod, m != perApp.method {
+                turnedOnByMethod = perApp.isOn
                 perApp.setMethod(m)
             }
-            if let anyway = args["anyway"] {
-                guard ["yes", "true", "1"].contains(anyway.lowercased()) else {
-                    return ControlResponse(ok: false, error: ControlError(code: "invalid_args",
-                        message: "engine.on takes anyway=yes to start beside another app's transparent proxy"))
-                }
+            if args["anyway"] != nil {
                 engine.turnOnAnyway()
-            } else {
+            } else if !turnedOnByMethod {
                 perApp.setOn(true)
             }
             var result = ControlResult(engine: perApp.status())

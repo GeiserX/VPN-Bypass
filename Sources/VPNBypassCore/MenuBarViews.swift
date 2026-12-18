@@ -1489,18 +1489,13 @@ enum RoutedBySource {
                             destinations: destinations, expectsRoutes: entry.expectsRoutes))
         }
         // Per-app routes (`app:<uuid>`): show each app by name instead of "Left from earlier".
-        var appSources: [String] = []
+        // One whose entry is gone has no name to show and stays with the leftovers.
         for route in counted where !listed.contains(route.source) && AppRouteSource.isAppRoute(route.source) {
-            if listed.insert(route.source).inserted {
-                appSources.append(route.source)
-            }
-        }
-        for source in appSources {
-            let destinations = bySource[source] ?? []
-            guard !destinations.isEmpty else { continue }
-            let rawName = appDisplayName?(source) ?? Self.appName(forSource: source, config: config) ?? source
-            rows.append(row(id: source, name: AppRoutesWords.appSourceLabel(name: rawName),
-                            icon: .app, destinations: destinations, expectsRoutes: false))
+            guard let name = appDisplayName?(route.source) ?? Self.appName(forSource: route.source, config: config)
+            else { continue }
+            listed.insert(route.source)
+            rows.append(row(id: route.source, name: AppRoutesWords.appSourceLabel(name: name),
+                            icon: .app, destinations: bySource[route.source] ?? [], expectsRoutes: false))
         }
         // Routes no listed entry owns: an entry removed or switched off while its routes wait
         // for cleanup, or a removal the app retries.

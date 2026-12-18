@@ -157,7 +157,7 @@ Per-app routing offers two methods (chosen in Settings > General > Per-app routi
 | macOS & approvals | Needs macOS 15+, `/Applications`, and two approvals in System Settings | Works on macOS 13+, needs no extension or approval (uses helper 2.12.0+) |
 | Beside Proxifier / transparent proxies | Waits while another transparent proxy runs (or needs Turn On Anyway) | Works beside Proxifier for connections Proxifier sends directly |
 | Protocols | TCP only (public IPv4) | TCP and connected UDP (including QUIC), public IPv4 |
-| First connection to a new server | Routed around the VPN from the first packet | Stays in the VPN; new connections to that server go around the VPN within ≤ 1 s |
+| First connection to a new server | Routed around the VPN from the first packet | Stays in the VPN; new connections to that server usually go around the VPN within a second or two |
 | Shared server addresses | Only the listed app skips the VPN | Any other app that reaches those same IP addresses skips the VPN too |
 | Processes of other users / root | Matched by macOS | Not visible without root; shown as unreadable on the app's row |
 | Expiry / turn off | Turning off removes the extension (asks for password) | Routes expire 10 min after last use (at most 60 min after last listed-app use), and are removed at once when turned off, paused, or when the VPN disconnects |
