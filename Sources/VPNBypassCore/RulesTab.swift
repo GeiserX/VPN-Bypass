@@ -845,6 +845,8 @@ struct RulesTab: View {
 struct RuleRow: View {
     @EnvironmentObject var routeManager: RouteManager
     @ObservedObject private var flowEngine = FlowEngineManager.shared
+    @ObservedObject private var perApp = PerAppSwitch.shared
+    @ObservedObject private var appRoutes = RouteManager.shared.appRoutes
     @ObservedObject private var geoipStore = GeoDataStore.geoip
     @ObservedObject private var geositeStore = GeoDataStore.geosite
     @ObservedObject private var listStore = ListStore.shared
@@ -913,12 +915,16 @@ struct RuleRow: View {
     /// this version); otherwise the proxy note.
     static func detail(for rule: Rule, route: Route?, engine: FlowEngineState = .unavailable(.notInThisBuild),
                        customEngine: Bool = true, turnedDown: Bool = false, counters: FlowEngineRuleCounters? = nil,
+                       method: PerAppMethod = .systemExtension, routesCount: AppRoutesRuleCount? = nil,
                        in bundle: Bundle = .main) -> String? {
         if rule.matchType == .process {
             let serving = ProcessRule.serving(rule, engine: engine, route: route, customEngine: customEngine,
                                               turnedDown: turnedDown)
             // A rule turned off has no note: its own switch says it does nothing.
             guard serving.servedBy == .perAppEngine || serving.reason != nil else { return nil }
+            if serving.servedBy == .perAppEngine, method == .routes {
+                return AppRoutesWords.appRowDetail(count: routesCount, in: bundle)
+            }
             return ProcessRule.rowNote(serving.reason, claimed: counters?.claimed ?? 0, bound: counters?.bound ?? 0, in: bundle)
         }
         return ProxyReachNote.forRoute(route)?.line(in: bundle)
@@ -982,10 +988,14 @@ struct RuleRow: View {
     /// The line under the row: what the rule's list holds, then what its route needs (a proxy's listener,
     /// a route that is off). A count never hides the warning.
     private var rowDetail: String? {
-        let routeNote = Self.detail(for: rule, route: assignedRoute, engine: flowEngine.state,
+        let method = routeManager.config.flowEngine.method
+        let rStatus = perApp.routesStatus() ?? appRoutes.status
+        let routesCount = rStatus.rules?.first { $0.ruleId == rule.id.uuidString }
+        let routeNote = Self.detail(for: rule, route: assignedRoute, engine: perApp.servingState,
                                     customEngine: ProcessRule.customEngine(routeManager.config),
-                                    turnedDown: ProcessRule.isTurnedDown(rule, declinedTeams: flowEngine.confirmed?.declinedTeams ?? []),
-                                    counters: flowEngine.counters(forRule: rule.id.uuidString))
+                                    turnedDown: ProcessRule.isTurnedDown(rule, declinedTeams: perApp.declinedTeams),
+                                    counters: flowEngine.counters(forRule: rule.id.uuidString),
+                                    method: method, routesCount: routesCount)
         return Self.joined(inertNote ?? listNote ?? refusalNote ?? blockNote ?? geoDetail, routeNote)
     }
 
