@@ -3,7 +3,9 @@
 // counts, the source tag of its routes, and `PerAppSwitch`, the one writer of the switch and the
 // method. Design: docs/design/PER-APP-ROUTES-METHOD.md, sections C.1, E and G.3.
 
+import Combine
 import Foundation
+import VPNBypassPolicy
 
 /// What the Routes method is doing. `public`: `vpnb` reads its codes from `FlowEngineStatus`.
 public enum AppRoutesState: Equatable, Sendable {
@@ -129,29 +131,86 @@ enum AppRouteSource {
 final class PerAppSwitch: ObservableObject {
     static let shared = PerAppSwitch()
 
-    private init() {}
+    private var subscriptions: Set<AnyCancellable> = []
+
+    private init() {
+        // Every value this facade reads: the config (switch, method, Apps list, rules), the Routes
+        // engine and the extension's manager.
+        let rm = RouteManager.shared
+        let changes: [AnyPublisher<Void, Never>] = [
+            rm.$config.map { _ in () }.eraseToAnyPublisher(),
+            rm.appRoutes.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+            FlowEngineManager.shared.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+        ]
+        Publishers.MergeMany(changes)
+            .sink { [weak self] in self?.objectWillChange.send() }
+            .store(in: &subscriptions)
+    }
 
     private var manager: RouteManager { RouteManager.shared }
+
+    /// The extension's switch (`FlowEngineManager.setEnabled`); a seam for tests.
+    var setExtensionEnabled: (Bool) -> Void = { FlowEngineManager.shared.setEnabled($0) }
+    /// Whether the extension's switch can be turned on on this Mac now; a seam for tests.
+    var extensionSwitchEnabled: () -> Bool = { PerAppRouting.switchEnabled(FlowEngineManager.shared.state) }
 
     var method: PerAppMethod { manager.config.flowEngine.method }
     var isOn: Bool { manager.config.flowEngine.isOn }
     var routesState: AppRoutesState { manager.appRoutes.state }
-    /// The state the serving sites show: the extension's under the system extension method.
-    var servingState: FlowEngineState { FlowEngineManager.shared.state }
-    /// The compiled Direct matchers.
-    var appRules: Int { 0 }
-    var noAppsCause: AppRoutesState.NoAppsCause? { nil }
+    /// The state the serving sites show: the extension's under the system extension method, the
+    /// Routes engine's mapped onto the extension's states under Routes.
+    var servingState: FlowEngineState {
+        method == .routes ? manager.appRoutes.state.servingState : FlowEngineManager.shared.state
+    }
+    /// The compiled Direct matchers of the config in use (listed apps that are on, or Custom
+    /// process rules on a Direct route), whatever Pause or the kill switch do right now.
+    var appRules: Int { Self.appRules(config: manager.config) }
+    /// Why no app is routed when `appRules` is 0; nil when some is, and in VPN Only mode.
+    var noAppsCause: AppRoutesState.NoAppsCause? { Self.noAppsCause(config: manager.config) }
     /// The teams the current method's policy declines (design L6): the extension's last confirmed
-    /// policy under the system extension method.
-    var declinedTeams: [String] { FlowEngineManager.shared.confirmed?.declinedTeams ?? [] }
+    /// policy under the system extension method, the Routes engine's last policy under Routes.
+    var declinedTeams: [String] {
+        method == .routes ? manager.appRoutes.policy?.declinedTeams ?? []
+            : FlowEngineManager.shared.confirmed?.declinedTeams ?? []
+    }
 
-    /// The app's name for an `app:<uuid>` route source, nil for any other source (design L6).
-    func displayName(forSource source: String) -> String? { nil }
+    /// The app's name for an `app:<uuid>` route source, nil for any other source (design L6): the
+    /// Apps list entry's name (or its pattern), or the Custom process rule's pattern.
+    func displayName(forSource source: String) -> String? {
+        guard let rule = AppRouteSource.ruleID(of: source) else { return nil }
+        return Self.displayName(ruleID: rule, config: manager.config)
+    }
+
+    static func displayName(ruleID: String, config: Config) -> String? {
+        if let app = config.bypassApps.first(where: { $0.id.uuidString == ruleID }) {
+            return app.name.flatMap { $0.isEmpty ? nil : $0 } ?? app.pattern
+        }
+        if let rule = config.rules.first(where: { $0.id.uuidString == ruleID && $0.matchType == .process }) {
+            return rule.pattern
+        }
+        return nil
+    }
+
+    private static func compiled(_ config: Config) -> (mode: FlowPolicyCompiler.Mode, policy: FlowPolicy) {
+        let input = FlowPolicyCompiler.Input(config: config, paused: false, killSwitchActive: false,
+                                             physicalInterface: nil, tunnelOwnerTeams: [])
+        return (input.mode, FlowPolicyCompiler.compile(input, generation: 0))
+    }
+
+    static func appRules(config: Config) -> Int {
+        AppRoutesEngine.directMatchers(compiled(config).policy).count
+    }
+
+    static func noAppsCause(config: Config) -> AppRoutesState.NoAppsCause? {
+        let c = compiled(config)
+        guard c.mode != .vpnOnly, AppRoutesEngine.directMatchers(c.policy).isEmpty else { return nil }
+        return AppRoutesEngine.noAppsCause(config: config, mode: c.mode)
+    }
 
     func setOn(_ on: Bool) {
         switch method {
         case .systemExtension:
-            FlowEngineManager.shared.setEnabled(on)
+            setExtensionEnabled(on)
         case .routes:
             manager.config.flowEngine = manager.config.flowEngine.switched(on)
             manager.saveConfig()
@@ -171,14 +230,30 @@ final class PerAppSwitch: ObservableObject {
             manager.saveConfig()
             // Saves enabled:true, forgets old failures and turns the extension on. Not where the
             // extension is unavailable: the switch stays off there (design L7).
-            if wasOn, PerAppRouting.switchEnabled(FlowEngineManager.shared.state) {
-                FlowEngineManager.shared.setEnabled(true)
+            if wasOn, extensionSwitchEnabled() {
+                setExtensionEnabled(true)
             }
         }
     }
 
-    func status() -> FlowEngineStatus { FlowEngineManager.shared.status() }
-    func routesStatus() -> AppRoutesStatus? { nil }
-    func learnedRoutes() -> [AppRouteEntry] { [] }
-    func routedCount(ruleID: String) -> Int { 0 }
+    /// The `status` and `engine.status` field, for the chosen method.
+    func status() -> FlowEngineStatus {
+        switch method {
+        case .routes:
+            return FlowEngineStatus(routes: manager.appRoutes.status, enabled: isOn, appRules: appRules,
+                                    extensionInstalled: FlowEngineManager.shared.mayBeInstalled)
+        case .systemExtension:
+            var s = FlowEngineManager.shared.status()
+            s.method = PerAppMethod.systemExtension.rawValue
+            s.appRules = appRules
+            return s
+        }
+    }
+
+    /// The Routes engine's counts under the Routes method; nil under the system extension.
+    func routesStatus() -> AppRoutesStatus? { method == .routes ? manager.appRoutes.status : nil }
+    func learnedRoutes() -> [AppRouteEntry] { manager.appRoutes.entries() }
+    func routedCount(ruleID: String) -> Int { manager.appRoutes.routedCount(ruleID: ruleID) }
+    /// Whether an Apps list entry or process rule has a process running now (Routes method only).
+    func isRunning(ruleID: String) -> Bool { method == .routes && manager.appRoutes.isRunning(ruleID: ruleID) }
 }
