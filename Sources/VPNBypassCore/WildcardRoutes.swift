@@ -18,6 +18,8 @@ enum WildcardPlanner {
         var physicalInterface: String?
         /// The DNS servers of the physical network, the ones Bypass and Direct names go to.
         var physicalDNS: [String]
+        /// The physical resolver choice, including the scoped loopback fallback.
+        var physicalUpstream: PhysicalUpstream = PhysicalUpstream(servers: [], local: false)
         var vpnGateway: String?
         var vpnInterface: String?
         /// The tunnel's own DNS servers, for VPN Only names.
@@ -31,6 +33,12 @@ enum WildcardPlanner {
         /// The running helper answers a Block wildcard (2.10.0 or later). An older one would read
         /// it as a wildcard without a gateway and refuse it, so the plan holds it back and says why.
         var blockSupported = true
+        var localUpstreamSupported = true
+    }
+
+    struct PhysicalUpstream: Equatable {
+        var servers: [String]
+        var local: Bool
     }
 
     /// The wildcards the current mode routes, as suffixes, first one first, each once. Whether
@@ -302,7 +310,13 @@ enum WildcardPlanner {
                 // The physical network's resolver, when it is known, answers the names an earlier
                 // rule claims; with none, those names get no answer and the rest are blocked.
                 let known = env.localGateway != nil && env.physicalInterface != nil
-                let servers = Array(env.physicalDNS.filter(isUsableUpstream).prefix(4))
+                // A local server an older helper can't ask leaves the excluded names unanswered,
+                // as before 6.7.0; the block itself still holds.
+                let physical = effectivePhysical(env)
+                let askable = !physical.local || env.localUpstreamSupported
+                let servers = askable ? Array(physical.servers.filter {
+                    physical.local ? isUsableLocalUpstream($0) : isUsableUpstream($0)
+                }.prefix(4)) : []
                 let withUpstream = known && !servers.isEmpty
                 // Names another resolver serves (Tailscale's MagicDNS, a VPN's split DNS) under a blocked
                 // suffix still go to it: the blackhole answers only what is ours to answer. A blackhole
@@ -312,7 +326,7 @@ enum WildcardPlanner {
                                         interface: withUpstream ? env.physicalInterface! : "",
                                         excluded: item.excluded,
                                         delegated: owners.owners(under: item.suffix, asking: []),
-                                        block: true)
+                                        block: true, localUpstream: withUpstream && physical.local)
                 guard WildcardSpec(dictionary: spec.dictionary) != nil else {
                     skipped[item.suffix] = "its gateway or interface is not one the helper accepts"
                     continue
@@ -321,11 +335,14 @@ enum WildcardPlanner {
                 continue
             }
             let gateway: String?, interface: String?, upstream: [String]
+            var localUpstream = false
             switch item.via {
             case .block:
                 continue
             case .physical:
-                (gateway, interface, upstream) = (env.localGateway, env.physicalInterface, env.physicalDNS)
+                let physical = effectivePhysical(env)
+                (gateway, interface, upstream) = (env.localGateway, env.physicalInterface, physical.servers)
+                localUpstream = physical.local
             case .vpn:
                 (gateway, interface, upstream) = (env.vpnGateway, env.vpnInterface, env.vpnDNS)
             case .pinned(let route):
@@ -337,14 +354,21 @@ enum WildcardPlanner {
                 skipped[item.suffix] = "its route is not up"
                 continue
             }
-            let servers = Array(upstream.filter(isUsableUpstream).prefix(4))
+            guard !localUpstream || env.localUpstreamSupported else {
+                skipped[item.suffix] = "\(interface)'s only DNS server is on this Mac; the helper needs an update to ask it"
+                continue
+            }
+            let servers = Array(upstream.filter { localUpstream ? isUsableLocalUpstream($0) : isUsableUpstream($0) }.prefix(4))
             guard !servers.isEmpty else {
-                skipped[item.suffix] = "no DNS server is known for \(interface)"
+                skipped[item.suffix] = item.via == .physical
+                    ? "no DNS server is known for \(interface), and Fallback DNS has no IPv4 server (DoH and DoT entries can't serve wildcards)"
+                    : "no DNS server is known for \(interface)"
                 continue
             }
             let spec = WildcardSpec(suffix: item.suffix, gateway: gateway, upstream: servers, interface: interface,
                                     intoTunnel: item.via != .physical, excluded: item.excluded,
-                                    delegated: owners.owners(under: item.suffix, asking: servers))
+                                    delegated: owners.owners(under: item.suffix, asking: servers),
+                                    localUpstream: localUpstream)
             // Same check the helper makes, so a spec it would refuse is never sent.
             guard WildcardSpec(dictionary: spec.dictionary) != nil else {
                 skipped[item.suffix] = "its gateway or interface is not one the helper accepts"
@@ -357,9 +381,30 @@ enum WildcardPlanner {
 
     /// The DNS servers around the VPN: what macOS has for the physical interface now, so a
     /// new network brings its own; `fallback` (Settings) when it has none we can ask.
-    static func physicalDNS(interface: String?, resolvers: [ScutilDNS.Resolver], fallback: [String]) -> [String] {
+    static func physicalUpstream(interface: String?, resolvers: [ScutilDNS.Resolver], fallback: [String]) -> PhysicalUpstream {
         let current = interface.map { ScutilDNS.nameservers(forInterface: $0, in: resolvers) }?.filter(isUsableUpstream) ?? []
-        return current.isEmpty ? fallback.filter(isUsableUpstream) : current
+        if !current.isEmpty { return PhysicalUpstream(servers: current, local: false) }
+        let configured = fallback.filter(isUsableUpstream)
+        if !configured.isEmpty { return PhysicalUpstream(servers: configured, local: false) }
+        guard let interface else { return PhysicalUpstream(servers: [], local: false) }
+        // Only the interface's own scoped resolver: never the unscoped one (that is the system
+        // stub, which would send the question straight back) and never the forwarder's port.
+        let local = resolvers.filter {
+            $0.scoped && $0.domain == nil && $0.interface == interface
+                && ($0.port == nil || $0.port == 53) && !$0.isWildcardForwarder
+        }.flatMap(\.nameservers).filter(isUsableLocalUpstream)
+        return PhysicalUpstream(servers: Array(local.prefix(4)), local: !local.isEmpty)
+    }
+
+    /// The physical choice the planner uses. A caller that set only `physicalDNS` (older code
+    /// paths and tests) gets those servers as plain ones.
+    static func effectivePhysical(_ env: Environment) -> PhysicalUpstream {
+        env.physicalUpstream.servers.isEmpty ? PhysicalUpstream(servers: env.physicalDNS, local: false) : env.physicalUpstream
+    }
+
+    static func physicalDNS(interface: String?, resolvers: [ScutilDNS.Resolver], fallback: [String]) -> [String] {
+        let choice = physicalUpstream(interface: interface, resolvers: resolvers, fallback: fallback)
+        return choice.local ? [] : choice.servers
     }
 
     /// A server the forwarder can ask over a socket bound to the wildcard's interface: IPv4,
@@ -369,6 +414,11 @@ enum WildcardPlanner {
     /// query goes nowhere, and every lookup under the wildcard hung (2026-12-12).
     static func isUsableUpstream(_ server: String) -> Bool {
         WildcardIPv4.parse(server) != nil && !server.hasPrefix("127.") && server != ProtectedDestinations.magicDNS
+    }
+
+    static func isUsableLocalUpstream(_ server: String) -> Bool {
+        guard let value = WildcardIPv4.parse(server) else { return false }
+        return value >> 24 == 127 && value != WildcardIPv4.parse("127.0.0.0")
     }
 
     /// The addresses no wildcard may learn, on top of the helper's fixed list: our gateways,

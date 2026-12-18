@@ -69,6 +69,7 @@ final class WildcardForwarder {
     /// older one installs nothing: the app has already stopped listening for its routes.
     private var generation: UInt64 = 0
     private var lastLimitLog: UInt64 = 0
+    private var localInFlight: [String: Int] = [:]
     private var leaseTimer: DispatchSourceTimer?
     private var udpListener: UDPListener?
     private var tcpFD: Int32 = -1
@@ -346,7 +347,7 @@ final class WildcardForwarder {
         }
         return WildcardLookup.reply(
             to: bytes, overTCP: overTCP, specs: index.specs, guard: safetyGuard, ttlCap: Self.ttlCap, index: index,
-            forward: { query, spec in Self.forward(bytes, query: query, spec: spec, overTCP: overTCP) },
+            forward: { query, spec in self.forward(bytes, query: query, spec: spec, overTCP: overTCP) },
             delegate: { query, owner in Self.forward(bytes, query: query, to: owner, overTCP: overTCP) },
             routed: { candidates, spec in
                 // Already ours, to this gateway: answered now, and reported so the app's
@@ -371,6 +372,28 @@ final class WildcardForwarder {
             },
             install: { ips, spec in self.installRoutes(ips, spec: spec, generation: generation) }
         )
+    }
+
+    /// A local resolver may forward a question back to the system stub. Keep that recursion
+    /// bounded and return SERVFAIL for the excess query so the client retries later.
+    private func forward(_ bytes: [UInt8], query: DNSWire.Message, spec: WildcardSpec, overTCP: Bool) -> [UInt8]? {
+        guard spec.localUpstream else { return Self.forward(bytes, query: query, spec: spec, overTCP: overTCP) }
+        let name = query.questions.first?.name ?? ""
+        let type = query.questions.first?.type ?? 0
+        let key = "\(name.lowercased()):\(type)"
+        let admitted = queue.sync { () -> Bool in
+            guard LocalUpstreamGate.admit(name: name, type: type, inFlight: localInFlight) else { return false }
+            localInFlight[key, default: 0] += 1
+            return true
+        }
+        guard admitted else { return nil }
+        defer {
+            queue.sync {
+                localInFlight[key, default: 1] -= 1
+                if localInFlight[key] == 0 { localInFlight.removeValue(forKey: key) }
+            }
+        }
+        return Self.forward(bytes, query: query, spec: spec, overTCP: overTCP)
     }
 
     /// One install handed to `routeQueue`. The lookup gives up on it after `routeWait`; if it
@@ -442,8 +465,9 @@ final class WildcardForwarder {
     /// over TCP or the UDP answer came back truncated.
     static func forward(_ bytes: [UInt8], query: DNSWire.Message, spec: WildcardSpec, overTCP: Bool) -> [UInt8]? {
         let index = if_nametoindex(spec.interface)
-        guard index != 0 else { return nil }
-        return exchange(bytes, query: query, servers: spec.upstream, port: 53, ifIndex: index, overTCP: overTCP)
+        guard spec.localUpstream || index != 0 else { return nil }
+        return exchange(bytes, query: query, servers: spec.upstream, port: 53,
+                        ifIndex: spec.localUpstream ? nil : index, overTCP: overTCP)
     }
 
     /// The answer of the resolver that serves the name: its servers, on its port, out of the

@@ -35,16 +35,7 @@ protocol AppRoutesHelper: AnyObject {
     func removeAppRoutes(_ ips: [String], gateway: String) async -> AppRoutesRemoveReply?
 }
 
-// Stubs until the XPC calls are wired: nothing is sent to the helper. `supportsAppRoutes` lives
-// in HelperManager.swift beside the other MethodSince checks.
+// The conformance is implemented by HelperManager beside the other XPC wrappers.
 extension HelperManager: AppRoutesHelper {
     var isReadyForAppRoutes: Bool { helperState.isReady }
-
-    func addAppRoutes(_ ips: [String], gateway: String, guard g: WildcardSafetyGuard) async -> AppRoutesInstallReply? {
-        nil
-    }
-
-    func removeAppRoutes(_ ips: [String], gateway: String) async -> AppRoutesRemoveReply? {
-        nil
-    }
 }

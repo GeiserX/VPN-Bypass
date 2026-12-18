@@ -692,16 +692,105 @@ class HelperTool: NSObject, HelperProtocol {
 
     // MARK: - Per-app routes (Routes method)
 
-    /// Stub until the guarded install lands: nothing is installed or refused.
-    func addAppRoutes(ips: [String], gateway: String, context: [String: String],
-                      withReply reply: @escaping ([String], [String: String]) -> Void) {
-        reply([], [:])
+    /// The complete unscoped table, including other programs' reject routes. The ordinary
+    /// batch index intentionally omits those, while the per-app guard must refuse them.
+    private func appRouteSnapshot() -> [String: RouteKernel.KernelRoute]? {
+        guard let table = RouteKernel.currentTable() else { return nil }
+        var result: [String: RouteKernel.KernelRoute] = [:]
+        for route in table where route.flags & RTF_UP != 0
+            && route.flags & RTF_WASCLONED == 0
+            && route.flags & RTF_IFSCOPE == 0 {
+            result[route.destinationString] = route
+        }
+        return result
     }
 
-    /// Stub until the guarded delete lands: every route is kept.
+    private func appRouteRefusal(_ refusal: WildcardSafetyGuard.Refusal) -> String {
+        switch refusal {
+        case .notPublic: return "notPublic"
+        case .protected: return "protected"
+        case .excludedHost: return "excludedHost"
+        case .insideExcludedRange, .connectedNetwork: return "insideExcludedRange"
+        }
+    }
+
+    private static func appRouteRefusals(_ ips: [String], reason: String) -> [String: String] {
+        ips.reduce(into: [:]) { $0[$1] = reason }
+    }
+
+    func addAppRoutes(ips: [String], gateway: String, context: [String: String],
+                      withReply reply: @escaping ([String], [String: String]) -> Void) {
+        guard ips.count <= 64, isValidGateway(gateway) else {
+            reply([], Self.appRouteRefusals(ips, reason: "invalid"))
+            return
+        }
+        let guardContext = WildcardSafetyGuard(dictionary: context)
+        Self.priorityLane.submit(on: Self.routeQueue) { [weak self] in
+            guard let self else { reply([], Self.appRouteRefusals(ips, reason: "failed")); return }
+            guard let snapshot = self.appRouteSnapshot() else {
+                reply([], Self.appRouteRefusals(ips, reason: "failed"))
+                return
+            }
+            var installed: [String] = []
+            var refused: [String: String] = [:]
+            var seen = Set<String>()
+            // Each address once: a repeat would read the stale snapshot, try a second
+            // RTM_ADD and come back EEXIST, refusing a route this call just installed.
+            for ip in ips where seen.insert(ip).inserted {
+                guard isValidIP(ip) else { refused[ip] = "invalid"; continue }
+                if let reason = guardContext.refusal(for: ip) {
+                    refused[ip] = self.appRouteRefusal(reason)
+                    continue
+                }
+                switch RouteKernel.appRouteInstallStep(current: snapshot[ip], gateway: gateway) {
+                case .alreadyInPlace:
+                    installed.append(ip)
+                case .refuse:
+                    refused[ip] = "routedOtherwise"
+                case .add:
+                    guard let spec = self.specFor(destination: ip, gateway: gateway, isNetwork: false) else {
+                        refused[ip] = "invalid"
+                        continue
+                    }
+                    let err = self.routeSocketPerform(type: RTM_ADD, spec: spec)
+                    if err == nil {
+                        installed.append(ip)
+                    } else {
+                        // EEXIST is intentionally a refusal. It must never become RTM_CHANGE.
+                        refused[ip] = err == EEXIST ? "routedOtherwise" : "failed"
+                    }
+                }
+            }
+            reply(installed, refused)
+        }
+    }
+
     func removeAppRoutes(ips: [String], gateway: String,
                          withReply reply: @escaping ([String], [String]) -> Void) {
-        reply([], ips)
+        guard ips.count <= 64, isValidGateway(gateway) else {
+            reply([], ips)
+            return
+        }
+        Self.priorityLane.submit(on: Self.routeQueue) { [weak self] in
+            guard let self, let snapshot = self.appRouteSnapshot() else { reply([], ips); return }
+            var removed: [String] = []
+            var kept: [String] = []
+            var seen = Set<String>()
+            for ip in ips where seen.insert(ip).inserted {
+                guard isValidIP(ip) else { kept.append(ip); continue }
+                guard let current = snapshot[ip] else {
+                    removed.append(ip)
+                    continue
+                }
+                guard RouteKernel.appRouteMayGo(current: current, gateway: gateway) else {
+                    kept.append(ip)
+                    continue
+                }
+                let result = self.deleteRoute(destination: ip)
+                result.success ? removed.append(ip) : kept.append(ip)
+            }
+            reply(removed, kept)
+        }
     }
 
     /// Writes one message for a default route scoped to `interfaceIndex`. Nil on success, else

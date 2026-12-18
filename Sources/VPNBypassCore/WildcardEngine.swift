@@ -52,6 +52,12 @@ final class WildcardEngine {
     }
 
     var isServing: Bool { !(servedSpecs ?? []).isEmpty }
+    var dnsFacts: WildcardDNSFacts {
+        WildcardDNSFacts(configured: WildcardPlanner.configured(manager.config).count,
+                         served: served.count,
+                         skipped: lastSkipped,
+                         usesLocalServer: served.contains(where: { $0.localUpstream }))
+    }
     /// The wildcards the helper's forwarder serves now, and the guard it was sent, so `vpnb why`
     /// can ask of a name what the forwarder asks.
     var served: [WildcardSpec] { servedSpecs ?? [] }
@@ -233,7 +239,8 @@ final class WildcardEngine {
 
     private func environment(config: Config, resolvers: [ScutilDNS.Resolver]) async -> WildcardPlanner.Environment {
         let physicalInterface = await manager.detectPhysicalInterface()
-        let physicalDNS = WildcardPlanner.physicalDNS(interface: physicalInterface, resolvers: resolvers, fallback: config.fallbackDNS)
+        let physicalUpstream = WildcardPlanner.physicalUpstream(interface: physicalInterface, resolvers: resolvers, fallback: config.fallbackDNS)
+        let physicalDNS = physicalUpstream.local ? [] : physicalUpstream.servers
         let vpnInterface = manager.vpnInterface
         var vpnDNS = vpnInterface.map { ScutilDNS.nameservers(forInterface: $0, in: resolvers) } ?? []
         if vpnDNS.isEmpty, let iface = vpnInterface {
@@ -249,13 +256,15 @@ final class WildcardEngine {
             localGateway: manager.localGateway,
             physicalInterface: physicalInterface,
             physicalDNS: physicalDNS,
+            physicalUpstream: physicalUpstream,
             vpnGateway: manager.vpnGateway,
             vpnInterface: vpnInterface,
             vpnDNS: vpnDNS,
             pinnedGateway: { manager.ifaceGateway(for: $0, links: links) },
             dnsForInterface: { ScutilDNS.nameservers(forInterface: $0, in: resolvers) },
             resolvers: resolvers,
-            blockSupported: HelperManager.shared.supportsBlockedNames
+            blockSupported: HelperManager.shared.supportsBlockedNames,
+            localUpstreamSupported: HelperManager.shared.supportsLocalUpstream
         )
     }
 

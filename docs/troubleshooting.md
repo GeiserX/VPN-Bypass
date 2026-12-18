@@ -64,6 +64,33 @@ If routes are applied but verification fails, the card says why:
 
 What it does and what it leaves to the routes: [How it works](how-it-works.md#per-app-routing). Turning it off in Settings > General (or `vpnb engine.off`) takes it out of the way completely and leaves the app as it is without it, so that is the first step whenever you suspect it.
 
+### Wildcard not routed: no DNS server is known
+
+Wildcards around the VPN use the physical interface's DNS server. If that interface has only a
+loopback resolver, VPN Bypass uses it when the helper is 2.12.0 or newer. DoH and DoT entries in
+Fallback DNS cannot serve a wildcard. If the status says the helper needs an update, update it in
+Settings > Status and try again.
+
+### A Bypass domain is routed but the site still uses the VPN
+
+Check `vpnb why <host>` and the route shown by `vpnb engine.routes`. A CDN name may resolve under a
+wildcard whose other addresses were skipped. Check whether `/etc/hosts` pins are off, whether the
+site uses IPv6, and whether Proxifier sends the app to a proxy rule. A kill switch can also block
+the direct path. Refresh routes after changing DNS or a proxy rule.
+
+### Per-app routing says no app is turned on
+
+The Apps list belongs to the current network profile. Turn on an app in Settings > General > Apps,
+then check the selected profile. In Custom mode, at least one rule for an app must use the Direct
+route. `engine.status` reports `emptyList`, `allOff`, or `noDirectRule`.
+
+### An app listed with Routes still uses the VPN
+
+The first connection to a new server stays in the VPN, and `engine.status` counts it as `via VPN`
+until the app reconnects. IPv6 and connections with no address keep their normal path. Apps run by
+another user cannot be inspected. A direct-path failure can also put a server back on the VPN for
+30 minutes. Use `vpnb engine.routes` to check the learned addresses and wait for a reconnect.
+
 ### A listed app still uses the VPN
 
 Settings > General > Per-app routing says why in its status line, and `vpnb engine.status` gives the same state as a code. The usual reasons:
