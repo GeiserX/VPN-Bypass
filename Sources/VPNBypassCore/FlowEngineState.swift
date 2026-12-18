@@ -263,6 +263,26 @@ public struct FlowEngineStatus: Codable, Equatable, Sendable {
     /// blocked or allowed at start, unapproved if a new proxy appears, unreadable if
     /// the store could not be checked. Omitted for a clear result or when switched off.
     public var coexistence: String? = nil
+    /// `PerAppMethod` raw value: "systemExtension" or "routes". Omitted by builds before 6.7.0.
+    public var method: String? = nil
+    /// The compiled Direct matchers (listed apps and process rules that skip the VPN).
+    public var appRules: Int? = nil
+    /// The extension may still be installed, though the Routes method does not use it.
+    public var extensionInstalled: Bool? = nil
+    /// The Routes method's counts; omitted under the system extension method.
+    public var routes: AppRoutesStatus? = nil
+
+    /// Per-app routing by the Routes method: `state` and `reason` are `AppRoutesState.code` and
+    /// `reasonCode`, which an older `vpnb` prints as they are.
+    public init(routes: AppRoutesStatus, enabled: Bool, appRules: Int, extensionInstalled: Bool) {
+        self.enabled = enabled
+        self.state = routes.state
+        self.reason = routes.reason
+        self.method = PerAppMethod.routes.rawValue
+        self.appRules = appRules
+        self.extensionInstalled = extensionInstalled
+        self.routes = routes
+    }
 
     public init(enabled: Bool, state: FlowEngineState, reply: FlowEngineReplySummary? = nil, appVersion: String? = nil,
                 removal: FlowEngineRemoval? = nil, retry: FlowEngineStartRetry? = nil, safetyNet: String? = nil,

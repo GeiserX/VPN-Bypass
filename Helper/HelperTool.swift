@@ -690,6 +690,20 @@ class HelperTool: NSObject, HelperProtocol {
         }
     }
 
+    // MARK: - Per-app routes (Routes method)
+
+    /// Stub until the guarded install lands: nothing is installed or refused.
+    func addAppRoutes(ips: [String], gateway: String, context: [String: String],
+                      withReply reply: @escaping ([String], [String: String]) -> Void) {
+        reply([], [:])
+    }
+
+    /// Stub until the guarded delete lands: every route is kept.
+    func removeAppRoutes(ips: [String], gateway: String,
+                         withReply reply: @escaping ([String], [String]) -> Void) {
+        reply([], ips)
+    }
+
     /// Writes one message for a default route scoped to `interfaceIndex`. Nil on success, else
     /// the errno. Call it on `routeQueue`; only `ScopedDefaultKeeper` does.
     func writeScopedDefault(type: Int32, interfaceIndex: UInt16, gateway: String) -> Int32? {

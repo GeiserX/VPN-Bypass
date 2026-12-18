@@ -509,6 +509,10 @@ final class HelperManager: ObservableObject {
         static let blockedNames = "2.10.0"
         /// The blocklist section of /etc/hosts (`setBlockedHosts`).
         static let blockedHosts = "2.11.0"
+        /// Per-app routing's Routes method: the guarded `addAppRoutes` / `removeAppRoutes`.
+        static let appRoutes = "2.12.0"
+        /// A wildcard around the VPN that asks a DNS server on this Mac (`WildcardSpec` "local").
+        static let localUpstream = "2.12.0"
         /// The oldest helper the app routes through while its update waits. Older ones lack
         /// the VPN Only blocks or the wildcards (a listed name would leave outside the tunnel)
         /// or the route batches (1.5.0), so the app waits for their update instead.
@@ -535,6 +539,10 @@ final class HelperManager: ObservableObject {
     /// The running helper answers a blackhole wildcard; an older one reads it as a wildcard with no
     /// gateway and refuses it. An unknown version counts as new enough, as for every method.
     var supportsBlockedNames: Bool { runningHelperSupports(MethodSince.blockedNames) }
+    /// The running helper has the guarded per-app route calls. There is no fallback for an older one.
+    var supportsAppRoutes: Bool { runningHelperSupports(MethodSince.appRoutes) }
+    /// The running helper serves a wildcard from a DNS server on this Mac; an older one drops such a spec.
+    var supportsLocalUpstream: Bool { runningHelperSupports(MethodSince.localUpstream) }
 
     // MARK: - XPC Connection
 

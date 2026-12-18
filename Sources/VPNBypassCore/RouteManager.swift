@@ -443,6 +443,9 @@ final class RouteManager: ObservableObject {
 
     /// The wildcard route ledger's file, beside the config (and redirected under tests with it).
     let wildcardLedgerURL: URL
+    /// The Routes method's ledger of per-app routes, beside the config (and redirected under tests
+    /// with it). Never exported and never in a profile.
+    let appRoutesLedgerURL: URL
     /// The entries the leading-dot migration rewrote that Status still lists, beside the config.
     /// Its own file, so an exported config never carries the note.
     let convertedEntriesURL: URL
@@ -455,6 +458,9 @@ final class RouteManager: ObservableObject {
     }
     /// Always-on wildcard domains (see WildcardEngine).
     private(set) lazy var wildcards = WildcardEngine(manager: self, ledgerURL: wildcardLedgerURL)
+    /// Per-app routing by the Routes method (see AppRoutesEngine).
+    private(set) lazy var appRoutes = AppRoutesEngine(manager: self, ledgerURL: appRoutesLedgerURL,
+                                                      helper: HelperManager.shared)
     
     /// Public accessor for UI to display detected DNS server
     var detectedDNSServerDisplay: String? {
@@ -532,6 +538,7 @@ final class RouteManager: ObservableObject {
         configURL = appDir.appendingPathComponent("config.json")
         dnsCacheURL = appDir.appendingPathComponent("dns-cache.json")
         wildcardLedgerURL = appDir.appendingPathComponent("wildcard-routes.json")
+        appRoutesLedgerURL = appDir.appendingPathComponent("app-routes.json")
         convertedEntriesURL = appDir.appendingPathComponent("converted-entries.json")
     }
     
