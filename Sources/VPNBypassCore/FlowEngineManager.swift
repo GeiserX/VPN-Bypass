@@ -462,7 +462,7 @@ final class FlowEngineManager: ObservableObject {
         }
         if let report = coexistence, !coexistenceReadFailed, blockedNamesLogged != report.activeNames {
             blockedNamesLogged = report.activeNames
-            log(.warning, "Per-app routing: start blocked, because another app's transparent proxy is active (\(report.activeNames)); two on one Mac can stall every connection. Until it starts, listed apps follow your domain, service and IP routes like every other app. Turn On Anyway starts it")
+            log(.warning, "Per-app routing: start blocked, because another app's transparent proxy is active (\(report.activeNames)); two on one Mac can stall every connection. Turn On Anyway starts it")
         }
         state = .blocked(.otherTransparentProxy)
         scheduleCoexistenceRetry(a)
@@ -968,6 +968,9 @@ final class FlowEngineManager: ObservableObject {
     // MARK: - Failures
 
     private func sessionChanged() {
+        // `shutdownUnconfirmed` reads the session, which is not published: Settings redraws
+        // when the guard's stop finishes.
+        if state == .blocked(.otherTransparentProxy) { objectWillChange.send() }
         guard wantsOn, established, !stoppingOnPurpose else { return }
         guard system.session == .disconnected || system.session == .none else { return }
         let a = attempt

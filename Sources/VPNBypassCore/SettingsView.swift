@@ -831,11 +831,22 @@ enum SettingsActivation: Equatable {
         !wasRegular && isActive ? .throughDock : .direct
     }
 
+    /// The app in front when the hand-back runs.
+    enum Frontmost: Equatable {
+        /// macOS names no frontmost app.
+        case none
+        /// An app, with its bundle identifier when it has one.
+        case app(id: String?)
+    }
+
     /// The hand-back takes activation back only from the Dock (or from itself): an app the user
-    /// picked in those 50 ms keeps the front.
-    static func mayTakeBack(frontmost: String?, own: String?) -> Bool {
-        guard let frontmost else { return true }
-        return frontmost == dockBundleID || frontmost == own
+    /// picked in those 50 ms keeps the front, one without a bundle identifier too. A Settings
+    /// request made during the hand-back activates regardless (`handBackInsists`).
+    static func mayTakeBack(frontmost: Frontmost, own: String?) -> Bool {
+        switch frontmost {
+        case .none: return true
+        case .app(let id): return id != nil && (id == dockBundleID || id == own)
+        }
     }
 }
 
@@ -846,6 +857,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     /// The activation that comes back from the Dock, while it is pending (`SettingsActivation`).
     private var handBack: DispatchWorkItem?
+    /// Settings was asked for again during the hand-back: it activates whoever is in front.
+    private var handBackInsists = false
     /// The open window's undo line, dropped when the window closes.
     private var settingsUndo: SettingsUndo?
 
@@ -886,6 +899,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         // A show() during the hand-back leaves it alone: activating now would keep the app
         // active, and the menu bar would stay with the previous app.
         if handBack != nil {
+            handBackInsists = true
             window.makeKeyAndOrderFront(nil)
             return
         }
@@ -901,15 +915,19 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             return
         }
         let work = DispatchWorkItem { [weak self, weak window] in
+            let insists = self?.handBackInsists ?? false
             self?.handBack = nil
+            self?.handBackInsists = false
+            let front = NSWorkspace.shared.frontmostApplication
             guard let window, self?.window === window,
-                  SettingsActivation.mayTakeBack(frontmost: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
-                                                 own: Bundle.main.bundleIdentifier)
+                  insists || SettingsActivation.mayTakeBack(frontmost: front.map { .app(id: $0.bundleIdentifier) } ?? .none,
+                                                            own: Bundle.main.bundleIdentifier)
             else { return }
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
         }
         handBack = work
+        handBackInsists = false
         DispatchQueue.main.asyncAfter(deadline: .now() + SettingsActivation.handBackDelay, execute: work)
     }
 
@@ -956,6 +974,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         handBack?.cancel()
         handBack = nil
+        handBackInsists = false
         window = nil
         settingsUndo?.clear()
         settingsUndo = nil

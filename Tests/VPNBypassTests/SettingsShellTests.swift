@@ -366,9 +366,11 @@ final class SettingsActivationTests: XCTestCase {
 
     func testTheHandBackLeavesAnAppTheUserPickedInFront() {
         let own = "com.geiserx.vpn-bypass"
-        XCTAssertTrue(SettingsActivation.mayTakeBack(frontmost: "com.apple.dock", own: own))
-        XCTAssertTrue(SettingsActivation.mayTakeBack(frontmost: own, own: own))
-        XCTAssertTrue(SettingsActivation.mayTakeBack(frontmost: nil, own: own))
-        XCTAssertFalse(SettingsActivation.mayTakeBack(frontmost: "com.apple.Safari", own: own))
+        XCTAssertTrue(SettingsActivation.mayTakeBack(frontmost: .app(id: "com.apple.dock"), own: own))
+        XCTAssertTrue(SettingsActivation.mayTakeBack(frontmost: .app(id: own), own: own))
+        XCTAssertTrue(SettingsActivation.mayTakeBack(frontmost: .none, own: own), "nothing in front: take it")
+        XCTAssertFalse(SettingsActivation.mayTakeBack(frontmost: .app(id: "com.apple.Safari"), own: own))
+        XCTAssertFalse(SettingsActivation.mayTakeBack(frontmost: .app(id: nil), own: own),
+                       "an app without a bundle identifier the user picked keeps the front")
     }
 }

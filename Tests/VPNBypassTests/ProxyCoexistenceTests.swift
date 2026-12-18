@@ -346,6 +346,10 @@ final class ProxyCoexistenceTests: XCTestCase {
         XCTAssertTrue(status.textLines.joined().contains("anyway=yes"), status.textLines.joined(separator: "\n"))
         XCTAssertTrue(status.textLines.joined().contains("Listed apps follow your domain, service and IP routes meanwhile"),
                       "status says what still works while the guard holds it (#297)")
+        let unconfirmed = FlowEngineStatus(enabled: true, state: .blocked(.otherTransparentProxy), shutdownUnconfirmed: true,
+                                           coexistence: .blocked, otherProxies: ["Proxifier"])
+        XCTAssertFalse(unconfirmed.textLines.joined().contains("Listed apps follow"),
+                       "while the old session may still run, nothing says where listed apps go")
         XCTAssertNil(FlowEngineStatus(enabled: true, state: .active, otherProxies: ["Proxifier"]).otherProxies,
                      "nothing is said while no other proxy is in the way")
     }
