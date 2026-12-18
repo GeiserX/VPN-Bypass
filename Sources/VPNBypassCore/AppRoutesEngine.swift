@@ -1,49 +1,997 @@
 // AppRoutesEngine.swift
 // Per-app routing by the Routes method: learns the servers the listed apps connect to from their
 // sockets and routes each one around the VPN with a guarded host route through the helper.
-// Design: docs/design/PER-APP-ROUTES-METHOD.md, sections B, C and E.
+// Design: docs/design/PER-APP-ROUTES-METHOD.md, sections B, C and E (L1, L2, L4, L5, L10 bind).
 //
-// For now a stub with the final signatures: it stays off, starts no timer and installs nothing.
+// A per-app route is an ordinary `ActiveRoute` whose source is "app:" and the rule's UUID
+// (`AppRouteSource`), through the local gateway. Every apply path leaves it alone
+// (`RouteManager.isLearnedRoute`); quit and Remove All Routes take it with the rest.
+//
+// What keeps it from leaking beyond the listed apps:
+// - only the sockets of processes whose first matcher is Direct, never a declined team or our own;
+// - the guard: public addresses only, never a gateway, a DNS server, a VPN Only range, a Custom
+//   rule's non-Direct address or an address routed into a tunnel (`AppRoutesGuard`), checked here
+//   and again in the helper, which also refuses any other program's host route;
+// - an address already routed for anything else is never touched;
+// - the learn limiter and an engine-wide cap;
+// - expiry 10 minutes after the last use by a listed app with no open connection, 60 minutes at most;
+// - teardown at once on switch off, method change, VPN down, gateway change, kill switch, VPN Only,
+//   Pause and Remove All Routes. Every change of that kind bumps `engineEpoch`, and an add that
+//   was in flight across one is taken out again as soon as it answers.
+//
+// Bookkeeping runs on the main actor; the libproc scans run off it and return value types.
 
+import AppKit
+import Combine
 import Foundation
+import VPNBypassPolicy
 
 @MainActor
 final class AppRoutesEngine: ObservableObject {
+    static let scanInterval: TimeInterval = 5
+    static let socketInterval: TimeInterval = 1
+    static let maintenanceInterval: TimeInterval = 60
+    /// No listed-app socket for this long and no established TCP connection from anyone: it goes.
+    static let idleTTL: TimeInterval = 600
+    /// No listed app used it for this long: it goes, whatever else is connected.
+    static let unownedCap: TimeInterval = 3600
+    static let directFailWindow: TimeInterval = 20
+    static let directFailMinTicks = 3
+    static let backoff: TimeInterval = 1800
+    /// Live per-app routes, all rules together.
+    static let maxRoutes = 1024
+    /// The helper's limit per call.
+    static let maxPerCall = 64
+    static let ledgerSaveDelay: TimeInterval = 2
+    static let teardownRetryDelay: TimeInterval = 5
+    /// Refused addresses remembered per reason, for the counts.
+    static let maxRefusedRemembered = 4096
+
     @Published private(set) var state: AppRoutesState = .off
     @Published private(set) var status = AppRoutesStatus(state: AppRoutesState.off.code, addresses: 0, runningApps: 0)
 
     private unowned let manager: RouteManager
     private let ledgerURL: URL
-    private let helper: AppRoutesHelper
+    /// The privileged helper's guarded calls; a fake in tests.
+    var helper: AppRoutesHelper
+    /// Rule id (an Apps list entry's or a process rule's UUID) -> address -> last use by that rule.
+    private(set) var ledger: WildcardLedger
+
+    // MARK: Seams (tests hand in their own)
+
+    /// Every process but ours.
+    var scan: () async -> [AppSocketSweep.ProcessRow]
+    /// The connections of these pids, classified against the physical interface's addresses.
+    var sockets: ([pid_t], Set<UInt32>) async -> (rows: [AppSocketSweep.Connection], unreadable: Set<pid_t>)
+    var physicalAddresses: (String?) async -> Set<UInt32>
+    var identity: (String) async -> AppProcessIdentities.Identity
+    /// Addresses with an ESTABLISHED TCP connection from anyone (netstat); nil when it failed.
+    var openPeers: () async -> Set<String>?
+    var kernelTable: () -> [RouteKernel.KernelRoute]? = RouteKernel.currentTable
+    var now: () -> Date = Date.init
+    var resolvers: () async -> [ScutilDNS.Resolver]
+    var policyInput: () async -> FlowPolicyCompiler.Input
+    var ownUID: uid_t = getuid()
+    /// Off in tests: the passes are driven by hand.
+    var timersEnabled = true
+
+    // MARK: State
+
+    /// True from launch, and from every Remove All Routes, until the next apply commits.
+    private(set) var suspended = true
+    /// Bumped on every teardown, every move away from `active`, a gateway change, a rule dropped
+    /// and a new guard (design L2). An add captures it before its await.
+    private(set) var engineEpoch: UInt64 = 0
+    /// The ledger of the previous run was adopted or cleaned up (once, at the first apply).
+    private(set) var launchLedgerHandled = false
+    /// The policy of the last pass.
+    private(set) var policy: FlowPolicy?
+    private(set) var safetyGuard = WildcardSafetyGuard()
+    private var physicalAddrs: Set<UInt32> = []
+    private var limiter = WildcardLearnLimiter()
+
+    struct Match: Equatable {
+        var ruleID: String
+        var uid: uid_t
+    }
+    /// The running processes whose first matcher is Direct, by pid.
+    private(set) var matched: [pid_t: Match] = [:]
+    private var socketUnreadablePIDs: Set<pid_t> = []
+
+    private struct Watch {
+        var installedAt: Date
+        var synSentTicks = 0
+        var established = false
+    }
+    /// Addresses in their first `directFailWindow` after install.
+    private var directWatch: [String: Watch] = [:]
+    private var backoffUntil: [String: Date] = [:]
+    private var firstSeen: [String: Date] = [:]
+    private var refusedIPs: [String: Set<String>] = [:]
+    private var lastLearnedAt: Date?
+
+    private struct SocketCounts: Equatable {
+        var ipv6 = 0
+        var unaddressed = 0
+        var viaVPN = 0
+    }
+    private var socketCounts: [String: SocketCounts] = [:]
+
+    private var scanTimer: Timer?
+    private var socketTimer: Timer?
+    private var maintenanceTimer: Timer?
+    private var ledgerSaveTask: Task<Void, Never>?
+    private var retryTask: Task<Void, Never>?
+    private var syncTask: Task<Void, Never>?
+    private var syncAgain = false
+    private var scanning = false
+    private var ticking = false
+    private var maintaining = false
+    private var ledgerDirty = false
+    private var subscriptions: Set<AnyCancellable> = []
+    private var started = false
 
     init(manager: RouteManager, ledgerURL: URL, helper: AppRoutesHelper) {
         self.manager = manager
         self.ledgerURL = ledgerURL
         self.helper = helper
+        ledger = WildcardLedger.load(from: ledgerURL)
+        let scanner = ProcessScanner()
+        scan = { await Task.detached(priority: .utility) { scanner.scan() }.value }
+        sockets = { pids, addrs in
+            await Task.detached(priority: .utility) { AppSocketSweep.connections(of: pids, physicalAddrs: addrs) }.value
+        }
+        physicalAddresses = { iface in
+            await Task.detached(priority: .utility) { AppSocketSweep.physicalAddresses(interface: iface) }.value
+        }
+        identity = { path in await AppProcessIdentities.shared.identity(path: path) }
+        openPeers = { [unowned manager] in
+            guard let netstat = await manager.runProcessAsync("/usr/sbin/netstat", arguments: ["-an", "-p", "tcp"], timeout: 5),
+                  netstat.exitCode == 0 else { return nil }
+            return OpenTCPPeers.parse(netstat.output)
+        }
+        resolvers = { [unowned manager] in
+            ScutilDNS.parse(await manager.runProcessAsync("/usr/sbin/scutil", arguments: ["--dns"], timeout: 3)?.output ?? "")
+        }
+        policyInput = { [unowned manager] in await manager.flowPolicyInput() }
     }
 
-    /// At launch, after the config is loaded: follows the switch and every input of the policy.
-    func start(observing rm: RouteManager) {}
+    // MARK: - Triggers
 
-    /// Runs `sync()` soon, once for a burst of calls.
-    func requestSync() {}
+    /// At launch, after the config is loaded: follows the switch and every input of the policy.
+    func start(observing rm: RouteManager) {
+        guard !started else { return }
+        started = true
+        let changes: [AnyPublisher<Void, Never>] = [
+            rm.$config.map { _ in () }.eraseToAnyPublisher(),
+            rm.$pauseState.map { _ in () }.eraseToAnyPublisher(),
+            rm.$vpnKillSwitch.map { _ in () }.eraseToAnyPublisher(),
+            rm.$localGateway.map { _ in () }.eraseToAnyPublisher(),
+            rm.$vpnInterface.map { _ in () }.eraseToAnyPublisher(),
+            rm.$isVPNConnected.map { _ in () }.eraseToAnyPublisher(),
+            // The reconnect settle gate (design L5).
+            rm.$pendingReconnectApply.map { _ in () }.eraseToAnyPublisher(),
+        ]
+        Publishers.MergeMany(changes)
+            .debounce(for: .milliseconds(300), scheduler: DispatchQueue.main)
+            .sink { [weak self] in self?.requestSync() }
+            .store(in: &subscriptions)
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            center.publisher(for: name)
+                .sink { [weak self] _ in
+                    Task { @MainActor in self?.scanSoon() }
+                }
+                .store(in: &subscriptions)
+        }
+        requestSync()
+    }
+
+    /// Runs `sync()` soon, once for a burst of calls. Passes never overlap.
+    func requestSync() {
+        guard syncTask == nil else {
+            syncAgain = true
+            return
+        }
+        syncTask = Task { [weak self] in
+            guard let self else { return }
+            repeat {
+                self.syncAgain = false
+                await self.sync()
+            } while self.syncAgain && !self.manager.isShuttingDown
+            self.syncTask = nil
+        }
+    }
 
     /// An apply committed: the routes are live again.
-    func routesApplied() {}
+    func routesApplied() {
+        // Paused, nothing applies; a commit that raced the pause must not start learning.
+        guard !manager.isPaused else { return }
+        suspended = false
+        requestSync()
+    }
 
-    /// Remove All Routes, Pause, a mode or profile switch took the routes: wait for the next apply.
-    func routesCleared() async {}
+    /// Remove All Routes, Pause, a mode or profile switch or quit took the routes (the `app:`
+    /// entries with them): wait for the next apply.
+    func routesCleared() async {
+        suspended = true
+        leaveActive()
+        if launchLedgerHandled { forgetLedgerEntriesNotHeld(saveNow: true) }
+        requestSync()
+    }
 
     /// The helper restarted or updated itself: read what it supports again and sync.
-    func helperRestarted() {}
+    func helperRestarted() {
+        requestSync()
+    }
 
     /// The ledger addresses the startup sweep keeps: those of a Direct matcher, seen within the
     /// unowned cap. Empty unless the Routes method is on.
-    func ledgerDestinations(config: Config) -> [String] { [] }
+    func ledgerDestinations(config: Config) -> [String] {
+        guard config.flowEngine.wantsRoutes else { return [] }
+        let input = FlowPolicyCompiler.Input(config: config, paused: false, killSwitchActive: false,
+                                             physicalInterface: nil, tunnelOwnerTeams: [])
+        let direct = Set(Self.directMatchers(FlowPolicyCompiler.compile(input, generation: 0)).map(\.ruleID))
+        let now = now()
+        var result = Set<String>()
+        for (rule, ips) in ledger.seen where direct.contains(rule) {
+            for (ip, seen) in ips where now.timeIntervalSince(seen) <= Self.unownedCap { result.insert(ip) }
+        }
+        return result.sorted()
+    }
 
     /// The learned routes, for `vpnb engine.routes`.
-    func entries() -> [AppRouteEntry] { [] }
+    func entries() -> [AppRouteEntry] {
+        manager.activeRoutes.compactMap { route -> AppRouteEntry? in
+            guard let rule = AppRouteSource.ruleID(of: route.source) else { return nil }
+            let last = ledger.seen[rule]?[route.destination] ?? route.timestamp
+            return AppRouteEntry(address: route.destination, ruleId: rule, gateway: route.gateway,
+                                 firstSeen: firstSeen[Self.key(rule, route.destination)] ?? route.timestamp,
+                                 lastSeen: last, expiresAt: last.addingTimeInterval(Self.idleTTL))
+        }.sorted { ($0.address, $0.ruleId) < ($1.address, $1.ruleId) }
+    }
 
     /// Addresses routed around the VPN for one Apps list entry or process rule.
-    func routedCount(ruleID: String) -> Int { 0 }
+    func routedCount(ruleID: String) -> Int {
+        let source = AppRouteSource.source(for: ruleID)
+        return Set(manager.activeRoutes.filter { $0.source == source }.map(\.destination)).count
+    }
+
+    /// Whether a process rule or Apps list entry has a matched process running now.
+    func isRunning(ruleID: String) -> Bool { matched.values.contains { $0.ruleID == ruleID } }
+
+    // MARK: - Passes for tests
+
+    func syncForTests() async { await sync() }
+    func scanForTests() async { await scanProcesses() }
+    func tickForTests() async { await socketTick() }
+    func maintenanceForTests() async { await maintenance() }
+    func saveLedgerForTests() { saveLedger() }
+    var heldForTests: [RouteManager.ActiveRoute] { heldRoutes() }
+
+    // MARK: - The state machine (design E.2)
+
+    private func sync() async {
+        guard !manager.isShuttingDown else { return }
+        let config = manager.config
+        guard config.flowEngine.wantsRoutes else {
+            await stand(.off)
+            return
+        }
+        guard helper.isReadyForAppRoutes, helper.supportsAppRoutes else {
+            // Nothing can be added or removed without it. What is held stays tracked, so quit and
+            // the next pass still take it out; there is never a fallback to addRoutesBatch.
+            leaveActive()
+            setState(.waitingForHelper)
+            return
+        }
+        let input = await policyInput()
+        guard !manager.isShuttingDown, manager.config.flowEngine.wantsRoutes else { return }
+        let compiled = FlowPolicyCompiler.compile(input, generation: 0)
+        policy = compiled
+
+        if input.paused { return await stand(.paused(.pause)) }
+        if input.killSwitchActive { return await stand(.paused(.killSwitch)) }
+        if input.mode == .vpnOnly { return await stand(.paused(.vpnOnly)) }
+        if !manager.isVPNConnected { return await stand(.waitingForVPN) }
+        guard let gateway = manager.localGateway, !gateway.isEmpty else { return await stand(.noNetwork) }
+        if suspended || manager.pendingReconnectApply != nil { return await stand(.waitingForRoutes) }
+
+        // The router changed: what is held points at the old one. Take it out through the old
+        // gateway (ESRCH counts as removed) and learn again through the new one.
+        if heldRoutes().contains(where: { $0.gateway != gateway }) {
+            manager.log(.info, "Per-app routing (Routes): the local gateway changed, so its routes are taken out and learned again")
+            await teardown()
+        }
+
+        let direct = Self.directMatchers(compiled)
+        guard !direct.isEmpty else {
+            await stand(.noApps(Self.noAppsCause(config: config, mode: input.mode)))
+            return
+        }
+
+        // Rules that are no longer Direct (an app removed or turned off, a Custom change, another
+        // profile): their routes go now.
+        let directIDs = Set(direct.map(\.ruleID))
+        let dropped = heldRoutes().filter { !directIDs.contains(AppRouteSource.ruleID(of: $0.source) ?? "") }
+        if !dropped.isEmpty {
+            engineEpoch &+= 1
+            await removeEntries(dropped)
+        }
+        if ledger.keep(only: directIDs.union(launchLedgerHandled ? [] : Set(ledger.seen.keys))) { ledgerDirty = true }
+        limiter.keep(only: Set(directIDs.map { AppRouteSource.source(for: $0) }))
+        matched = matched.filter { directIDs.contains($0.value.ruleID) }
+
+        // The guard, rebuilt on each pass: an address it now refuses goes now.
+        let resolvers = await resolvers()
+        physicalAddrs = await physicalAddresses(input.physicalInterface)
+        guard !manager.isShuttingDown else { return }
+        let rebuilt = AppRoutesGuard.safetyGuard(config: manager.config, localGateway: manager.localGateway,
+                                                 vpnGateway: manager.vpnGateway, detectedDNS: manager.detectedDNSServerDisplay,
+                                                 resolvers: resolvers,
+                                                 activeRoutes: manager.activeRoutes + manager.ruleBlocks + manager.blockedRoutes)
+        if rebuilt != safetyGuard {
+            safetyGuard = rebuilt
+            engineEpoch &+= 1
+        }
+        let refused = heldRoutes().filter { safetyGuard.refusal(for: $0.destination) != nil }
+        if !refused.isEmpty {
+            manager.log(.info, "Per-app routing (Routes): \(Set(refused.map(\.destination)).count) route(s) taken out, the guard refuses them now")
+            await removeEntries(refused)
+        }
+
+        // A pass that waited may find another state now; the next pass decides.
+        guard manager.localGateway == gateway, manager.isVPNConnected, !manager.isPaused, !suspended else {
+            requestSync()
+            return
+        }
+        handleLaunchLedgerIfNeeded(wanted: directIDs, gateway: gateway)
+        setState(.active)
+        startTimers()
+        publishStatus()
+        scanSoon()
+    }
+
+    /// Any state but `active`: nothing is held (except while the helper is away).
+    private func stand(_ next: AppRoutesState) async {
+        leaveActive()
+        setState(next)
+        await teardown()
+        // Routes off, rule gone, VPN down: the previous run's leftovers are cleaned up all the same.
+        if !suspended { handleLaunchLedgerIfNeeded(wanted: [], gateway: nil) }
+        publishStatus()
+    }
+
+    private func setState(_ next: AppRoutesState) {
+        if state == .active && next != .active { leaveActive() }
+        if state != next {
+            manager.log(.info, "Per-app routing (Routes): \(next.code)\(next.reasonCode.map { " (\($0))" } ?? "")")
+            state = next
+        }
+    }
+
+    /// Stops learning: timers off, the running set forgotten, and every add in flight made stale.
+    private func leaveActive() {
+        engineEpoch &+= 1
+        stopTimers()
+        matched = [:]
+        socketUnreadablePIDs = []
+        socketCounts = [:]
+        directWatch = [:]
+    }
+
+    static func directMatchers(_ policy: FlowPolicy) -> [AppMatcher] {
+        policy.matchers.filter { if case .direct = $0.egress { return true }; return false }
+    }
+
+    static func noAppsCause(config: Config, mode: FlowPolicyCompiler.Mode) -> AppRoutesState.NoAppsCause {
+        if mode == .custom { return .noDirectRule }
+        return config.bypassApps.isEmpty ? .emptyList : .allOff
+    }
+
+    // MARK: - Teardown and removal
+
+    private func heldRoutes() -> [RouteManager.ActiveRoute] {
+        manager.activeRoutes.filter { AppRouteSource.isAppRoute($0.source) }
+    }
+
+    /// Takes every per-app route out through the guarded delete. Needs no route-operation lock
+    /// (design L2): it touches only `app:` entries, and an address another entry holds stays in the
+    /// kernel. A removal that fails keeps its entry and is tried again shortly.
+    private func teardown() async {
+        engineEpoch &+= 1
+        directWatch = [:]
+        let held = heldRoutes()
+        if !held.isEmpty {
+            let failed = await removeEntries(held)
+            if !failed.isEmpty { scheduleRetry() }
+            manager.log(.info, "Per-app routing (Routes): \(Set(held.map(\.destination)).count - failed.count) route(s) removed"
+                        + (failed.isEmpty ? "" : ", \(failed.count) kept until the helper can remove them"))
+        }
+        if launchLedgerHandled { forgetLedgerEntriesNotHeld(saveNow: true) }
+    }
+
+    private func scheduleRetry() {
+        guard retryTask == nil else { return }
+        retryTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(Self.teardownRetryDelay * 1_000_000_000))
+            guard let self, !Task.isCancelled else { return }
+            self.retryTask = nil
+            self.requestSync()
+        }
+    }
+
+    /// Removes these entries: their kernel route through the guarded delete unless another entry
+    /// (listed, wildcard, another app rule) or an in-flight listed add still needs the address,
+    /// then the entries themselves. Returns the addresses whose removal failed; their entries stay.
+    @discardableResult
+    private func removeEntries(_ doomed: [RouteManager.ActiveRoute]) async -> Set<String> {
+        guard !doomed.isEmpty else { return [] }
+        let doomedIDs = Set(doomed.map(\.id))
+        let stillNeeded = Set(manager.activeRoutes.filter { !doomedIDs.contains($0.id) }.map(\.destination))
+            .union(manager.pendingKernelAdds)
+        var failed: Set<String> = []
+        let byGateway = Dictionary(grouping: doomed.filter { !stillNeeded.contains($0.destination) }, by: \.gateway)
+        for (gateway, routes) in byGateway.sorted(by: { $0.key < $1.key }) {
+            let ips = Array(Set(routes.map(\.destination))).sorted()
+            for start in stride(from: 0, to: ips.count, by: Self.maxPerCall) {
+                let chunk = Array(ips[start..<min(start + Self.maxPerCall, ips.count)])
+                guard let reply = await helper.removeAppRoutes(chunk, gateway: gateway) else {
+                    failed.formUnion(chunk)
+                    continue
+                }
+                failed.formUnion(stillOurs(reply.kept, gateway: gateway))
+            }
+        }
+        let gone = doomed.filter { !failed.contains($0.destination) }
+        let goneIDs = Set(gone.map(\.id))
+        manager.activeRoutes.removeAll { goneIDs.contains($0.id) }
+        for route in gone {
+            guard let rule = AppRouteSource.ruleID(of: route.source) else { continue }
+            ledger.remove(route.destination, suffix: rule)
+            firstSeen[Self.key(rule, route.destination)] = nil
+        }
+        let heldNow = Set(heldRoutes().map(\.destination))
+        for route in gone where !heldNow.contains(route.destination) { directWatch[route.destination] = nil }
+        if !gone.isEmpty { ledgerDirty = true }
+        return failed
+    }
+
+    /// Of the addresses the helper kept, those still our host route through `gateway`: the delete
+    /// failed. The rest are not ours (any more), so their entries go without a delete. Unknown
+    /// when the table cannot be read: all of them count as failed and are tried again.
+    private func stillOurs(_ kept: [String], gateway: String) -> Set<String> {
+        guard !kept.isEmpty else { return [] }
+        guard let table = kernelTable() else { return Set(kept) }
+        let ours = Self.ourHostRoutes(table)
+        return Set(kept.filter { ours[$0].map { Self.gatewayString($0) == gateway } ?? false })
+    }
+
+    /// Our host routes, not blocks, by address.
+    static func ourHostRoutes(_ table: [RouteKernel.KernelRoute]) -> [String: RouteKernel.KernelRoute] {
+        Dictionary(table.filter { $0.isOurs && $0.isHost && !$0.isOurBlock }.map { ($0.destinationString, $0) },
+                   uniquingKeysWith: { first, _ in first })
+    }
+
+    static func gatewayString(_ route: RouteKernel.KernelRoute) -> String? {
+        route.gatewayAddress.map(WildcardIPv4.dotted)
+    }
+
+    /// Addresses an add installed that nothing may keep: removed at once through the guarded
+    /// delete (design L2), unless another entry or an in-flight listed add holds them. One the
+    /// helper did not answer for stays in `pendingAppKernelAdds` for the next sweep.
+    private func removeStrays(_ ips: [String], gateway: String) async {
+        let held = Set(manager.activeRoutes.map(\.destination)).union(manager.pendingKernelAdds)
+        for ip in ips where held.contains(ip) && manager.pendingAppKernelAdds[ip] == gateway {
+            manager.pendingAppKernelAdds[ip] = nil
+        }
+        let strays = Array(Set(ips).subtracting(held)).sorted()
+        guard !strays.isEmpty else { return }
+        for start in stride(from: 0, to: strays.count, by: Self.maxPerCall) {
+            let chunk = Array(strays[start..<min(start + Self.maxPerCall, strays.count)])
+            guard let reply = await helper.removeAppRoutes(chunk, gateway: gateway) else { continue }
+            let failed = stillOurs(reply.kept, gateway: gateway)
+            for ip in chunk where !failed.contains(ip) && manager.pendingAppKernelAdds[ip] == gateway {
+                manager.pendingAppKernelAdds[ip] = nil
+            }
+        }
+        manager.log(.info, "Per-app routing (Routes): \(strays.count) route(s) added while it stopped were taken out again")
+    }
+
+    // MARK: - Launch: adopt or clean up the previous run's routes (design C.4)
+
+    /// Once, at the first pass after an apply committed. A ledger address still in the kernel as
+    /// our host route through the current gateway, for a rule still Direct, seen within the
+    /// unowned cap and allowed by the guard, is tracked again. Any other one is removed through
+    /// the guarded delete when nothing else holds it, and forgotten.
+    private func handleLaunchLedgerIfNeeded(wanted: Set<String>, gateway: String?) {
+        guard !launchLedgerHandled, !suspended else { return }
+        guard !ledger.seen.isEmpty else {
+            launchLedgerHandled = true
+            return
+        }
+        // A failed read leaves the flag down, so the next pass tries again.
+        guard let table = kernelTable() else { return }
+        launchLedgerHandled = true
+        let ours = Self.ourHostRoutes(table)
+        let now = now()
+        var adopted = 0
+        var cleanup: [String: Set<String>] = [:]
+        for (rule, ips) in ledger.seen {
+            let source = AppRouteSource.source(for: rule)
+            for (ip, seen) in ips {
+                guard let kernel = ours[ip], let kernelGateway = Self.gatewayString(kernel) else {
+                    ledger.remove(ip, suffix: rule)
+                    continue
+                }
+                if wanted.contains(rule), kernelGateway == gateway, now.timeIntervalSince(seen) <= Self.unownedCap,
+                   safetyGuard.refusal(for: ip) == nil {
+                    if !manager.activeRoutes.contains(where: { $0.destination == ip && $0.source == source }) {
+                        manager.activeRoutes.append(RouteManager.ActiveRoute(destination: ip, gateway: kernelGateway,
+                                                                             source: source, timestamp: seen))
+                        firstSeen[Self.key(rule, ip)] = seen
+                        adopted += 1
+                    }
+                    continue
+                }
+                ledger.remove(ip, suffix: rule)
+                cleanup[kernelGateway, default: []].insert(ip)
+            }
+        }
+        ledgerDirty = true
+        // After the apply commit: a listed route at the same address is in activeRoutes and stays.
+        let held = Set(manager.activeRoutes.map(\.destination)).union(manager.pendingKernelAdds)
+        let toRemove = cleanup.mapValues { $0.subtracting(held) }.filter { !$0.value.isEmpty }
+        if adopted > 0 { manager.log(.info, "Per-app routing (Routes): \(adopted) route(s) from the last run tracked again") }
+        saveLedger()
+        guard !toRemove.isEmpty else { return }
+        let helper = self.helper
+        let manager = self.manager
+        Task { @MainActor in
+            var removed = 0
+            for (gateway, ips) in toRemove.sorted(by: { $0.key < $1.key }) {
+                let list = ips.sorted()
+                for start in stride(from: 0, to: list.count, by: Self.maxPerCall) {
+                    let chunk = Array(list[start..<min(start + Self.maxPerCall, list.count)])
+                    // Held again meanwhile (a listed route at the same address): stays.
+                    let free = chunk.filter { ip in !manager.activeRoutes.contains { $0.destination == ip } }
+                    guard !free.isEmpty else { continue }
+                    removed += await helper.removeAppRoutes(free, gateway: gateway)?.removed.count ?? 0
+                }
+            }
+            manager.log(.info, "Per-app routing (Routes): \(removed) route(s) left by the last run removed")
+        }
+    }
+
+    private func forgetLedgerEntriesNotHeld(saveNow: Bool) {
+        var held: [String: Set<String>] = [:]
+        for route in heldRoutes() {
+            if let rule = AppRouteSource.ruleID(of: route.source) { held[rule, default: []].insert(route.destination) }
+        }
+        var changed = false
+        for (rule, ips) in ledger.seen {
+            for ip in ips.keys where !(held[rule]?.contains(ip) ?? false) {
+                ledger.remove(ip, suffix: rule)
+                changed = true
+            }
+        }
+        if changed { ledgerDirty = true }
+        if saveNow && ledgerDirty { saveLedger() }
+    }
+
+    // MARK: - Timers
+
+    private func startTimers() {
+        guard timersEnabled else { return }
+        if scanTimer == nil {
+            scanTimer = Timer.scheduledInCommonModes(withTimeInterval: Self.scanInterval, repeats: true) { [weak self] _ in
+                Task { @MainActor in await self?.scanProcesses() }
+            }
+        }
+        if maintenanceTimer == nil {
+            maintenanceTimer = Timer.scheduledInCommonModes(withTimeInterval: Self.maintenanceInterval, repeats: true) { [weak self] _ in
+                Task { @MainActor in await self?.maintenance() }
+            }
+        }
+        updateSocketTimer()
+    }
+
+    /// The 1 s socket tick runs only while active with a matched process of ours running.
+    private func updateSocketTimer() {
+        let wanted = timersEnabled && state == .active && matched.values.contains { $0.uid == ownUID }
+        if wanted, socketTimer == nil {
+            let timer = Timer(timeInterval: Self.socketInterval, repeats: true) { [weak self] _ in
+                Task { @MainActor in await self?.socketTick() }
+            }
+            timer.tolerance = 0.2
+            RunLoop.main.add(timer, forMode: .common)
+            socketTimer = timer
+        } else if !wanted, let timer = socketTimer {
+            timer.invalidate()
+            socketTimer = nil
+        }
+    }
+
+    private func stopTimers() {
+        scanTimer?.invalidate()
+        scanTimer = nil
+        socketTimer?.invalidate()
+        socketTimer = nil
+        maintenanceTimer?.invalidate()
+        maintenanceTimer = nil
+    }
+
+    private func scanSoon() {
+        guard state == .active else { return }
+        Task { [weak self] in await self?.scanProcesses() }
+    }
+
+    // MARK: - Process scan (5 s, and on app launch / quit)
+
+    private func scanProcesses() async {
+        guard state == .active, !scanning, let policy else { return }
+        scanning = true
+        defer { scanning = false }
+        let epoch = engineEpoch
+        let rows = await scan()
+        guard epoch == engineEpoch, state == .active else { return }
+        var next: [pid_t: Match] = [:]
+        var byPath: [String: AppProcessIdentities.Identity] = [:]
+        for row in rows {
+            let id: AppProcessIdentities.Identity
+            if let hit = byPath[row.path] {
+                id = hit
+            } else {
+                id = await identity(row.path)
+                byPath[row.path] = id
+            }
+            guard let rule = Self.match(id, path: row.path, policy: policy) else { continue }
+            next[row.pid] = Match(ruleID: rule, uid: row.uid)
+        }
+        guard epoch == engineEpoch, state == .active else { return }
+        matched = next
+        socketUnreadablePIDs = socketUnreadablePIDs.intersection(next.keys)
+        updateSocketTimer()
+        publishStatus()
+    }
+
+    /// The rule a process counts for: its first matcher, when that is Direct, and only past the
+    /// extension's own declines (our processes, the system's, VPN clients' teams, an unreadable
+    /// signature). Design B.2 and L9.
+    static func match(_ id: AppProcessIdentities.Identity, path: String, policy: FlowPolicy) -> String? {
+        guard !id.unreadable else { return nil }
+        let signingID = id.signingID ?? ""
+        if FlowDecider.ownIdentifiers.contains(signingID) || FlowDecider.systemIdentifiers.contains(signingID) { return nil }
+        guard let m = AppMatcher.firstMatch(policy.matchers, signingIdentifier: signingID, executablePath: { path }),
+              case .direct = m.egress else { return nil }
+        if let team = id.team, FlowDecider.protectedTeams.contains(team) || policy.declinedTeams.contains(team) { return nil }
+        return m.ruleID
+    }
+
+    // MARK: - Socket tick (1 s)
+
+    private func socketTick() async {
+        guard state == .active, !ticking, let gateway = manager.localGateway else { return }
+        let pids = matched.filter { $0.value.uid == ownUID }.map(\.key).sorted()
+        guard !pids.isEmpty else {
+            updateSocketTimer()
+            return
+        }
+        ticking = true
+        defer { ticking = false }
+        let epoch = engineEpoch
+        let result = await sockets(pids, physicalAddrs)
+        guard epoch == engineEpoch, state == .active, manager.localGateway == gateway else { return }
+        let now = now()
+        socketUnreadablePIDs = result.unreadable
+
+        let held = heldRoutes()
+        var heldByRule: [String: Set<String>] = [:]
+        for route in held {
+            if let rule = AppRouteSource.ruleID(of: route.source) { heldByRule[rule, default: []].insert(route.destination) }
+        }
+        var counts: [String: SocketCounts] = [:]
+        var candidates: [(ip: String, rule: String)] = []
+        var seenCandidates: Set<String> = []
+        var synSentThisTick: Set<String> = []
+        var used = false
+        for c in result.rows {
+            guard let rule = matched[c.pid]?.ruleID else { continue }
+            if c.ipv6 { counts[rule, default: .init()].ipv6 += 1; continue }
+            if c.unaddressed { counts[rule, default: .init()].unaddressed += 1; continue }
+            guard let ip = c.remote else { continue }
+            if c.learns && !c.direct { counts[rule, default: .init()].viaVPN += 1 }
+            if heldByRule[rule]?.contains(ip) == true {
+                ledger.record(ip, suffix: rule, at: now)
+                used = true
+            }
+            if directWatch[ip] != nil, c.direct {
+                if c.isSynSent { synSentThisTick.insert(ip) }
+                if c.isEstablished { directWatch[ip]?.established = true }
+            }
+            if c.learns, heldByRule[rule]?.contains(ip) != true, seenCandidates.insert(Self.key(rule, ip)).inserted {
+                candidates.append((ip, rule))
+            }
+        }
+        for ip in synSentThisTick { directWatch[ip]?.synSentTicks += 1 }
+        if used { ledgerDirty = true }
+        socketCounts = counts
+
+        await checkDirectPaths(now: now)
+        guard epoch == engineEpoch, state == .active else { return }
+        await learn(candidates, gateway: gateway, now: now)
+        publishStatus()
+    }
+
+    /// The direct-path check (design C.3, L10): once `directFailWindow` has passed since install,
+    /// a route whose sockets sat in SYN_SENT on the physical interface for 3 ticks or more and
+    /// never got ESTABLISHED there goes, and its address is refused for `backoff`.
+    private func checkDirectPaths(now: Date) async {
+        var failedIPs: [String] = []
+        for (ip, watch) in directWatch where now.timeIntervalSince(watch.installedAt) >= Self.directFailWindow {
+            if watch.synSentTicks >= Self.directFailMinTicks && !watch.established { failedIPs.append(ip) }
+            directWatch[ip] = nil
+        }
+        guard !failedIPs.isEmpty else { return }
+        let failed = Set(failedIPs)
+        for ip in failed { backoffUntil[ip] = now.addingTimeInterval(Self.backoff) }
+        manager.log(.warning, "Per-app routing (Routes): the direct path failed for \(failed.count) server(s); they use the VPN again for 30 minutes")
+        await removeEntries(heldRoutes().filter { failed.contains($0.destination) })
+    }
+
+    /// Guards the new remotes and adds the ones that pass, at most `maxPerCall` per tick.
+    private func learn(_ candidates: [(ip: String, rule: String)], gateway: String, now: Date) async {
+        guard !candidates.isEmpty else { return }
+        let nowNS = UInt64(max(0, now.timeIntervalSinceReferenceDate) * 1_000_000_000)
+        let held = heldRoutes()
+        var heldAddresses = Set(held.map(\.destination))
+        // Addresses another listed app holds through this gateway, and every routed address.
+        var appHeld = Set(held.filter { $0.gateway == gateway }.map(\.destination))
+        var heldKeys = Set(held.map { $0.source + "|" + $0.destination })
+        let routed = Set(manager.activeRoutes.map(\.destination))
+        var batch: [(ip: String, rule: String)] = []
+        var shared = false
+        for (ip, rule) in candidates {
+            if let refusal = safetyGuard.refusal(for: ip) {
+                noteRefused(ip, reason: refusal.rawValue)
+                continue
+            }
+            // Another listed app's route to the same address, through this gateway: shared in the
+            // books only, so each rule's count and expiry are its own.
+            let source = AppRouteSource.source(for: rule)
+            if appHeld.contains(ip) {
+                if heldKeys.insert(source + "|" + ip).inserted {
+                    manager.activeRoutes.append(RouteManager.ActiveRoute(destination: ip, gateway: gateway, source: source, timestamp: now))
+                    ledger.record(ip, suffix: rule, at: now)
+                    firstSeen[Self.key(rule, ip)] = now
+                    shared = true
+                }
+                continue
+            }
+            // Routed for anything else (a listed name, a wildcard, a rule into a tunnel) or about
+            // to be: never touched.
+            if routed.contains(ip) || manager.pendingKernelAdds.contains(ip) || manager.pendingAppKernelAdds[ip] != nil {
+                noteRefused(ip, reason: "alreadyRouted")
+                continue
+            }
+            if let until = backoffUntil[ip], until > now {
+                noteRefused(ip, reason: "backoff")
+                continue
+            }
+            guard !batch.contains(where: { $0.ip == ip }) else { continue }
+            guard heldAddresses.count < Self.maxRoutes,
+                  limiter.admit(ip, suffix: source, nowNS: nowNS) else {
+                noteRefused(ip, reason: "limit")
+                continue
+            }
+            heldAddresses.insert(ip)
+            appHeld.remove(ip)
+            batch.append((ip, rule))
+            if batch.count == Self.maxPerCall { break }
+        }
+        if shared { ledgerDirty = true; scheduleLedgerSave() }
+        guard !batch.isEmpty else { return }
+        await install(batch, gateway: gateway)
+    }
+
+    private func noteRefused(_ ip: String, reason: String) {
+        var set = refusedIPs[reason, default: []]
+        guard !set.contains(ip), set.count < Self.maxRefusedRemembered else { return }
+        set.insert(ip)
+        refusedIPs[reason] = set
+    }
+
+    /// One guarded add (design C.5, L1, L2). Skipped when another route operation runs: the next
+    /// tick tries again.
+    private func install(_ batch: [(ip: String, rule: String)], gateway: String) async {
+        guard manager.acquireRouteOperation() else { return }
+        defer { manager.releaseRouteOperation() }
+        let epoch = engineEpoch
+        let routeEpoch = manager.routeEpoch
+        let addGuard = safetyGuard
+        let ips = batch.map(\.ip)
+        guard let reply = await manager.addAppRoutesTracked(ips, gateway: gateway, guard: addGuard, via: helper) else {
+            // No answer: the routes may or may not be in. Nothing may keep them.
+            await removeStrays(ips, gateway: gateway)
+            return
+        }
+        for (ip, reason) in reply.refused { noteRefused(ip, reason: reason) }
+        let stale = epoch != engineEpoch || routeEpoch != manager.routeEpoch || state != .active || suspended
+            || manager.isPaused || manager.isShuttingDown || manager.localGateway != gateway
+        let wanted = Set(ips)
+        let installed = reply.installed.filter { wanted.contains($0) }
+        // Taken out at once: an add that crossed a teardown, or one the current guard refuses.
+        var strays = stale ? installed : installed.filter { safetyGuard.refusal(for: $0) != nil }
+        // An address another entry took meanwhile (a listed apply that found our route in place)
+        // is shared in the books, as at learn time.
+        if !stale {
+            let rules = Dictionary(batch.map { ($0.ip, $0.rule) }, uniquingKeysWith: { first, _ in first })
+            let now = now()
+            for ip in installed where !strays.contains(ip) {
+                guard let rule = rules[ip], directRuleIDs.contains(rule) else {
+                    strays.append(ip)
+                    continue
+                }
+                let source = AppRouteSource.source(for: rule)
+                if !manager.activeRoutes.contains(where: { $0.destination == ip && $0.source == source }) {
+                    manager.activeRoutes.append(RouteManager.ActiveRoute(destination: ip, gateway: gateway, source: source, timestamp: now))
+                }
+                if manager.pendingAppKernelAdds[ip] == gateway { manager.pendingAppKernelAdds[ip] = nil }
+                ledger.record(ip, suffix: rule, at: now)
+                firstSeen[Self.key(rule, ip)] = now
+                directWatch[ip] = Watch(installedAt: now)
+                lastLearnedAt = now
+            }
+            let added = installed.count - strays.count
+            if added > 0 {
+                ledgerDirty = true
+                scheduleLedgerSave()
+                manager.log(.info, "Per-app routing (Routes): \(added) server(s) routed around the VPN")
+            }
+        }
+        if !strays.isEmpty { await removeStrays(strays, gateway: gateway) }
+    }
+
+    private var directRuleIDs: Set<String> {
+        Set(policy.map(Self.directMatchers)?.map(\.ruleID) ?? [])
+    }
+
+    // MARK: - Maintenance (60 s)
+
+    private func maintenance() async {
+        guard state == .active, !maintaining else { return }
+        maintaining = true
+        defer { maintaining = false }
+        let epoch = engineEpoch
+        let peers = await openPeers()
+        guard epoch == engineEpoch, state == .active else { return }
+        let now = now()
+        await checkDirectPaths(now: now)
+        await expire(at: now, openPeers: peers)
+        forgetVanished()
+        backoffUntil = backoffUntil.filter { $0.value > now }
+        if ledgerDirty { saveLedger() }
+        publishStatus()
+    }
+
+    /// Idle: no listed-app socket for `idleTTL` and no established TCP connection to it from
+    /// anyone; without the connection list nothing goes on this count. Unowned: no listed app for
+    /// `unownedCap`, whatever else is connected. Design C.3.
+    private func expire(at now: Date, openPeers peers: Set<String>?) async {
+        var expired = Set(ledger.expired(at: now, maxAge: Self.unownedCap, openPeers: []).map { Self.key($0.suffix, $0.ip) })
+        if let peers {
+            expired.formUnion(ledger.expired(at: now, maxAge: Self.idleTTL, openPeers: peers).map { Self.key($0.suffix, $0.ip) })
+        }
+        guard !expired.isEmpty else { return }
+        let doomed = heldRoutes().filter { route in
+            AppRouteSource.ruleID(of: route.source).map { expired.contains(Self.key($0, route.destination)) } ?? false
+        }
+        guard !doomed.isEmpty else { return }
+        // Not a teardown: it waits for any running apply, as the wildcard expiry does.
+        guard manager.acquireRouteOperation() else { return }
+        defer { manager.releaseRouteOperation() }
+        let failed = await removeEntries(doomed)
+        let gone = Set(doomed.map(\.destination)).subtracting(failed).count
+        if gone > 0 { manager.log(.info, "Per-app routing (Routes): \(gone) route(s) expired unused") }
+    }
+
+    /// An entry whose route left the kernel (the network changed under it) is forgotten without
+    /// a delete; the next sighting learns it again through the guarded add.
+    private func forgetVanished() {
+        let held = heldRoutes()
+        guard !held.isEmpty, let table = kernelTable() else { return }
+        let ours = Self.ourHostRoutes(table)
+        let vanished = held.filter { route in
+            guard let kernel = ours[route.destination] else { return true }
+            return Self.gatewayString(kernel) != route.gateway
+        }
+        guard !vanished.isEmpty else { return }
+        let ids = Set(vanished.map(\.id))
+        manager.activeRoutes.removeAll { ids.contains($0.id) }
+        for route in vanished {
+            guard let rule = AppRouteSource.ruleID(of: route.source) else { continue }
+            ledger.remove(route.destination, suffix: rule)
+            firstSeen[Self.key(rule, route.destination)] = nil
+        }
+        ledgerDirty = true
+        manager.log(.info, "Per-app routing (Routes): \(Set(vanished.map(\.destination)).count) route(s) no longer in the routing table, forgotten")
+    }
+
+    // MARK: - Ledger
+
+    private func scheduleLedgerSave() {
+        guard ledgerSaveTask == nil else { return }
+        ledgerSaveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(Self.ledgerSaveDelay * 1_000_000_000))
+            guard let self else { return }
+            self.ledgerSaveTask = nil
+            if self.ledgerDirty { self.saveLedger() }
+        }
+    }
+
+    private func saveLedger() {
+        do {
+            try ledger.save(to: ledgerURL)
+            ledgerDirty = false
+        } catch {
+            manager.log(.warning, "Could not save the per-app route ledger: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - Status
+
+    private func publishStatus() {
+        let next = buildStatus()
+        if next != status { status = next }
+    }
+
+    func buildStatus() -> AppRoutesStatus {
+        let held = heldRoutes()
+        let running = Set(matched.values.map(\.ruleID))
+        let foreign = Set(matched.filter { $0.value.uid != ownUID || socketUnreadablePIDs.contains($0.key) }.map(\.value.ruleID))
+        var perRule: [String: Int] = [:]
+        for route in held {
+            if let rule = AppRouteSource.ruleID(of: route.source) { perRule[rule, default: 0] += 1 }
+        }
+        let rules = policy.map(Self.directMatchers)?.map { m -> AppRoutesRuleCount in
+            let c = socketCounts[m.ruleID]
+            return AppRoutesRuleCount(ruleId: m.ruleID, running: running.contains(m.ruleID), addresses: perRule[m.ruleID] ?? 0,
+                                      ipv6: c.map(\.ipv6).flatMap { $0 > 0 ? $0 : nil },
+                                      unaddressed: c.map(\.unaddressed).flatMap { $0 > 0 ? $0 : nil },
+                                      viaVPN: c.map(\.viaVPN).flatMap { $0 > 0 ? $0 : nil },
+                                      unreadable: foreign.contains(m.ruleID) ? true : nil)
+        }
+        let total = socketCounts.values.reduce(into: SocketCounts()) {
+            $0.ipv6 += $1.ipv6
+            $0.unaddressed += $1.unaddressed
+            $0.viaVPN += $1.viaVPN
+        }
+        let refused = refusedIPs.mapValues(\.count).filter { $0.value > 0 }
+        let now = now()
+        let failing = backoffUntil.values.filter { $0 > now }.count
+        return AppRoutesStatus(state: state.code, reason: state.reasonCode,
+                               addresses: Set(held.map(\.destination)).count,
+                               runningApps: running.count,
+                               rules: state == .active ? rules : nil,
+                               refused: refused.isEmpty ? nil : refused,
+                               ipv6: total.ipv6, unaddressed: total.unaddressed, viaVPN: total.viaVPN,
+                               unreadable: foreign.count, directFailed: failing,
+                               lastLearnedAt: lastLearnedAt)
+    }
+
+    private static func key(_ rule: String, _ ip: String) -> String { rule + "|" + ip }
+}
+
+/// The process scan with its pid -> path cache, off the main actor.
+final class ProcessScanner: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cache: [AppSocketSweep.PathKey: String] = [:]
+
+    func scan() -> [AppSocketSweep.ProcessRow] {
+        lock.lock()
+        defer { lock.unlock() }
+        let result = AppSocketSweep.processes(cache: cache)
+        cache = result.cache
+        return result.rows
+    }
 }
