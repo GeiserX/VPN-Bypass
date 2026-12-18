@@ -772,12 +772,15 @@ class HelperTool: NSObject, HelperProtocol {
             return
         }
         Self.priorityLane.submit(on: Self.routeQueue) { [weak self] in
-            guard let self, let snapshot = self.appRouteSnapshot() else { reply([], ips); return }
+            guard let self else { reply([], ips); return }
             var removed: [String] = []
             var kept: [String] = []
             var seen = Set<String>()
             for ip in ips where seen.insert(ip).inserted {
                 guard isValidIP(ip) else { kept.append(ip); continue }
+                // The route table can change while this paced batch is running. Re-read ownership
+                // immediately before each delete so a replacement by another program is kept.
+                guard let snapshot = self.appRouteSnapshot() else { kept.append(ip); continue }
                 guard let current = snapshot[ip] else {
                     removed.append(ip)
                     continue

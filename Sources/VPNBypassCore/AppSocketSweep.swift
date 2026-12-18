@@ -32,6 +32,10 @@ struct AppSocketSweep {
         var unaddressed: Bool
         /// The local address is one of the physical interface's: the connection goes around the VPN.
         var direct: Bool
+        /// Present on rows returned by the live libproc walk. Synthetic classifier rows may omit
+        /// these fields; the engine's production seam always supplies them.
+        var processStart: UInt64 = 0
+        var processPath: String = ""
 
         /// A connection to this remote makes it worth a route: TCP SYN_SENT, SYN_RECEIVED,
         /// ESTABLISHED or CLOSE_WAIT, or connected UDP.
@@ -76,8 +80,8 @@ struct AppSocketSweep {
         var start: UInt64
     }
 
-    /// Every process but our own, with its uid, start time and executable path. `cache` maps a
-    /// (pid, start) already seen to its path, so a path is read once per process.
+    /// Every process but our own, with its uid, start time and executable path. The path is read
+    /// on every scan. A process can exec a different binary without changing either pid or start.
     static func processes(cache: [PathKey: String] = [:]) -> (rows: [ProcessRow], cache: [PathKey: String]) {
         let byteCount = proc_listpids(UInt32(PROC_ALL_PIDS), 0, nil, 0)
         guard byteCount > 0 else { return ([], cache) }
@@ -100,7 +104,7 @@ struct AppSocketSweep {
             guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { continue }
             let start = UInt64(info.pbi_start_tvsec) &* 1_000_000 &+ UInt64(info.pbi_start_tvusec)
             let key = PathKey(pid: pid, start: start)
-            let path = cache[key] ?? executablePath(of: pid)
+            let path = executablePath(of: pid)
             next[key] = path
             rows.append(ProcessRow(pid: pid, start: start, uid: info.pbi_uid, path: path))
         }
@@ -116,12 +120,15 @@ struct AppSocketSweep {
 
     // MARK: - Sockets
 
-    /// The TCP and UDP connections of `pids`. A pid whose descriptor list cannot be read while
-    /// it still runs is in `unreadable`; one that exited is simply absent.
-    static func connections(of pids: [pid_t], physicalAddrs: Set<UInt32>) -> (rows: [Connection], unreadable: Set<pid_t>) {
+    /// The TCP and UDP connections of the listed process identities. A process whose pid, start
+    /// time, uid or executable path changes during the walk is dropped in full, so a reused pid
+    /// can never contribute sockets to the old rule.
+    static func connections(of processes: [ProcessRow], physicalAddrs: Set<UInt32>) -> (rows: [Connection], unreadable: Set<pid_t>) {
         var rows: [Connection] = []
         var unreadable: Set<pid_t> = []
-        for pid in pids {
+        for process in processes {
+            let pid = process.pid
+            guard processIdentityMatches(process) else { continue }
             let fdSize = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
             guard fdSize > 0 else {
                 // Still running (or not ours to signal): it is there, but its list is not readable.
@@ -138,14 +145,45 @@ struct AppSocketSweep {
                 continue
             }
             let fdCount = min(Int(fdFilled) / MemoryLayout<proc_fdinfo>.size, fds.count)
+            var processRows: [Connection] = []
             for fdIndex in 0..<fdCount where fds[fdIndex].proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) {
                 var info = socket_fdinfo()
                 let size = Int32(MemoryLayout<socket_fdinfo>.size)
                 guard proc_pidfdinfo(pid, fds[fdIndex].proc_fd, PROC_PIDFDSOCKETINFO, &info, size) == size else { continue }
-                if let row = classify(info, pid: pid, physicalAddrs: physicalAddrs) { rows.append(row) }
+                if var row = classify(info, pid: pid, physicalAddrs: physicalAddrs) {
+                    row.processStart = process.start
+                    row.processPath = process.path
+                    processRows.append(row)
+                }
             }
+            guard processIdentityMatches(process) else { continue }
+            rows += processRows
         }
         return (rows, unreadable)
+    }
+
+    /// Compatibility overload for callers that only need a best-effort live walk. The Routes
+    /// engine uses the identity-carrying overload above.
+    static func connections(of pids: [pid_t], physicalAddrs: Set<UInt32>) -> (rows: [Connection], unreadable: Set<pid_t>) {
+        let processes = pids.compactMap { processRow(of: $0) }
+        return connections(of: processes, physicalAddrs: physicalAddrs)
+    }
+
+    private static func processRow(of pid: pid_t) -> ProcessRow? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        let start = UInt64(info.pbi_start_tvsec) &* 1_000_000 &+ UInt64(info.pbi_start_tvusec)
+        return ProcessRow(pid: pid, start: start, uid: info.pbi_uid, path: executablePath(of: pid))
+    }
+
+    private static func processIdentityMatches(_ expected: ProcessRow) -> Bool {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(expected.pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return false }
+        let start = UInt64(info.pbi_start_tvsec) &* 1_000_000 &+ UInt64(info.pbi_start_tvusec)
+        guard start == expected.start, info.pbi_uid == expected.uid else { return false }
+        return executablePath(of: expected.pid) == expected.path
     }
 
     /// One socket, as the Routes method sees it; nil for one it ignores (not TCP or UDP, a TCP

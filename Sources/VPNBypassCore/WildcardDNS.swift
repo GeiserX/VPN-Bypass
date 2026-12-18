@@ -727,8 +727,13 @@ public struct WildcardLearnLimiter {
 /// the stub can otherwise create a tight recursion loop, so identical questions are capped.
 public enum LocalUpstreamGate {
     public static let maxIdenticalInFlight = 4
+    /// Recursive local resolvers get their own small pool, so they cannot consume every helper
+    /// listener slot while other wildcard upstreams are healthy.
+    public static let maxInFlight = 8
 
-    public static func admit(name: String, type: UInt16, inFlight: [String: Int]) -> Bool {
+    public static func admit(name: String, type: UInt16, inFlight: [String: Int], totalInFlight: Int? = nil) -> Bool {
+        let total = totalInFlight ?? inFlight.values.reduce(0, +)
+        guard total < maxInFlight else { return false }
         let key = "\(name.lowercased()):\(type)"
         return (inFlight[key] ?? 0) < maxIdenticalInFlight
     }

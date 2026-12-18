@@ -156,8 +156,8 @@ final class AppRoutesEngineTests: XCTestCase {
         e.timersEnabled = false
         e.ownUID = me
         e.scan = { [unowned self] in self.processes }
-        e.sockets = { [unowned self] pids, _ in
-            (self.connections.filter { pids.contains($0.pid) }, [])
+        e.sockets = { [unowned self] processes, _ in
+            (self.connections.filter { c in processes.contains { $0.pid == c.pid } }, [])
         }
         e.physicalAddresses = { _ in [] }
         e.identity = { [unowned self] path in self.identities[path] ?? .unreadableIdentity }
@@ -213,6 +213,7 @@ final class AppRoutesEngineTests: XCTestCase {
         XCTAssertEqual(engine.status.viaVPN, 1, "the connection that taught it went through the tunnel")
         XCTAssertEqual(engine.routedCount(ruleID: iinaID.uuidString), 1)
         XCTAssertEqual(engine.entries().map(\.address), ["151.101.1.1"])
+        XCTAssertNil(engine.entries().first?.expiresAt, "the idle threshold is conditional while an open peer may keep the route")
 
         // Seen again: no second add.
         await engine.tickForTests()
@@ -344,12 +345,27 @@ final class AppRoutesEngineTests: XCTestCase {
     func testAnotherUsersProcessIsUnreadableAndItsSocketsAreNeverRead() async {
         processes = [.init(pid: 200, start: 1, uid: 0, path: iinaPath)]
         var askedFor: [[pid_t]] = []
-        engine.sockets = { pids, _ in askedFor.append(pids); return ([], []) }
+        engine.sockets = { processes, _ in askedFor.append(processes.map(\.pid)); return ([], []) }
         await activate()
         await engine.tickForTests()
         XCTAssertTrue(askedFor.isEmpty)
         XCTAssertEqual(engine.status.unreadable, 1)
         XCTAssertEqual(engine.status.rules?.first { $0.ruleId == iinaID.uuidString }?.unreadable, true)
+    }
+
+    func testAStaleSocketIdentityCannotTeachAListedRoute() async {
+        await activate()
+        engine.sockets = { processes, _ in
+            let stale = processes.map { process in
+                AppSocketSweep.Connection(pid: process.pid, proto: .tcp(state: 4), remote: "151.101.1.1",
+                                           ipv6: false, unaddressed: false, direct: false,
+                                           processStart: process.start &+ 1, processPath: process.path)
+            }
+            return (stale, [])
+        }
+        await engine.tickForTests()
+        XCTAssertTrue(self.helper.adds.isEmpty)
+        XCTAssertTrue(self.appRoutes().isEmpty)
     }
 
     // MARK: - Expiry
@@ -670,6 +686,7 @@ final class AppRoutesEngineTests: XCTestCase {
         helper.supportsAppRoutes = false
         await activate()
         XCTAssertEqual(engine.state, .waitingForHelper)
+        XCTAssertEqual(engine.status.state, AppRoutesState.waitingForHelper.code)
         connections = [conn("151.101.1.1")]
         await engine.tickForTests()
         XCTAssertTrue(helper.adds.isEmpty)

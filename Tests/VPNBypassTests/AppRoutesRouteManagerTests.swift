@@ -140,6 +140,9 @@ final class AppRoutesRouteManagerTests: XCTestCase {
         fake.ours = ["151.101.1.9": gw, "2.2.2.2": gw]
         fake.others = ["185.10.10.10": gw]   // a VPN client's server pin the add was refused on
         rm.appRoutes.helper = fake
+        let savedTable = rm.appRoutes.kernelTable
+        defer { rm.appRoutes.kernelTable = savedTable }
+        rm.appRoutes.kernelTable = { fake.table }
         var unguarded: [String] = []
         rm.removeRoutesBatchOverrideForTests = { dests in
             unguarded += dests

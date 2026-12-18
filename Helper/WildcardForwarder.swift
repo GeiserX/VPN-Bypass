@@ -70,6 +70,7 @@ final class WildcardForwarder {
     private var generation: UInt64 = 0
     private var lastLimitLog: UInt64 = 0
     private var localInFlight: [String: Int] = [:]
+    private var localInFlightTotal = 0
     private var leaseTimer: DispatchSourceTimer?
     private var udpListener: UDPListener?
     private var tcpFD: Int32 = -1
@@ -382,8 +383,10 @@ final class WildcardForwarder {
         let type = query.questions.first?.type ?? 0
         let key = "\(name.lowercased()):\(type)"
         let admitted = queue.sync { () -> Bool in
-            guard LocalUpstreamGate.admit(name: name, type: type, inFlight: localInFlight) else { return false }
+            guard LocalUpstreamGate.admit(name: name, type: type, inFlight: localInFlight,
+                                          totalInFlight: localInFlightTotal) else { return false }
             localInFlight[key, default: 0] += 1
+            localInFlightTotal += 1
             return true
         }
         guard admitted else { return nil }
@@ -391,6 +394,7 @@ final class WildcardForwarder {
             queue.sync {
                 localInFlight[key, default: 1] -= 1
                 if localInFlight[key] == 0 { localInFlight.removeValue(forKey: key) }
+                localInFlightTotal = max(0, localInFlightTotal - 1)
             }
         }
         return Self.forward(bytes, query: query, spec: spec, overTCP: overTCP)
