@@ -919,7 +919,7 @@
 "Website" = "Site web";
 "Report a problem…" = "Signaler un problème…";
 "Copies diagnostics with other network apps' product names and opens a new issue" = "Copie le diagnostic avec les noms des autres logiciels réseau et ouvre un nouveau ticket";
-"Diagnostics copied, including other network apps' product names. If the issue's Logs field is empty, paste them there." = "Diagnostic copié avec les noms des autres logiciels réseau. Si le champ Logs du ticket est vide, collez-y le diagnostic.";
+"Diagnostics copied, including other network apps' product names. Only the version was filled in. Review the copy before sharing it." = "Diagnostic copié avec les noms des autres logiciels réseau. Seule la version a été préremplie. Vérifiez la copie avant de la partager.";
 "Support the project" = "Soutenir le projet";
 "Two ways to give, in one menu" = "Deux façons de donner, dans un menu";
 "Choose…" = "Choisir…";
@@ -1310,7 +1310,8 @@
 "Turn On Anyway" = "Activer quand même";
 "Stop Allowing" = "Ne plus autoriser";
 "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Les connexions se bloquaient pendant que le routage par app fonctionnait et ont repris une fois arrêté, donc il a été désactivé. L'extension réseau d'une autre app est probablement en cause.";
-"Safety net inactive. No connection test has succeeded." = "Protection inactive. Aucun test de connexion n’a réussi.";
+"No connection test has succeeded." = "Aucun test de connexion n’a réussi.";
+"Safety net inactive. No valid targets in safetyNetTargets." = "Protection inactive. Aucune cible valide dans safetyNetTargets.";
 "Safety net disabled." = "Protection désactivée.";
 "Couldn't check other proxies." = "Impossible de vérifier les autres proxys.";
 "Another proxy is running without approval (%@)." = "Un autre proxy fonctionne sans autorisation (%@).";

@@ -114,40 +114,47 @@ VPN Bypass protects you from it in three ways:
   proxy is enabled and runs, per-app routing does not start. Settings > General shows "Another app's transparent proxy is active (Proxifier)", and `vpnb engine.status` shows the
   state `blocked` with the reason `otherTransparentProxy`. On relaunch it stops and disables an
   existing session if the guard blocks it. GlobalProtect's known split-tunnel provider is exempt.
-  If the app cannot read the store, routing can start and status shows `unreadable`. An enabled
-  configuration the app cannot decode counts as an unknown proxy and needs approval.
+  If the app cannot read the store, routing can start and status shows `unreadable`. An unreadable
+  entry needs approval only when it identifies an enabled type 2 proxy with another provider.
+  Built-in VPNs without a tunnel type do not block startup.
   The app checks again on every heartbeat. A new proxy appears as `unapproved` while routing
   continues. It will block the next start unless you approve it.
 - **You can still choose to run both.** **Turn On Anyway** (or `vpnb engine.on anyway=yes`) runs per-app
-  routing beside the proxies shown when you approve them. A new proxy blocks it again at its next start.
-  **Stop Allowing**, or turning per-app routing off, takes the choice back. So does the safety net
-  below when it turns per-app routing off.
+  routing beside the other proxies. Settings approves the list on screen. The CLI approves
+  the latest scan, even while routing is running, or the first scan if none is available yet.
+  A different proxy needs approval at the next start. **Stop Allowing** withdraws the approval.
+  Turning the switch off also withdraws it, even when the app does so after repeated crashes.
 - **It turns itself off when connections stall.** While per-app routing runs, the app opens one TCP
   connection at a time to the configured safety-net targets. The defaults are `1.1.1.1:443` and
   `8.8.8.8:443`, and the second target is tried only if the first fails. It sends no data and closes
   the connection at once. Checks run every 20 seconds for the first five minutes after a start or
   network change, then every two minutes. The status
   shows `noBaseline` until a successful check exists, or `inactive` when probing is disabled.
-  If the tests keep failing while per-app routing runs, the app stops it and
-  tests again. If the test then passes, the app starts per-app routing again and tests twice more.
-  If those fail too, per-app routing caused the stall: it is turned off and stays off until you
-  turn it on, and Settings > General says why. If they pass, the network had only come back. If the
-  test fails with per-app routing stopped, the network itself is down: per-app routing starts again
-  and waits a while before it tests this way again. This also covers a proxy that the app does not
+  After three failures on an available network, the app briefly stops the session and tests
+  again if a check previously succeeded. When **Turn On Anyway** is in effect, the app can
+  also make this comparison without a previous success, so it can recover if you reopen it
+  during a stall. If the test succeeds while the session is stopped, the app restarts the
+  session and tests twice more. If both checks fail, the app turns off per-app routing and
+  explains why in Settings > General. It stays off until you turn it on. A change of network
+  or targets cancels the comparison. If checks fail even with the session stopped, the app
+  restarts the session and waits before trying the comparison again. This also covers a proxy that the app does not
   recognise, and one that starts while per-app routing runs. A firewall such as LuLu or Little Snitch
   asks about these connections. If you deny them, or a network blocks those two addresses, the
   safety net may never get a baseline.
 
 To change the targets, quit VPN Bypass and edit `~/Library/Application Support/VPNBypass/config.json`.
 In the existing `flowEngine` object, set `safetyNetTargets` to an ordered list of public IPv4
-addresses and ports, for example `["9.9.9.9:443"]`. Use `[]` to disable checks. Reopen VPN Bypass.
+addresses and ports, for example `["9.9.9.9:443"]`. The app uses the first three valid targets.
+It reports invalid and extra entries in `vpnb engine.status`, diagnostics and the log. If none
+are valid, status shows `invalidTargets`. Use `[]` to disable checks intentionally. Reopen VPN Bypass.
 The checks use the path taken by unlisted apps. They do not test the physical interface separately.
 
 Per-app routing never takes Proxifier's own connections: Proxifier's team is on the list of
 protected teams. This does not stop two proxies chaining, because a connection that another proxy
 passes on still carries the app's identity. Content filters, such as LuLu or Little Snitch's network
-filter, do not block per-app routing. "Report a problem" lists the other apps' transparent proxies,
-DNS proxies and content filters, with whether each is enabled and, for proxies, whether it runs.
+filter, do not block per-app routing. **Report a problem** copies the names and status of
+transparent proxies, DNS proxies and content filters to the clipboard. The GitHub link fills
+in only the app version. Review the copy before sharing it.
 
 **A local DNS resolver on loopback.** If your Mac's DNS server is a local resolver such as
 DNSCrypt on `127.0.0.54`, a listed app that connects by name may get no answer from the physical

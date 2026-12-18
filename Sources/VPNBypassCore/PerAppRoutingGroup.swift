@@ -125,9 +125,12 @@ struct PerAppRoutingGroup: View {
                     note(removal.line())
                 }
                 if routeManager.config.flowEngine.enabled {
-                    if engine.status().safetyNet == "noBaseline" {
-                        note(String(localized: "Safety net inactive. No connection test has succeeded."))
-                    } else if engine.status().safetyNet == "inactive" {
+                    let safety = engine.status().safetyNet
+                    if safety == "noBaseline" {
+                        note(String(localized: "No connection test has succeeded."))
+                    } else if safety == "invalidTargets" {
+                        note(String(localized: "Safety net inactive. No valid targets in safetyNetTargets."))
+                    } else if safety == "inactive" {
                         note(String(localized: "Safety net disabled."))
                     }
                     if engine.coexistenceVerdict == .unreadable {

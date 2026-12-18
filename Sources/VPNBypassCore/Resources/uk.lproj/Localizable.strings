@@ -919,7 +919,7 @@
 "Website" = "Вебсайт";
 "Report a problem…" = "Повідомити про проблему…";
 "Copies diagnostics with other network apps' product names and opens a new issue" = "Копіює діагностику з назвами інших мережевих програм і відкриває нове звернення";
-"Diagnostics copied, including other network apps' product names. If the issue's Logs field is empty, paste them there." = "Діагностику з назвами інших мережевих програм скопійовано. Якщо поле Logs у зверненні порожнє, вставте її туди.";
+"Diagnostics copied, including other network apps' product names. Only the version was filled in. Review the copy before sharing it." = "Діагностику з назвами інших мережевих програм скопійовано. Заповнено лише поле версії. Перевірте копію перед надсиланням.";
 "Support the project" = "Підтримати проєкт";
 "Two ways to give, in one menu" = "Два способи підтримати в одному меню";
 "Choose…" = "Обрати…";
@@ -1310,7 +1310,8 @@
 "Turn On Anyway" = "Усе одно ввімкнути";
 "Stop Allowing" = "Більше не дозволяти";
 "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "З'єднання зависали, поки працювала маршрутизація за програмами, і знову запрацювали після її зупинки, тому її вимкнено. Імовірно, заважає мережеве розширення іншої програми.";
-"Safety net inactive. No connection test has succeeded." = "Захист неактивний. Жодна перевірка з’єднання не була успішною.";
+"No connection test has succeeded." = "Жодна перевірка з’єднання не була успішною.";
+"Safety net inactive. No valid targets in safetyNetTargets." = "Захист неактивний. У safetyNetTargets немає дійсних адрес.";
 "Safety net disabled." = "Захист вимкнено.";
 "Couldn't check other proxies." = "Не вдалося перевірити інші проксі.";
 "Another proxy is running without approval (%@)." = "Інший проксі працює без дозволу (%@).";

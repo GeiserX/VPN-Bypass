@@ -253,18 +253,21 @@ public struct FlowEngineStatus: Codable, Equatable, Sendable {
     /// Other apps' transparent proxies running now (`ProxyCoexistence`), by app name; omitted when
     /// none. Product names of what is installed, never an app the user listed.
     public var otherProxies: [String]? = nil
-    /// idle, inactive (disabled), noBaseline, watching, confirming, rechecking, backingOff
+    /// idle, inactive (disabled), invalidTargets, noBaseline, watching, confirming, rechecking, backingOff
     /// or tripped. Omitted when switched off normally or without a probe implementation.
     public var safetyNet: String? = nil
+    /// Counts of ignored targets, never their values.
+    public var safetyNetTargetWarning: String? = nil
     /// blocked or allowed at start, unapproved if a new proxy appears, unreadable if
     /// the store could not be checked. Omitted for a clear result or when switched off.
     public var coexistence: String? = nil
 
     public init(enabled: Bool, state: FlowEngineState, reply: FlowEngineReplySummary? = nil, appVersion: String? = nil,
                 removal: FlowEngineRemoval? = nil, retry: FlowEngineStartRetry? = nil, safetyNet: String? = nil,
-                coexistence: CoexistenceGuard = .clear, otherProxies: [String] = []) {
+                safetyNetTargetWarning: String? = nil, coexistence: CoexistenceGuard = .clear, otherProxies: [String] = []) {
         self.enabled = enabled
         self.safetyNet = safetyNet
+        self.safetyNetTargetWarning = safetyNetTargetWarning
         self.removal = removal?.rawValue
         self.retry = retry?.rawValue
         if coexistence != .clear {
@@ -297,6 +300,7 @@ public struct FlowEngineStatus: Codable, Equatable, Sendable {
         if updateWaiting == true { line += "  update waiting" }
         if let removal { line += "  extension removal: \(removal)" }
         if let safetyNet { line += "  safety net: \(safetyNet)" }
+        if let safetyNetTargetWarning { line += "  " + safetyNetTargetWarning }
         switch retry.flatMap(FlowEngineStartRetry.init(rawValue:)) {
         case .waitingForNetwork: line += "  retry: when the network is up"
         case .onNextChange: line += "  retry: on the next change of the network or the settings"

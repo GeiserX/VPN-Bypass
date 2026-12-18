@@ -7,9 +7,10 @@
 // short TCP connect to a configured address (`ConnectivityProbe`). The extension sees
 // that connect and declines it as the app's own (FlowDecider step 2), so the test goes through
 // the same decline path as every app the user did not list. Failures count only while the
-// network is up and with a baseline: a test that passed with the session down in the last 10
-// minutes, or one that passed since the session started. Three failures in a row, at least 30 s
-// apart overall and within two probe intervals plus 50 s (to discard stale samples),
+// network is up. Normally they need a baseline: a test that passed with the session down in the last 10
+// minutes, or one that passed since the session started. A session approved beside another proxy
+// may already be stalled on relaunch, so the stopped test can establish its first baseline.
+// Three failures in a row, at least 30 s apart overall and within two waits plus probe time and jitter,
 // start the confirmation: the app stops the session, waits for it to go down and tests again, up
 // to three times. Passing then is checked once more the other way: the session starts again, and
 // only if two tests fail again is per-app routing taken as the cause (a network that came back
@@ -36,7 +37,7 @@ struct PerAppSafetyNet: Equatable {
     static let failuresToConfirm = 3
     /// The least time from the first of those failures to the last.
     static let minFailingSpan: TimeInterval = 30
-    /// Allow time for sequential connection attempts and timer jitter across two waits.
+    /// Allow for timer jitter in addition to the connection timeouts across two waits.
     static let sampleSlack: TimeInterval = 50
     /// Tests with the session stopped, and how long to wait for it to go down first.
     static let confirmAttempts = 3
@@ -119,6 +120,10 @@ struct PerAppSafetyNet: Equatable {
     }
 
     mutating func networkChanged(at now: Date) {
+        // Keep ordinary monitoring history, but a stopped/running comparison must be
+        // completed on one path. The manager still owns restarting the stopped session.
+        if phase == .confirming { phase = .watching }
+        abortRecheck()
         sessionStartedAt = now
         failures = []
     }
@@ -138,7 +143,8 @@ struct PerAppSafetyNet: Equatable {
     }
 
     /// A test made while the session runs.
-    mutating func probed(passed: Bool, networkUp: Bool, at now: Date) -> Action {
+    mutating func probed(passed: Bool, networkUp: Bool, at now: Date,
+                         approvedProxy: Bool = false, targetCount: Int = ConnectivityProbe.maxTargets) -> Action {
         if phase == .rechecking { return rechecked(passed: passed, networkUp: networkUp) }
         guard phase == .watching || phase == .backingOff else { return .none }
         if let until = backoffUntil, now >= until || now < until.addingTimeInterval(-Self.maxBackoff) {
@@ -151,11 +157,12 @@ struct PerAppSafetyNet: Equatable {
             if backoffUntil == nil { nextBackoff = Self.firstBackoff }
             return .none
         }
-        guard backoffUntil == nil, networkUp, hasBaseline(at: now) else {
+        guard backoffUntil == nil, networkUp, approvedProxy || hasBaseline(at: now) else {
             failures = []
             return .none
         }
-        let maxSpan = 2 * probeInterval(at: now) + Self.sampleSlack
+        let round = probeInterval(at: now) + Double(targetCount) * ConnectivityProbe.timeoutSeconds
+        let maxSpan = Double(Self.failuresToConfirm - 1) * round + Self.sampleSlack
         failures = Array((failures.filter { (0...maxSpan).contains(now.timeIntervalSince($0)) } + [now])
             .suffix(Self.failuresToConfirm))
         guard failures.count == Self.failuresToConfirm,
@@ -225,6 +232,26 @@ enum ConnectivityProbe {
     }
 
     static let timeoutSeconds: Double = 5
+    static let maxTargets = 3
+
+    /// Keep invalid input (which may contain private names) out of logs and diagnostics.
+    struct Configuration {
+        let targets: [Target]
+        let warning: String?
+
+        init(_ entries: [String]) {
+            var valid = [Target]()
+            var invalid = 0
+            var extra = 0
+            for entry in entries {
+                guard let target = Target(rawValue: entry) else { invalid += 1; continue }
+                if valid.count < maxTargets { valid.append(target) } else { extra += 1 }
+            }
+            targets = valid
+            warning = invalid + extra == 0 ? nil
+                : "safetyNetTargets ignored \(invalid) invalid and \(extra) extra entries (limit \(maxTargets) public IPv4:port targets)"
+        }
+    }
 
     static func run(targets: [Target], connect: (Target) async -> Bool = runOne) async -> Bool {
         for target in targets {

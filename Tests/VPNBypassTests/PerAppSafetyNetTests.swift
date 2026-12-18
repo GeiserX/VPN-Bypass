@@ -211,6 +211,27 @@ final class PerAppSafetyNetTests: XCTestCase {
         XCTAssertEqual(waits, [300, 600, 1200, 1800, 1800])
     }
 
+    func testSequentialTimeoutsFitWithinTheSteadyWindow() {
+        var net = PerAppSafetyNet()
+        net.sessionStarted(at: t0)
+        _ = net.probed(passed: true, networkUp: true, at: at(300))
+        // Each wait lasts 120s, plus three five-second timeouts and 15s timer jitter.
+        for s in [420.0, 570] { _ = net.probed(passed: false, networkUp: true, at: at(s)) }
+        XCTAssertEqual(net.probed(passed: false, networkUp: true, at: at(720)), .confirm)
+    }
+
+    func testNetworkChangeAbandonsRecheck() {
+        var net = watching()
+        for s in [20.0, 40, 60] { _ = net.probed(passed: false, networkUp: true, at: at(s)) }
+        _ = net.confirmed(passed: true, at: at(61))
+        net.sessionStarted(at: at(62))
+        _ = net.probed(passed: false, networkUp: true, at: at(63))
+        net.networkChanged(at: at(64))
+        XCTAssertEqual(net.phase, .watching)
+        XCTAssertEqual(net.recheckFailures, 0)
+        XCTAssertEqual(net.probed(passed: false, networkUp: true, at: at(65)), .none)
+    }
+
     func testSteadyFailuresCanConfirm() {
         var net = PerAppSafetyNet()
         net.sessionStarted(at: t0)
@@ -303,7 +324,8 @@ final class SafetyNetManagerTests: XCTestCase {
         e.sleep = { _ in await Task.yield() }
         e.heartbeatWait = { _ in try? await Task.sleep(nanoseconds: 3_600_000_000_000) }
         e.retryWait = { _ in try? await Task.sleep(nanoseconds: 3_600_000_000_000) }
-        e.probe = { [unowned self] in
+        e.configuredTargets = { FlowEngineSetting.defaultTargets }
+        e.probe = { [unowned self] _ in
             self.probes += 1
             return self.works(self.system.session == .connected, self.probes)
         }
@@ -450,8 +472,108 @@ final class SafetyNetManagerTests: XCTestCase {
         XCTAssertTrue(messages.contains { $0.contains("before relaunching") })
     }
 
+    func testOnlyThreeValidTargetsAreUsedAndIgnoredEntriesAreReported() async {
+        engine.configuredTargets = { ["9.9.9.9:443", "localhost:80", "1.1.1.1:443", "8.8.8.8:443", "8.8.4.4:443"] }
+        var warnings = [String]()
+        engine.log = { _, message in if message.contains("safetyNetTargets") { warnings.append(message) } }
+        engine.setEnabled(true)
+        await until("active") { self.engine.state == .active }
+        engine.inputsChanged()
+        XCTAssertEqual(engine.activeTargets.targets.map(\.host), ["9.9.9.9", "1.1.1.1", "8.8.8.8"])
+        XCTAssertEqual(warnings.count, 1)
+        let status = engine.status().textLines.joined()
+        XCTAssertTrue(status.contains("1 invalid") && status.contains("1 extra"), status)
+        XCTAssertEqual(engine.status().safetyNet, "watching")
+    }
+
+    func testInvalidTargetsDifferFromOptOut() async {
+        engine.configuredTargets = { ["9.9.9.9:abc", "127.0.0.1:80"] }
+        var warnings = [String]()
+        engine.log = { _, message in if message.contains("safetyNetTargets") { warnings.append(message) } }
+        engine.setEnabled(true)
+        await until("active") { self.engine.state == .active }
+        engine.inputsChanged()
+        XCTAssertEqual(probes, 0)
+        XCTAssertEqual(engine.status().safetyNet, "invalidTargets")
+        XCTAssertEqual(warnings.count, 1)
+        XCTAssertTrue(warnings.first?.contains("2 invalid") == true)
+        engine.configuredTargets = { [] }
+        engine.inputsChanged()
+        XCTAssertEqual(engine.status().safetyNet, "inactive")
+        XCTAssertFalse(engine.status().textLines.joined().contains("invalid"))
+    }
+
+    func testChangingTargetsDuringStoppedSampleDropsItsBaseline() async {
+        var targets = ["1.1.1.1:443"]
+        engine.configuredTargets = { targets }
+        works = { [unowned self] up, n in
+            if !up && n > 1 {
+                targets = ["8.8.8.8:443"]
+                self.engine.inputsChanged()
+            }
+            return !up
+        }
+        engine.setEnabled(true)
+        await until("restarted") { self.probes > 10 || !self.enabled }
+        XCTAssertTrue(enabled)
+        XCTAssertEqual(engine.status().safetyNet, "noBaseline")
+        XCTAssertEqual(system.starts, 2)
+    }
+
+    func testNetworkChangeDuringStoppedSampleRestartsWithoutRechecking() async {
+        works = { [unowned self] up, n in
+            if n == 5 { self.engine.networkChanged(available: true) }
+            return !up || n >= 8
+        }
+        engine.setEnabled(true)
+        await until("resumed") { self.probes >= 9 || !self.enabled }
+        XCTAssertTrue(enabled)
+        XCTAssertEqual(system.starts, 2)
+        XCTAssertEqual(engine.status().safetyNet, "watching")
+    }
+
+    func testNetworkChangeDuringBaselineDropsInFlightSuccess() async {
+        works = { [unowned self] _, n in
+            if n == 1 { self.engine.networkChanged(available: true) }
+            return n == 1
+        }
+        engine.setEnabled(true)
+        await until("monitoring") { self.probes > 10 }
+        XCTAssertEqual(engine.status().safetyNet, "noBaseline")
+        XCTAssertEqual(system.stops, 0)
+    }
+
+    func testNetworkChangeDropsInFlightSuccess() async {
+        works = { [unowned self] _, n in
+            if n == 2 { self.engine.networkChanged(available: true) }
+            return n == 2
+        }
+        engine.setEnabled(true)
+        await until("resumed") { self.probes > 10 }
+        XCTAssertEqual(engine.status().safetyNet, "noBaseline")
+        XCTAssertEqual(system.stops, 0)
+    }
+
+    func testApprovedRelaunchCanConfirmAStallWithoutABaseline() async {
+        var allowed = ["test.proxy"]
+        let proxy = CoexistingExtension(kind: .appProxy, name: "Proxy", provider: allowed[0], enabled: true, running: true)
+        engine.readCoexistence = { .complete(.init(extensions: [proxy])) }
+        engine.allowedProxies = { allowed }
+        engine.saveAllowedProxies = { allowed = $0 }
+        enabled = true
+        system.configuration = true
+        system.sessionOnLoad = .connected
+        works = { up, _ in !up }
+        engine.begin()
+        await until("stall or unattended probes") { self.engine.state == .failed(.connectionsStalled) || self.probes > 10 }
+        XCTAssertEqual(engine.state, .failed(.connectionsStalled))
+        XCTAssertFalse(enabled)
+        XCTAssertTrue(allowed.isEmpty)
+        XCTAssertEqual(system.starts, 1)
+    }
+
     func testDisabledMakesNoConnections() async {
-        engine.probeTargets = { [] }
+        engine.configuredTargets = { [] }
         engine.setEnabled(true)
         await until("active") { self.engine.state == .active }
         XCTAssertEqual(probes, 0)

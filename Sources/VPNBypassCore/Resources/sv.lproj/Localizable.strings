@@ -919,7 +919,7 @@
 "Website" = "Webbplats";
 "Report a problem…" = "Rapportera ett problem…";
 "Copies diagnostics with other network apps' product names and opens a new issue" = "Kopierar diagnostik med produktnamn för andra nätverksappar och öppnar ett nytt ärende";
-"Diagnostics copied, including other network apps' product names. If the issue's Logs field is empty, paste them there." = "Diagnostik med produktnamn för andra nätverksappar har kopierats. Klistra in den i fältet Logs om det är tomt.";
+"Diagnostics copied, including other network apps' product names. Only the version was filled in. Review the copy before sharing it." = "Diagnostik med produktnamn för andra nätverksappar har kopierats. Bara versionen har fyllts i. Granska kopian innan du delar den.";
 "Support the project" = "Stöd projektet";
 "Two ways to give, in one menu" = "Två sätt att bidra, i en meny";
 "Choose…" = "Välj…";
@@ -1310,7 +1310,8 @@
 "Turn On Anyway" = "Slå på ändå";
 "Stop Allowing" = "Sluta tillåta";
 "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Anslutningar stannade medan dirigering per app kördes och fungerade igen när den stoppades, så den stängdes av. Troligen står en annan apps nätverkstillägg i vägen.";
-"Safety net inactive. No connection test has succeeded." = "Skyddet är inaktivt. Inget anslutningstest har lyckats.";
+"No connection test has succeeded." = "Inget anslutningstest har lyckats.";
+"Safety net inactive. No valid targets in safetyNetTargets." = "Skyddet är inaktivt. Inga giltiga mål i safetyNetTargets.";
 "Safety net disabled." = "Skyddet är avstängt.";
 "Couldn't check other proxies." = "Det gick inte att kontrollera andra proxyservrar.";
 "Another proxy is running without approval (%@)." = "En annan proxy körs utan godkännande (%@).";

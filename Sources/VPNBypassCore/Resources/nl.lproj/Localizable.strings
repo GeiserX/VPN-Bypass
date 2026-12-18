@@ -919,7 +919,7 @@
 "Website" = "Website";
 "Report a problem…" = "Meld een probleem…";
 "Copies diagnostics with other network apps' product names and opens a new issue" = "Kopieert diagnostische gegevens met de productnamen van andere netwerkapps en opent een nieuwe melding";
-"Diagnostics copied, including other network apps' product names. If the issue's Logs field is empty, paste them there." = "Diagnose met de productnamen van andere netwerkapps gekopieerd. Plak de gegevens in het veld Logs als dat leeg is.";
+"Diagnostics copied, including other network apps' product names. Only the version was filled in. Review the copy before sharing it." = "Diagnose met de productnamen van andere netwerkapps gekopieerd. Alleen de versie is ingevuld. Controleer de kopie voordat je die deelt.";
 "Support the project" = "Steun het project";
 "Two ways to give, in one menu" = "Twee manieren om bij te dragen, in één menu";
 "Choose…" = "Kies…";
@@ -1310,7 +1310,8 @@
 "Turn On Anyway" = "Toch inschakelen";
 "Stop Allowing" = "Niet meer toestaan";
 "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Verbindingen liepen vast terwijl routering per app draaide en werkten weer zodra die stopte, dus is die uitgeschakeld. Waarschijnlijk zit de netwerkextensie van een andere app in de weg.";
-"Safety net inactive. No connection test has succeeded." = "Beveiliging inactief. Er is nog geen verbindingstest geslaagd.";
+"No connection test has succeeded." = "Er is nog geen verbindingstest geslaagd.";
+"Safety net inactive. No valid targets in safetyNetTargets." = "Beveiliging inactief. Geen geldige doelen in safetyNetTargets.";
 "Safety net disabled." = "Beveiliging uitgeschakeld.";
 "Couldn't check other proxies." = "Andere proxy’s konden niet worden gecontroleerd.";
 "Another proxy is running without approval (%@)." = "Er is een andere proxy actief zonder toestemming (%@).";

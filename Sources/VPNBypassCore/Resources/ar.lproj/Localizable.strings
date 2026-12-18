@@ -919,7 +919,7 @@
 "Website" = "الموقع الإلكتروني";
 "Report a problem…" = "الإبلاغ عن مشكلة…";
 "Copies diagnostics with other network apps' product names and opens a new issue" = "ينسخ بيانات التشخيص مع أسماء منتجات تطبيقات الشبكة الأخرى ويفتح بلاغًا جديدًا";
-"Diagnostics copied, including other network apps' product names. If the issue's Logs field is empty, paste them there." = "نُسخت بيانات التشخيص مع أسماء منتجات تطبيقات الشبكة الأخرى. إذا كان حقل Logs في البلاغ فارغًا، فالصقها فيه.";
+"Diagnostics copied, including other network apps' product names. Only the version was filled in. Review the copy before sharing it." = "نُسخت بيانات التشخيص مع أسماء منتجات تطبيقات الشبكة الأخرى. مُلئ حقل الإصدار فقط. راجع النسخة قبل مشاركتها.";
 "Support the project" = "دعم المشروع";
 "Two ways to give, in one menu" = "طريقتان للدعم، في قائمة واحدة";
 "Choose…" = "اختيار…";
@@ -1310,7 +1310,8 @@
 "Turn On Anyway" = "التشغيل على أي حال";
 "Stop Allowing" = "إيقاف السماح";
 "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "توقفت الاتصالات أثناء عمل التوجيه حسب التطبيق وعادت للعمل بعد إيقافه، لذا تم إيقاف تشغيله. على الأرجح يعترض طريقه ملحق شبكة لتطبيق آخر.";
-"Safety net inactive. No connection test has succeeded." = "الحماية غير نشطة. لم ينجح أي اختبار اتصال بعد.";
+"No connection test has succeeded." = "لم ينجح أي اختبار اتصال بعد.";
+"Safety net inactive. No valid targets in safetyNetTargets." = "الحماية غير نشطة. لا توجد وجهات صالحة في safetyNetTargets.";
 "Safety net disabled." = "الحماية معطلة.";
 "Couldn't check other proxies." = "تعذّر التحقق من خوادم الوكيل الأخرى.";
 "Another proxy is running without approval (%@)." = "يعمل وكيل آخر دون موافقة (%@).";

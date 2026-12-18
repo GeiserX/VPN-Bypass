@@ -9,7 +9,7 @@
 // carries versions, the VPN type, the mode, counts and recent warnings. User-entered domains,
 // addresses, services, rules, routes, URLs, e-mail addresses and user folders are replaced before
 // they leave the app. Other network apps' product names are retained so coexistence failures can
-// be diagnosed.
+// be diagnosed. Only the version goes into the GitHub bug form URL.
 
 import AppKit
 import SwiftUI
@@ -141,6 +141,7 @@ enum Diagnostics {
             parts.append("declined \(declined.isEmpty ? "none" : declined.joined(separator: ", "))")
             parts.append("lease expiries \(s.leaseExpiries ?? 0)")
             if let net = s.safetyNet { parts.append("safety net \(net)") }
+            if let warning = s.safetyNetTargetWarning { parts.append(warning) }
             if let guardState = s.coexistence {
                 parts.append(guardState == "unreadable" ? "couldn't check other proxies" : "guard \(guardState)")
             }
@@ -187,22 +188,15 @@ enum Diagnostics {
         return out
     }
 
-    /// The new-issue page on the bug form, with the version filled in and the bundle in the Logs
-    /// field when the link stays short enough for a browser; the clipboard holds it either way.
-    static func issueURL(version: String, bundle: String, maxLength: Int = 7000) -> URL {
-        func url(includingLogs: Bool) -> URL {
-            var components = URLComponents(url: AboutPage.repositoryURL.appendingPathComponent("issues/new"),
-                                           resolvingAgainstBaseURL: false)!
-            var items = [URLQueryItem(name: "template", value: "bug_report.yml"),
-                         URLQueryItem(name: "version", value: version)]
-            if includingLogs { items.append(URLQueryItem(name: "logs", value: bundle)) }
-            components.queryItems = items
-            // URLComponents leaves "+" alone, and the form would read it as a space.
-            components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-            return components.url!
-        }
-        let full = url(includingLogs: true)
-        return full.absoluteString.count <= maxLength ? full : url(includingLogs: false)
+    /// Product names can also occur in old log entries, even for apps no longer
+    /// installed. Keep the entire bundle on the clipboard for the user to review.
+    static func issueURL(version: String) -> URL {
+        var components = URLComponents(url: AboutPage.repositoryURL.appendingPathComponent("issues/new"),
+                                       resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "template", value: "bug_report.yml"),
+                                 URLQueryItem(name: "version", value: version)]
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return components.url!
     }
 
     /// The live state, read on the main actor when the button is pressed.
@@ -288,7 +282,7 @@ struct AboutTab: View {
             }
 
             if reportCopied {
-                Text("Diagnostics copied, including other network apps' product names. If the issue's Logs field is empty, paste them there.")
+                Text("Diagnostics copied, including other network apps' product names. Only the version was filled in. Review the copy before sharing it.")
                     .font(Theme.Font.detail)
                     .foregroundColor(Theme.textSecondary)
                     .multilineTextAlignment(.center)
@@ -345,7 +339,7 @@ struct AboutTab: View {
             let text = Diagnostics.bundle(Diagnostics.current(RouteManager.shared, otherExtensions: others))
             NSPasteboard.general.clearContents()
             reportCopied = NSPasteboard.general.setString(text, forType: .string)
-            NSWorkspace.shared.open(Diagnostics.issueURL(version: AboutPage.appVersion, bundle: text))
+            NSWorkspace.shared.open(Diagnostics.issueURL(version: AboutPage.appVersion))
         }
     }
 }

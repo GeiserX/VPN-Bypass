@@ -919,7 +919,7 @@
 "Website" = "网站";
 "Report a problem…" = "报告问题…";
 "Copies diagnostics with other network apps' product names and opens a new issue" = "复制包含其他网络应用产品名称的诊断信息并打开新问题";
-"Diagnostics copied, including other network apps' product names. If the issue's Logs field is empty, paste them there." = "已复制诊断信息，其中包含其他网络应用的产品名称。如果问题中的 Logs 字段为空，请将诊断信息粘贴到该字段。";
+"Diagnostics copied, including other network apps' product names. Only the version was filled in. Review the copy before sharing it." = "已复制诊断信息，其中包含其他网络应用的产品名称。仅预填了版本。分享前请检查复制的内容。";
 "Support the project" = "支持项目";
 "Two ways to give, in one menu" = "在一个菜单中提供两种方式";
 "Choose…" = "选择…";
@@ -1310,7 +1310,8 @@
 "Turn On Anyway" = "仍然开启";
 "Stop Allowing" = "停止允许";
 "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "按应用路由运行时连接卡住，停止后又恢复正常，因此已将其关闭。很可能是另一个应用的网络扩展造成了干扰。";
-"Safety net inactive. No connection test has succeeded." = "保护功能未生效。尚无成功的连接测试。";
+"No connection test has succeeded." = "尚无成功的连接测试。";
+"Safety net inactive. No valid targets in safetyNetTargets." = "保护功能未生效。safetyNetTargets 中没有有效的目标。";
 "Safety net disabled." = "保护功能已禁用。";
 "Couldn't check other proxies." = "无法检查其他代理。";
 "Another proxy is running without approval (%@)." = "另一个代理未经批准正在运行（%@）。";

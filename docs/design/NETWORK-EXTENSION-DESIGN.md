@@ -469,23 +469,29 @@ stall after a crash.
     running processes. If another app's transparent or app proxy is enabled and its provider runs, the
     engine does not start (or stops) and shows `blocked` with the reason `otherTransparentProxy` and the
     proxy's name. "Turn On Anyway" (or `vpnb engine.on anyway=yes`) remembers the proxies found at that
-    moment. A new one blocks again. Turning the switch off, "Stop Allowing", or a trip of the safety net
+    moment. A new one blocks again. "Stop Allowing" or any manual or automatic switch-off
     withdraws it. The guard uses an exact allowlist of verified VPN-client providers and teams, such
     as GlobalProtect's split tunnel. Every other enabled and running TunnelType 2 provider counts as
     another transparent proxy. An unreadable store is logged and shown in status without blocking.
-    An enabled entry that cannot be decoded is an unknown other proxy and blocks until approved.
+    An undecodable entry blocks only if the fallback reader finds an enabled type 2 section
+    with a provider identifier and excludes our application and provider.
     The store is re-read on every heartbeat for current status, without automatically stopping a
     running session solely because a proxy appeared.
   - *Safety net* (`PerAppSafetyNet`). The app attempts a TCP handshake without application data
     before a fresh start and while the session runs. It tries `flowEngine.safetyNetTargets` in order
-    until one succeeds (default `1.1.1.1:443`, then `8.8.8.8:443`). An empty list disables checks
-    (`inactive`). The extension declines the app's own connections, so checks follow the path of
-    unlisted apps. There is no separate physical-egress probe. Checks run every 20 s for five
+    until one succeeds (default `1.1.1.1:443`, then `8.8.8.8:443`). It uses the first three valid
+    targets and reports ignored entries by count. An empty list disables checks (`inactive`).
+    A nonempty list with no valid entries gives `invalidTargets`. The extension declines the app's
+    own connections, so checks follow the path of unlisted apps. There is no separate physical-egress probe. Checks run every 20 s for five
     minutes after a start or network change, then every two minutes.
-    Failures count only with the network up and a successful check in this session or within
-    the last ten minutes with the session down. Until then status shows `noBaseline`. Three
-    consecutive failures spanning at least 30 s and at most two intervals plus 50 s stop the
-    session. The app waits up to 10 s for it to stop. Only then does it test up to three times.
+    Failures count only with the network up. Normally a successful check in this session or
+    within the last ten minutes with the session down is required. Until then status shows
+    `noBaseline`. With an approved proxy active, a session may already be stalled at relaunch,
+    so the stopped test can establish the first baseline. Three consecutive failures spanning
+    at least 30 s stop the session. The maximum span is two waits plus two rounds of sequential
+    timeouts (5 s per target) and 50 s of timer slack. Network changes discard pending probes
+    and comparisons. Changing the effective targets also discards the baseline.
+    The app waits up to 10 s for the session to stop. Only then does it test up to three times.
     A pass restarts the session for two more checks 5 s apart. Two failures turn routing off
     until the user intervenes (`failed`, `connectionsStalled`) and withdraw any proxy approval.
     A pass returns to monitoring. A stop timeout or failed session-down checks restart monitoring

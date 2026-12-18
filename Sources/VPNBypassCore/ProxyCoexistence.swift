@@ -24,8 +24,8 @@
 // provider runs: a system extension runs from
 // /Library/SystemExtensions/<UUID>/<provider id>.systemextension/. It is read here with its own
 // stand-ins, apart from the kill switch's, so an odd entry here can never hide a kill switch.
-// An unreadable store means an explicit warning. An enabled undecodable configuration
-// needs its own approval, keyed by the configuration UUID.
+// An unreadable store means an explicit warning. An undecodable enabled type 2 proxy with
+// another provider needs its own approval, keyed by the configuration UUID.
 
 import Darwin
 import Foundation
@@ -176,19 +176,14 @@ enum ProxyCoexistence {
         for id in ids {
             let config = unarchiver.decodeObject(of: CoexistenceConfigurationStub.self, forKey: id)
             if unarchiver.error != nil || config == nil {
-                // Read just Enabled, without asking Foundation to instantiate an unfamiliar
-                // protocol. A decode error sticks, so the following entry needs a fresh reader.
-                if enabledEntry(data, key: id, classes: classes) { unknown.append(id) }
+                // Read only the fields that identify another enabled app proxy. A decode
+                // error sticks, so the following entry needs a fresh reader.
+                if unknownProxy(data, key: id, classes: classes) { unknown.append(id) }
                 guard let fresh = makeUnarchiver(data) else { return nil }
                 unarchiver = fresh
                 continue
             }
             guard var info = config?.info else { continue }
-            if info.vpnEnabled == true, (info.tunnelType == nil || (info.tunnelType == 2 && info.vpnProvider?.isEmpty != false)),
-               info.application?.hasPrefix(ownApplicationPrefix) != true {
-                unknown.append(id)
-                info.tunnelType = nil
-            }
             // A diagnostic-only protocol with an unexpected class must never discard the VPN.
             let extra = diagnostics?.decodeObject(of: CoexistenceDiagnosticsStub.self, forKey: id)
             if diagnostics?.error != nil {
@@ -320,6 +315,10 @@ enum ProxyCoexistence {
         ("NETunnelProviderProtocol", CoexistenceProtocolStub.self),
         ("NEDNSProxyProviderProtocol", CoexistenceProtocolStub.self),
         ("NEVPNProtocol", CoexistenceProtocolStub.self),
+        ("NEVPNProtocolIKEv2", CoexistenceProtocolStub.self),
+        ("NEVPNProtocolIPSec", CoexistenceProtocolStub.self),
+        ("NEVPNProtocolL2TP", CoexistenceProtocolStub.self),
+        ("NEVPNProtocolPPTP", CoexistenceProtocolStub.self),
     ]
 
     private static func makeUnarchiver(_ data: Data) -> NSKeyedUnarchiver? {
@@ -336,11 +335,16 @@ enum ProxyCoexistence {
         return u
     }
 
-    private static func enabledEntry(_ data: Data, key: String, classes: [String]) -> Bool {
+    private static func unknownProxy(_ data: Data, key: String, classes: [String]) -> Bool {
         guard let u = makeUnarchiver(data) else { return false }
-        // Neither the configuration nor its section class has to be known to read flags.
+        // The root, section or protocol class may be unfamiliar. Map all three to
+        // the same minimal reader and use the same identity exclusions as report().
         for name in classes { u.setClass(CoexistenceFlagsStub.self, forClassName: name) }
-        return u.decodeObject(of: CoexistenceFlagsStub.self, forKey: key)?.enabled == true
+        guard let config = u.decodeObject(of: CoexistenceFlagsStub.self, forKey: key),
+              config.application?.hasPrefix(ownApplicationPrefix) != true,
+              let section = config.section, section.enabled, section.tunnelType == 2,
+              let provider = section.provider, !provider.isEmpty else { return false }
+        return !provider.hasPrefix(ownApplicationPrefix)
     }
 }
 
@@ -355,10 +359,22 @@ final class CoexistenceEnabledStub: NSObject, NSSecureCoding {
 @objc(VPNBypassCoexistenceFlagsStub)
 final class CoexistenceFlagsStub: NSObject, NSSecureCoding {
     static var supportsSecureCoding: Bool { true }
+    let application: String?
+    let section: CoexistenceFlagsStub?
     let enabled: Bool
+    let tunnelType: Int?
+    let provider: String?
+
     init?(coder: NSCoder) {
-        enabled = optionalBool(coder, "Enabled") == true || ["VPN", "AppVPN"].contains {
-            coder.decodeObject(of: CoexistenceFlagsStub.self, forKey: $0)?.enabled == true
+        application = coder.decodeObject(of: NSString.self, forKey: "Application") as String?
+        section = coder.decodeObject(of: CoexistenceFlagsStub.self, forKey: "AppVPN")
+            ?? coder.decodeObject(of: CoexistenceFlagsStub.self, forKey: "VPN")
+        enabled = optionalBool(coder, "Enabled") == true
+        tunnelType = coder.containsValue(forKey: "TunnelType") ? coder.decodeInteger(forKey: "TunnelType") : nil
+        if let proto = coder.decodeObject(of: CoexistenceFlagsStub.self, forKey: "Protocol") {
+            provider = proto.provider
+        } else {
+            provider = providerIdentifier(coder)
         }
     }
     func encode(with coder: NSCoder) {}
@@ -393,7 +409,7 @@ final class CoexistenceConfigurationStub: NSObject, NSSecureCoding {
         info.applicationName = coder.decodeObject(of: NSString.self, forKey: "ApplicationName") as String?
         let app = coder.decodeObject(of: CoexistenceSectionStub.self, forKey: "AppVPN")
         if let vpn = app ?? coder.decodeObject(of: CoexistenceSectionStub.self, forKey: "VPN") {
-            info.tunnelType = vpn.tunnelType ?? (app != nil ? 2 : nil)
+            info.tunnelType = vpn.tunnelType
             info.vpnEnabled = vpn.enabled
             info.vpnProvider = vpn.proto?.provider
             info.vpnRequirement = vpn.proto?.requirement
@@ -405,8 +421,8 @@ final class CoexistenceConfigurationStub: NSObject, NSSecureCoding {
 }
 
 /// An NEVPN, NEVPNApp or NEDNSProxy: Enabled, TunnelType (NEVPN only) and the protocol.
-/// The protocol is decoded only for an app proxy or a DNS proxy, so a VPN's IKEv2 or IPsec
-/// protocol class never has to be known here.
+/// A DNS proxy has no tunnel type. Built-in VPNs may also omit it, but only an
+/// explicit type 2 on a VPN or AppVPN is evidence of an app proxy.
 @objc(VPNBypassCoexistenceSectionStub)
 final class CoexistenceSectionStub: NSObject, NSSecureCoding {
     static var supportsSecureCoding: Bool { true }
@@ -428,6 +444,11 @@ final class CoexistenceSectionStub: NSObject, NSSecureCoding {
     func encode(with coder: NSCoder) {}
 }
 
+private func providerIdentifier(_ coder: NSCoder) -> String? {
+    (coder.decodeObject(of: NSString.self, forKey: "NEProviderBundleIdentifier")
+        ?? coder.decodeObject(of: NSString.self, forKey: "ProviderBundleIdentifier")) as String?
+}
+
 @objc(VPNBypassCoexistenceProtocolStub)
 final class CoexistenceProtocolStub: NSObject, NSSecureCoding {
     static var supportsSecureCoding: Bool { true }
@@ -435,8 +456,7 @@ final class CoexistenceProtocolStub: NSObject, NSSecureCoding {
     let requirement: String?
 
     init?(coder: NSCoder) {
-        provider = (coder.decodeObject(of: NSString.self, forKey: "NEProviderBundleIdentifier")
-            ?? coder.decodeObject(of: NSString.self, forKey: "ProviderBundleIdentifier")) as String?
+        provider = providerIdentifier(coder)
         requirement = coder.decodeObject(of: NSString.self, forKey: "DesignatedRequirement") as String?
     }
 

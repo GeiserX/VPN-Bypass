@@ -212,17 +212,39 @@ final class GeneralAboutModelTests: XCTestCase {
         XCTAssertTrue(text.contains("Helper: 1.5.0, failed(\"Cannot copy /Users/<user>"), text)
     }
 
+    @MainActor func testDiagnosticsReportInvalidTargetsWithoutTheirValues() async {
+        let engine = FlowEngineManager(system: FakeFlowEngineSystem())
+        engine.isEnabled = { true }
+        engine.configuredTargets = { ["private.example:123"] }
+        engine.probe = { _ in false }
+        engine.begin()
+        var i = input(recent: [])
+        i.perApp = engine.status()
+        let text = Diagnostics.bundle(i)
+        XCTAssertTrue(text.contains("invalidTargets") && text.contains("1 invalid"))
+        XCTAssertFalse(text.contains("private.example"))
+        engine.setEnabled(false)
+    }
+
+    func testIssueLinkExcludesNetworkInventoryAndWarnings() throws {
+        var i = input(recent: [.init(timestamp: Date(), level: .warning, message: "Turn On Anyway approved OldProxy")])
+        i.otherExtensions = [.init(kind: .appProxy, name: "NewProxy", enabled: true, running: true)]
+        let text = Diagnostics.bundle(i)
+        XCTAssertTrue(text.contains("NewProxy") && text.contains("OldProxy"))
+        let url = Diagnostics.issueURL(version: i.appVersion)
+        let query = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+        XCTAssertEqual(query.map(\.name), ["template", "version"])
+        XCTAssertFalse(url.absoluteString.contains("NewProxy") || url.absoluteString.contains("OldProxy"))
+    }
+
     func testTheIssueLinkFillsTheBugForm() throws {
-        let url = Diagnostics.issueURL(version: "6.0.0", bundle: "a+b = c")
+        let url = Diagnostics.issueURL(version: "6.0.0+build")
         let parts = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
         XCTAssertEqual(parts.path, "/GeiserX/VPN-Bypass/issues/new")
         let items = Dictionary(uniqueKeysWithValues: (parts.queryItems ?? []).map { ($0.name, $0.value ?? "") })
         XCTAssertEqual(items["template"], "bug_report.yml")
-        XCTAssertEqual(items["version"], "6.0.0")
-        XCTAssertEqual(items["logs"], "a+b = c")
-        XCTAssertTrue(url.absoluteString.contains("a%2Bb"), "a + would reach the form as a space")
-        let long = Diagnostics.issueURL(version: "6.0.0", bundle: String(repeating: "x", count: 9000))
-        XCTAssertFalse(long.absoluteString.contains("logs="), "a bundle too long for a link stays on the clipboard only")
+        XCTAssertEqual(items["version"], "6.0.0+build")
+        XCTAssertTrue(url.absoluteString.contains("%2B"), "a + would reach the form as a space")
     }
 }
 

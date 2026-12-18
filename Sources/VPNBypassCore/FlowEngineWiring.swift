@@ -28,8 +28,8 @@ extension FlowEngineManager {
         readCoexistence = {
             await Task.detached { ProxyCoexistence.readResult(path: VPNKillSwitchReader.configurationsPath) }.value
         }
-        probeTargets = { rm.config.flowEngine.safetyNetTargets.compactMap(ConnectivityProbe.Target.init(rawValue:)) }
-        probe = { [weak self] in await ConnectivityProbe.run(targets: self?.probeTargets?() ?? []) }
+        configuredTargets = { rm.config.flowEngine.safetyNetTargets }
+        probe = { await ConnectivityProbe.run(targets: $0) }
         allowedProxies = { rm.config.flowEngine.allowedProxies }
         saveAllowedProxies = { keys in
             rm.config.flowEngine.allowedProxies = keys
