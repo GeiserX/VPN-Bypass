@@ -266,7 +266,7 @@ The ledger is `WildcardLedger` (`WildcardRoutes.swift:391-438`), reused unchange
 
 ### C.4 Ledger and persistence
 
-- **File:** `~/Library/Application Support/VPN Bypass/app-routes.json`, next to `wildcard-routes.json` (`RouteManager.swift:534`). Mode 0600, written atomically (`WildcardLedger.save`).
+- **File:** `~/Library/Application Support/VPNBypass/app-routes.json`, next to `wildcard-routes.json` (`RouteManager.swift:534`). Mode 0600, written atomically (`WildcardLedger.save`).
 - **Not** exported and **not** in profiles.
 - **Saved** 2 s after any new address is added (debounced), at every maintenance pass, and at once when cleared. A crash therefore leaves at most 2 s of untracked routes.
 - **`ledgerDestinations(config:)`** returns the ledger addresses whose `ruleID` is a Direct matcher of `FlowPolicyCompiler.compile(Input(config:, paused:false, killSwitchActive:false, physicalInterface:nil, tunnelOwnerTeams:[]))` and whose `lastSeen` is within `unownedCap`. It is empty unless `wantsRoutes`.
