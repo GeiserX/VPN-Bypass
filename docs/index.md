@@ -115,7 +115,7 @@ flowchart LR
 
 ## What it does not do
 
-- Routes cannot tell apps apart on their own: a route is about where traffic goes, never about which process sent it. Per-app routing (off by default) covers listed apps in two ways: the System extension method moves each connection of a listed app, and the Routes method learns which servers listed apps connect to and routes those addresses around the VPN; see [Per-app routing](how-it-works.md#per-app-routing).
+- Routes cannot tell apps apart on their own: a route is about where traffic goes, never about which process sent it. Per-app routing (off by default) covers listed apps in two ways. The System extension method moves new TCP connections to public IPv4 addresses from listed apps, and leaves UDP, IPv6 and interface-bound connections on their path. The Routes method learns which servers listed apps connect to and routes those addresses around the VPN. See [Per-app routing](how-it-works.md#per-app-routing).
 - It never touches Tailscale's own range, loopback, or kernel-reserved addresses, whatever a rule asks for, and it never picks Tailscale as the VPN to act on. See [Addresses that are never touched](coexistence.md#addresses-that-are-never-touched).
 - It does not change what your VPN client does with DNS. The `/etc/hosts` option works around a client that forces DNS through the tunnel; it does not switch that off.
 

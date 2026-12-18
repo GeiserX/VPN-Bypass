@@ -157,10 +157,10 @@ Per-app routing offers two methods (chosen in Settings > General > Per-app routi
 | macOS & approvals | Needs macOS 15+, `/Applications`, and two approvals in System Settings | Works on macOS 13+, needs no extension or approval (uses helper 2.12.0+) |
 | Beside Proxifier / transparent proxies | Waits while another transparent proxy runs (or needs Turn On Anyway) | Works beside Proxifier for connections Proxifier sends directly |
 | Protocols | TCP only (public IPv4) | TCP and connected UDP (including QUIC), public IPv4 |
-| First connection to a new server | Routed around the VPN from the first packet | Stays in the VPN; new connections to that server usually go around the VPN within a second or two |
+| First connection to a new server | Routed around the VPN from the first packet | Goes through the VPN and may stall if still open when its route is added; new connections to that server go around the VPN within a second or two |
 | Shared server addresses | Only the listed app skips the VPN | Any other app that reaches those same IP addresses skips the VPN too |
 | Processes of other users / root | Matched by macOS | Not visible without root; shown as unreadable on the app's row |
-| Expiry / turn off | Turning off removes the extension (asks for password) | Routes expire 10 min after last use (at most 60 min after last listed-app use), and are removed at once when turned off, paused, or when the VPN disconnects |
+| Expiry / turn off | Turning off removes the extension (asks for password) | Routes expire about 10 min after listed apps stop using them (up to 60 min while another app keeps a connection open), and are removed at once when turned off, paused, or when the VPN disconnects (open connections to those servers may stall until reconnect) |
 
 Both methods match processes by the exact same rule: signing identifier (dotted pattern, exact or dot-boundary child) or executable basename (dotless pattern). Neither method matches unrelated child helpers by parent PID or shared system XPC services; list a helper's executable name separately if needed. Both decline VPN Bypass itself, Apple's system services, protected VPN/security teams, and the live tunnel owners' teams.
 
@@ -169,12 +169,12 @@ Both methods match processes by the exact same rule: signing identifier (dotted 
 While the Routes method is active and the VPN is connected, the app scans running processes every 5 seconds (and on app launch/quit) and inspects sockets of matched same-user processes every 1 second. For each public IPv4 remote address (excluding ports 53 and 853, RFC 6890 / fake-IP ranges, gateways, DNS servers, VPN Only ranges, and Custom non-Direct ranges), the app asks the helper (`addAppRoutes`) to install a guarded `/32` host route via the local router. The helper checks the routing table on its serial queue and **refuses** if another program already owns a host route for that address (such as OpenVPN's server pin); it never overwrites another program's route.
 
 **Limits of the Routes method:**
-- **First connection:** a connection already open when its route is added stays in the VPN until the app reconnects (`via VPN` count).
+- **First connection:** the first connection to a new server goes through the VPN. If it is still open when its route is added, it may stall until the app reconnects (`via VPN` count). Turning Routes off removes these routes at once, and a connection still open to one of those servers may stall until the app reconnects.
 - **Shared addresses:** routes work per IP address, so any other app connecting to the same server also skips the VPN until the route expires (10 minutes idle with no open TCP peer, capped at 60 minutes after the last listed-app sighting).
 - **IPv6:** never routed; IPv6 connections keep their normal route and are counted per app.
-- **Other users and system daemons:** unprivileged socket reads cannot inspect processes owned by root or another user; those are counted as `unreadable`.
+- **Other users and system daemons:** unprivileged socket reads cannot inspect processes owned by root or another user, or any process whose socket list cannot be read; those are counted as `unreadable`.
 - **Other proxy apps:** connections that another proxy app sends to a proxy server keep that path; set the app to Direct there. Sockets with no remote address are counted as `no address`.
-- **Direct path failed:** if connections to a newly routed server fail to establish directly (for example under a `pf` kill switch), the route is removed after 20 seconds and backed off for 30 minutes.
+- **Direct path failed:** during the first 20 seconds after a route is installed, Routes watches direct TCP attempts to that server. If they stay in `SYN_SENT` and never establish (for example under a `pf` kill switch), Routes removes the route and sends that server back through the VPN for 30 minutes. Once those first 20 seconds pass, the watch stops, so a direct-path failure that starts later does not trigger this fallback.
 - **Crash:** a normal quit removes every learned per-app route. After a crash, relaunching adopts or cleans them up from `app-routes.json`; without relaunching, they remain until reboot like listed routes.
 
 ### System extension method

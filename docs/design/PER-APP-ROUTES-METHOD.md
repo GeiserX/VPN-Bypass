@@ -477,7 +477,7 @@ public enum AppRoutesState: Equatable, Sendable {
 | 17 | Profile switch (`commitProfileChange`, `:7519-7540`) | As row 16, with the new profile's Apps list; log `Apps list N on` | Active, or `noApps(emptyList/allOff)` with "The Apps list belongs to the current network profile." | Switch profile, or edit Apps |
 | 18 | Config import (`:887-965`) | Via `$config`: method and switch from the file; a 6.6.2 export → extension method | As imported | Picker / switch |
 | 19 | App removed or turned off on the Apps list (or its Custom rule) | Its routes removed now (kernel kept if another source holds the address) | Row gone/off; counts drop | Re-add |
-| 20 | Listed app opens a connection to a new server | Route within ≤ 1 s; that first connection stays in the VPN (`viaVPN` count) | "Running · N servers around the VPN" | — |
+| 20 | Listed app opens a connection to a new server | Route within ≤ 1 s; that first connection goes through the VPN and may stall once if still open when its route is added (`viaVPN` count) | "Running · N servers around the VPN" | — |
 | 21 | Listed app quits, crashes or relaunches | Nothing at once; routes go 10 min after last use with no ESTABLISHED peer, at most 60 min after the last listed use; a relaunch within that reuses them | Row "Not running" | Switch off for at once |
 | 22 | VPN Bypass quits | `cleanupOnQuit` removes all; in-flight add caught by `pendingKernelAdds` | — | — |
 | 23 | VPN Bypass crash, then relaunch | Kernel routes kept by the startup sweep (`ledgerDestinations`), then adopted; unwanted ones removed by launch cleanup | As configured | — |
@@ -574,8 +574,8 @@ Method                          [ System extension | Routes ]
   - System extension: *"Moves each connection of a listed app as it opens. Needs your approval in System Settings, and waits while another transparent proxy such as Proxifier runs."*
   - Routes: *"Adds a route around the VPN for each server a listed app connects to. Needs no extension or approval, and works beside Proxifier."*
 - **Routes explanation** (replaces `explanation()`, `approvals()`, the safety-net notes and `updateNote()` under Routes):
-  > *"VPN Bypass watches the connections of the apps on your Apps list and sends the servers they reach around the VPN. Good to know: a connection that was already open stays in the VPN until the app reconnects. Any other app that reaches those same servers also skips the VPN. IPv6 connections keep their normal route. Apps run by another user or by the system are not seen. Connections that another proxy app sends to a proxy server keep that path; set the app to Direct there. A route goes 10 minutes after the apps stop using it, and at once when you turn this off."*
-- **Routes off note:** *"Turning it off removes these routes at once. Connections already open finish where they are."*
+  > *"VPN Bypass watches the connections of the apps on your Apps list and sends the servers they reach around the VPN. Good to know: the first connection to a new server goes through the VPN, and if it is still open when its route is added it may stall until the app reconnects. Any other app that reaches those same servers also skips the VPN. IPv6 connections keep their normal route. Apps run by another user or by the system are not seen. Connections that another proxy app sends to a proxy server keep that path; set the app to Direct there. A route goes about 10 minutes after the apps stop using it (up to an hour while another app keeps a connection to that server open), and at once when you turn this off."*
+- **Routes off note:** *"Turning it off removes these routes at once. A connection that is still open to one of these servers may stall until the app reconnects."*
 - **Routes pause note:** *"Pause takes these routes out too."*
 - **State lines** (`AppRoutesState.line(in:)`, new file `AppRoutesWords.swift`):
 
@@ -616,7 +616,7 @@ Method                          [ System extension | Routes ]
 - **Apps row detail under Routes:**
   - *"Running · \(n) servers around the VPN"*
   - *"Not running"*
-  - *"Runs as another user, so Routes can't see its connections"*
+  - *"Routes can't read its connections (it may run as another user)"*
   - suffix *" · also uses IPv6, which keeps its normal route"*
 - **Apps notice** adds the shared-destination caveat once.
 - **Status per-app row:** *"Per-app routing (Routes): 14 servers for 2 apps"* / *"Per-app routing (System extension): <state>"*.
@@ -954,7 +954,7 @@ Not touched: `docs/CHANGELOG.md` (frozen). No new site page, so no nav change. `
 
 ### K.2 Risks kept
 
-- **R1. The first connection is in the tunnel.** An established utun-sourced flow is expected to stay on utun (XNU source-interface selection), and reconnects go direct. Shown as `viaVPN`. To verify live (S3).
+- **R1. The first connection is in the tunnel.** When the routing table changes, macOS re-looks-up the route of an open connection while keeping its old source address, so an established utun-sourced flow may stall until the app reconnects, and reconnects go direct. Shown as `viaVPN`. To verify live (S3).
 - **R2. Shared CDN addresses take other apps around the VPN.** Bounded by public-only, the excluded hosts and ranges, `alreadyRouted`, 10 min idle / 60 min unowned, the limiter and the cap. Said in the UI, CLI and docs.
 - **R3. Proxifier.**
   - **Proxy** rules: the routes do nothing for the listed apps and still bypass the shared address for others.
@@ -976,11 +976,11 @@ Not touched: `docs/CHANGELOG.md` (frozen). No new site page, so no nav change. `
 
 | # | Question | Exact test | If it fails |
 |---|---|---|---|
-| S1 | Unprivileged reads of IINA/VLC sockets | As the user: `lsof -nP -iTCP -iUDP -a -p $(pgrep -x IINA)` and the same for `VLC` while streaming (lsof uses the same `proc_pidfdinfo`). Expect remote addresses. | The row shows "can't see its connections"; documented |
+| S1 | Unprivileged reads of IINA/VLC sockets | As the user: `lsof -nP -iTCP -iUDP -a -p $(pgrep -x IINA)` and the same for `VLC` while streaming (lsof uses the same `proc_pidfdinfo`). Expect remote addresses. | The row shows "can't read its connections"; documented |
 | S2 | Under Proxifier (IINA rule Direct): does IINA's socket show the real remote, and does Proxifier's re-dial follow a `/32`? | `lsof -nP -i -a -p $(pgrep -x IINA)` → note `<ip>`; `sudo route -n add -host <ip> 192.168.1.254`; `sudo lsof -nP -i@<ip>`: Proxifier's socket must have an en3 local address (192.168.1.x). Repeat with "Resolve hostnames through proxy" on and note whether the address is 198.18.x. | Empty or fake address → refused (no effect, no leak); `unaddressed` shows it; docs say "use Proxifier Direct + Routes cannot help" |
 | S3 | An established utun-sourced flow when a `/32` appears | `curl --limit-rate 100k -o /dev/null https://<cdn>/<big>` through the VPN; `netstat -anp tcp \| grep <ip>` shows the utun local address; `sudo route -n add -host <ip> 192.168.1.254`; watch curl's byte counter keep moving, and a new `curl` show an en3 local address | If it stalls: docs say the first connection breaks once per server |
 | S4 | Removing the `/32` under an en3-sourced flow | After S3's second curl: `sudo route -n delete -host <ip>`; curl must continue (expected through en3's scoped default) | If it breaks: raise `idleTTL` to 30 min and require no ESTABLISHED peer for `unownedCap` too |
-| S5 | Sweep cost | `VPNB_LIVE_NETWORK=1 swift test --filter AppSocketSweepLiveTests`: median scan and tick time | Raise the scan interval to 10 s |
+| S5 | Sweep cost | `VPNB_LIVE_NETWORK=1 swift test --filter AppSocketSweepTests.testLiveSweepSeesOwnConnection`: median scan and tick time (also passed on macOS 27.2.1: 338 processes, median scan 0.55 ms) | Raise the scan interval to 10 s |
 | S6 | Unbound root query to 127.0.0.54 and owner lookup | `dig @127.0.0.54 example.com` (works per the issue); `sudo lsof -nP -iUDP@127.0.0.54:53` names dnscrypt-proxy; `codesign -dv` on it shows its team (or none) | No listener found → precise skip text |
 | S7 | Is 127.0.0.54 on en3's **scoped** resolver? | Reporter: full `scutil --dns`; the "DNS configuration (for scoped queries)" resolver with `if_index … (en3)` lists `nameserver[0] : 127.0.0.54` | If only the unscoped default has it: the wildcard stays skipped with the precise text; docs say add a plain IPv4 fallback or set DNS on the Ethernet service |
 | S8 | Symptom (c) | Reporter: `vpnb app.list`, `profiles` / `activeProfileId` from `config.json`, and whether the log was filtered | Docs only |
