@@ -273,6 +273,9 @@ final class PerAppSwitch: ObservableObject {
         var inFlight: Int
         /// The pass ran and nothing is left.
         var settled: Bool
+        /// Another command turned per-app routing on again or changed the method during the wait:
+        /// what this reply could say is no longer the state.
+        var superseded = false
     }
 
     /// The Routes switch off (`vpnb engine.off`), then the engine's pass at once rather than after
@@ -287,6 +290,10 @@ final class PerAppSwitch: ObservableObject {
         engine.requestSync()
         let deadline = Date().addingTimeInterval(timeout)
         while true {
+            if isOn || method != .routes {
+                let left = routesLeft()
+                return RoutesOffOutcome(remaining: left.remaining, inFlight: left.inFlight, settled: false, superseded: true)
+            }
             let left = routesLeft()
             let passRan = engine.state == .off
             if passRan && left.remaining == 0 && left.inFlight == 0 {

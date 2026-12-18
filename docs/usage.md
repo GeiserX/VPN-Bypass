@@ -155,7 +155,7 @@ read -rs PASS && printf '%s' "$PASS" | vpnb route.set id=<uuid> pass:-
 - `vpnb engine.remove` removes the extension and its configuration even when the switch is already off or the Routes method is selected. Under Routes it removes only the extension: the Routes method stays on or off as it was.
 - `vpnb engine.routes` (read-only) lists every server address currently routed by the Routes method, with the app name, gateway and last-seen age. A route goes about 10 minutes after the listed apps stop using it, or up to an hour while another app keeps a connection to it open.
 
-Both commands return as soon as they request the extension's removal. Scripts can check the `removal` field in `engine.status`, under either method, for `removing`, `removed`, `needsRestart` (macOS will finish at the next restart) or `failed`.
+Neither command waits for the extension's removal: each returns as soon as it has asked for it. Scripts can check the `removal` field in `engine.status`, under either method, for `removing`, `removed`, `needsRestart` (macOS will finish at the next restart) or `failed`.
 
 The `coexistence` field shows `blocked` (state `blocked`, reason `otherTransparentProxy`) or `allowed` (Turn On Anyway), with product names in `otherProxies`. A new proxy detected during a session shows as `unapproved`. If the store cannot be checked, the field shows `unreadable`.
 

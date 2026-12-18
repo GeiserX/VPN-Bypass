@@ -172,6 +172,8 @@ final class PerAppReviewFixesTests: XCTestCase {
         XCTAssertTrue(left.contains("engine.routes"), left)
         let pending = ControlSurface.routesOffMessage(.init(remaining: 0, inFlight: 0, settled: false))
         XCTAssertFalse(pending.contains("were removed"), pending)
+        XCTAssertTrue(pending.contains("holds no route now"), pending)
+        XCTAssertFalse(pending.contains("still being removed"), pending)
     }
 
     func testEngineRemoveUnderRoutesSaysRoutesStays() {

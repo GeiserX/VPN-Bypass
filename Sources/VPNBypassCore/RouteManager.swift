@@ -5561,6 +5561,9 @@ final class RouteManager: ObservableObject {
     /// service that is off is no clash when the edited service already has `name` (or
     /// `keepsName` says so, for a service put back by Undo): it holds that built-in off.
     func customServiceNameClash(_ name: String, excluding id: String? = nil, keepsName: Bool = false) -> ServiceNameClash? {
+        // The name the service is stored under: "app:<uuid>" is saved as "app: <uuid>" (reserved
+        // for per-app routes), so the check must see that form or two services share one source.
+        let name = AppRouteSource.unreserved(name)
         let ownName = id.flatMap { id in config.services.first { $0.id == id }?.name }
         let keeps = keepsName || ownName.map {
             $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -5571,6 +5574,7 @@ final class RouteManager: ObservableObject {
     /// Saves nothing and returns the clash when `name` is taken (see `ServiceNameClash`).
     @discardableResult
     func addCustomService(name: String, domains: [String], ipRanges: [String]) -> ServiceNameClash? {
+        let name = AppRouteSource.unreserved(name)
         if let clash = customServiceNameClash(name) {
             log(.warning, "Custom service not added: \(clash.message)")
             return clash
@@ -5621,6 +5625,7 @@ final class RouteManager: ObservableObject {
     /// `name` (see `ServiceNameClash`). Keeping the service's own name is not a clash.
     @discardableResult
     func updateCustomService(id: String, name: String, domains: [String], ipRanges: [String]) -> ServiceNameClash? {
+        let name = AppRouteSource.unreserved(name)
         guard let index = config.services.firstIndex(where: { $0.id == id && $0.isCustom }) else { return nil }
         if let clash = customServiceNameClash(name, excluding: id) {
             log(.warning, "Custom service not updated: \(clash.message)")

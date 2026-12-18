@@ -971,6 +971,7 @@ Not touched: `docs/CHANGELOG.md` (frozen). No new site page, so no nav change. `
 - **R11. Local-DNS loop:** loop cap 4 + 4 s budget; port 53530 is never asked.
 - **R12. Energy:** 1 s tick only while a matched app runs with the VPN up; 5 s scan otherwise while active. Target < 1 ms per tick (S5).
 - **R13. Matcher drift:** both methods call `AppMatcher.firstMatch`.
+- **R14. Block ranges fail closed:** the Routes guard excludes the ranges of every enabled Block service or Country rule from the config, whether or not their block install succeeded, and without applying Custom first-match. A range that an earlier Direct rule also claims therefore stays out of Routes (its traffic keeps the VPN). Chosen over deriving it from the compiled first-match result, which would again depend on what got installed.
 
 ### K.3 To verify live (mini with OpenVPN def1 + Proxifier, and the reporter)
 

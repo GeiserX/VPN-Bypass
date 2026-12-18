@@ -396,4 +396,35 @@ final class AppRoutesRouteManagerTests: XCTestCase {
         XCTAssertEqual(outcome.inFlight, 1, "an add whose removal is not confirmed")
         XCTAssertFalse(ControlSurface.routesOffMessage(outcome).contains("were removed"))
     }
+
+    /// Through the control surface: `engine.off` answers only after the guarded teardown removed
+    /// the route, and says so.
+    func testEngineOffThroughTheControlSurfaceRemovesBeforeItAnswers() async {
+        let fake = FakeAppRoutesHelper()
+        fake.ours = ["2.2.2.2": gw]
+        rm.appRoutes.helper = fake
+        rm.config.flowEngine = FlowEngineSetting().with(method: .routes).switched(true)
+        rm.activeRoutes = [route("2.2.2.2", appSource)]
+        let response = await ControlSurface.engine("engine.off")
+        XCTAssertEqual(response?.ok, true)
+        XCTAssertEqual(response?.result?.message, "per-app routing (routes) is off; its routes were removed")
+        XCTAssertNil(fake.ours["2.2.2.2"])
+    }
+
+    /// Another command turns Routes on again while `engine.off` waits: the reply must not describe
+    /// a teardown that no longer is the state.
+    func testEngineOffSaysSoWhenAnotherCommandChangesPerAppRoutingDuringTheWait() async {
+        let fake = FakeAppRoutesHelper()
+        fake.ours = ["2.2.2.2": gw]
+        rm.appRoutes.helper = fake
+        rm.config.flowEngine = FlowEngineSetting().with(method: .routes).switched(true)
+        rm.activeRoutes = [route("2.2.2.2", appSource)]
+        // `engine.on` from another client while the guarded delete waits for the helper.
+        fake.duringRemove = { PerAppSwitch.shared.setOn(true) }
+        let outcome = await PerAppSwitch.shared.turnRoutesOffAndWait(timeout: 3)
+        XCTAssertTrue(outcome.superseded)
+        XCTAssertFalse(ControlSurface.routesOffMessage(outcome).contains("is off;"))
+        PerAppSwitch.shared.setOn(false)
+        await rm.appRoutes.syncForTests()
+    }
 }

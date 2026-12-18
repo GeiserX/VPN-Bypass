@@ -281,11 +281,18 @@ public enum ControlSurface {
 
     /// `engine.off` under Routes, from what the engine's teardown left.
     static func routesOffMessage(_ outcome: PerAppSwitch.RoutesOffOutcome) -> String {
+        if outcome.superseded {
+            return "per-app routing (routes) was turned off, but another command changed per-app routing before its routes were all removed; engine.status shows the state now and engine.routes the routes it holds"
+        }
         if outcome.settled { return "per-app routing (routes) is off; its routes were removed" }
         var left: [String] = []
         if outcome.remaining > 0 { left.append("\(outcome.remaining) of its routes are not removed yet") }
         if outcome.inFlight > 0 { left.append("\(outcome.inFlight) route adds still wait for the helper's answer") }
-        if left.isEmpty { left.append("its routes are still being removed") }
+        if left.isEmpty {
+            // Nothing held and nothing in flight, but the engine has not confirmed its pass (the
+            // helper is not ready, say): say that, not that routes are still being removed.
+            return "per-app routing (routes) is off and holds no route now; the engine has not confirmed it stopped yet (engine.status shows when it has)"
+        }
         return "per-app routing (routes) is off, but " + left.joined(separator: " and ")
             + "; they are taken out as soon as the helper can. engine.routes lists the routes left, engine.status counts them"
     }
