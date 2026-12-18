@@ -6,9 +6,10 @@
 // says some of those are affiliate links.
 //
 // "Report a problem…" copies a diagnostics bundle and opens a new issue on GitHub. The bundle
-// carries versions, the VPN type, the mode, counts and recent warnings, and no names: every
-// domain, address, service, rule, route, URL, e-mail and user folder is replaced before it
-// leaves the app.
+// carries versions, the VPN type, the mode, counts and recent warnings. User-entered domains,
+// addresses, services, rules, routes, URLs, e-mail addresses and user folders are replaced before
+// they leave the app. Other network apps' product names are retained so coexistence failures can
+// be diagnosed. Only the version goes into the GitHub bug form URL.
 
 import AppKit
 import SwiftUI
@@ -76,6 +77,13 @@ enum Diagnostics {
         var refreshEvery: TimeInterval?
         var globalProxy: Bool
         var lookups: Bool
+        /// Per-app routing as `vpnb engine.status` reports it: state, counters, guard, safety net.
+        /// Includes other proxies by product name only.
+        var perApp: FlowEngineStatus? = nil
+        /// The other apps' network extensions in the Network Extension store (issue #297); nil when
+        /// the store could not be read. Product names are retained so the report shows which proxy
+        /// or filter runs beside per-app routing. Bundle, provider and team identifiers are omitted.
+        var otherExtensions: [CoexistingExtension]? = nil
         /// The newest warnings and errors, oldest first.
         var recent: [RouteManager.LogEntry]
         /// Every name the user typed or picked: domains, services, rule patterns, route names,
@@ -89,7 +97,7 @@ enum Diagnostics {
     static func bundle(_ i: Input) -> String {
         func onOff(_ on: Bool) -> String { on ? "on" : "off" }
         var lines = [
-            "VPN Bypass diagnostics (no names: domains, addresses, services and routes are replaced)",
+            "VPN Bypass diagnostics (user-entered domains, addresses, services and routes are replaced; other network apps' product names are listed)",
             "App: \(i.appVersion)",
             // A failed state carries the install error, which may name a folder or a host.
             "Helper: \(i.helperVersion ?? "unknown"), \(redact(i.helperState, names: i.names))",
@@ -99,8 +107,9 @@ enum Diagnostics {
             "Lists: \(i.servicesOn) services on, \(i.domainsOn) of \(i.domainsTotal) domains on, \(i.vpnOnlyEntries) VPN Only entries, \(i.rules) rules, \(i.routes) routes",
             "Routed: \(i.routedAddresses) addresses\(i.lastFailed.map { ", \($0) failed at the last apply" } ?? "")",
             "Settings: apply on connect \(onOff(i.autoApply)), /etc/hosts \(onOff(i.hostsFile)), path check \(onOff(i.pathCheck)), look up again \(i.refreshEvery.map { "every \(Int($0)) s" } ?? "never"), SOCKS5 proxy \(onOff(i.globalProxy)), lookups \(onOff(i.lookups))",
-            "Recent warnings and errors:",
         ]
+        lines += perAppLines(i)
+        lines.append("Recent warnings and errors:")
         let recent = i.recent.suffix(recentLimit)
         if recent.isEmpty {
             lines.append("(none)")
@@ -114,6 +123,39 @@ enum Diagnostics {
             }
         }
         return lines.joined(separator: "\n")
+    }
+
+    /// Per-app routing's state and counters, and the network extensions beside it. Product names
+    /// are useful for diagnosing a proxy conflict. Provider, bundle and team identifiers are not
+    /// included.
+    static func perAppLines(_ i: Input) -> [String] {
+        var lines: [String] = []
+        if let s = i.perApp {
+            var parts = ["\(s.state)\(s.reason.map { " (\($0))" } ?? "")", "switch \(s.enabled ? "on" : "off")"]
+            if let g = s.policyGeneration { parts.append("policy \(g)") }
+            if let v = s.extensionVersion { parts.append("extension \(v)\(s.updateWaiting == true ? " (update waiting)" : "")") }
+            parts.append("claimed \((s.rules ?? []).reduce(0) { $0 + $1.claimed })")
+            let bound = (s.rules ?? []).reduce(0) { $0 + $1.bound }
+            if bound > 0 { parts.append("bound \(bound)") }
+            let declined = (s.declined ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }
+            parts.append("declined \(declined.isEmpty ? "none" : declined.joined(separator: ", "))")
+            parts.append("lease expiries \(s.leaseExpiries ?? 0)")
+            if let net = s.safetyNet { parts.append("safety net \(net)") }
+            if let warning = s.safetyNetTargetWarning { parts.append(warning) }
+            if let guardState = s.coexistence {
+                parts.append(guardState == "unreadable" ? "couldn't check other proxies" : "guard \(guardState)")
+            }
+            if let retry = s.retry { parts.append("retry \(retry)") }
+            if let removal = s.removal { parts.append("removal \(removal)") }
+            lines.append("Per-app routing: " + parts.joined(separator: "; "))
+        }
+        lines.append("Other network extensions:")
+        switch i.otherExtensions {
+        case nil: lines.append("(couldn't check other proxies)")
+        case let found? where found.isEmpty: lines.append("(none)")
+        case let found?: lines += found.map { "- \($0.diagnosticLine)" }
+        }
+        return lines
     }
 
     private static let patterns: [(NSRegularExpression, String)] = [
@@ -146,22 +188,15 @@ enum Diagnostics {
         return out
     }
 
-    /// The new-issue page on the bug form, with the version filled in and the bundle in the Logs
-    /// field when the link stays short enough for a browser; the clipboard holds it either way.
-    static func issueURL(version: String, bundle: String, maxLength: Int = 7000) -> URL {
-        func url(includingLogs: Bool) -> URL {
-            var components = URLComponents(url: AboutPage.repositoryURL.appendingPathComponent("issues/new"),
-                                           resolvingAgainstBaseURL: false)!
-            var items = [URLQueryItem(name: "template", value: "bug_report.yml"),
-                         URLQueryItem(name: "version", value: version)]
-            if includingLogs { items.append(URLQueryItem(name: "logs", value: bundle)) }
-            components.queryItems = items
-            // URLComponents leaves "+" alone, and the form would read it as a space.
-            components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-            return components.url!
-        }
-        let full = url(includingLogs: true)
-        return full.absoluteString.count <= maxLength ? full : url(includingLogs: false)
+    /// Product names can also occur in old log entries, even for apps no longer
+    /// installed. Keep the entire bundle on the clipboard for the user to review.
+    static func issueURL(version: String) -> URL {
+        var components = URLComponents(url: AboutPage.repositoryURL.appendingPathComponent("issues/new"),
+                                       resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "template", value: "bug_report.yml"),
+                                 URLQueryItem(name: "version", value: version)]
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return components.url!
     }
 
     /// The live state, read on the main actor when the button is pressed.
@@ -177,8 +212,9 @@ enum Diagnostics {
         return Set(names)
     }
 
+    /// `otherExtensions` is `ProxyCoexistence.readResult`, read by the caller off the main actor.
     @MainActor
-    static func current(_ rm: RouteManager) -> Input {
+    static func current(_ rm: RouteManager, otherExtensions: [CoexistingExtension]? = nil) -> Input {
         let config = rm.config
         // Names removed since launch too: a warning about a deleted service still names it.
         let names = Array(names(in: config).union(rm.namesSeenThisSession))
@@ -214,6 +250,8 @@ enum Diagnostics {
             refreshEvery: config.autoDNSRefresh ? config.dnsRefreshInterval : nil,
             globalProxy: config.proxyConfig.enabled,
             lookups: config.dnsLookupsEnabled,
+            perApp: FlowEngineManager.shared.status(),
+            otherExtensions: otherExtensions,
             recent: recent,
             names: names
         )
@@ -240,11 +278,11 @@ struct AboutTab: View {
                 Button(String(localized: "Website")) { NSWorkspace.shared.open(AboutPage.websiteURL) }
                 Button(String(localized: "GitHub")) { NSWorkspace.shared.open(AboutPage.repositoryURL) }
                 Button(String(localized: "Report a problem…")) { reportProblem() }
-                    .help(String(localized: "Copies a diagnostics bundle with no names in it and opens a new issue"))
+                    .help(String(localized: "Copies diagnostics with other network apps' product names and opens a new issue"))
             }
 
             if reportCopied {
-                Text("Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there.")
+                Text("Diagnostics copied, including other network apps' product names. Only the version was filled in. Review the copy before sharing it.")
                     .font(Theme.Font.detail)
                     .foregroundColor(Theme.textSecondary)
                     .multilineTextAlignment(.center)
@@ -293,9 +331,15 @@ struct AboutTab: View {
     }
 
     private func reportProblem() {
-        let text = Diagnostics.bundle(Diagnostics.current(RouteManager.shared))
-        NSPasteboard.general.clearContents()
-        reportCopied = NSPasteboard.general.setString(text, forType: .string)
-        NSWorkspace.shared.open(Diagnostics.issueURL(version: AboutPage.appVersion, bundle: text))
+        Task { @MainActor in
+            // The store and every process path are read off the main actor (`ProxyCoexistence.readResult`).
+            let others = await Task.detached {
+                ProxyCoexistence.readResult(path: VPNKillSwitchReader.configurationsPath).report?.extensions
+            }.value
+            let text = Diagnostics.bundle(Diagnostics.current(RouteManager.shared, otherExtensions: others))
+            NSPasteboard.general.clearContents()
+            reportCopied = NSPasteboard.general.setString(text, forType: .string)
+            NSWorkspace.shared.open(Diagnostics.issueURL(version: AboutPage.appVersion))
+        }
     }
 }

@@ -918,8 +918,8 @@
 /* ===== General and About (6.0) ===== */
 "Website" = "Webbplats";
 "Report a problem…" = "Rapportera ett problem…";
-"Copies a diagnostics bundle with no names in it and opens a new issue" = "Kopierar ett diagnostikpaket utan namn och öppnar ett nytt ärende";
-"Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "Diagnostik kopierad utan namn. Om ärendets loggfält är tomt klistrar du in den där.";
+"Copies diagnostics with other network apps' product names and opens a new issue" = "Kopierar diagnostik med produktnamn för andra nätverksappar och öppnar ett nytt ärende";
+"Diagnostics copied, including other network apps' product names. Only the version was filled in. Review the copy before sharing it." = "Diagnostik med produktnamn för andra nätverksappar har kopierats. Bara versionen har fyllts i. Granska kopian innan du delar den.";
 "Support the project" = "Stöd projektet";
 "Two ways to give, in one menu" = "Två sätt att bidra, i en meny";
 "Choose…" = "Välj…";
@@ -1304,3 +1304,17 @@
 "Add List…" = "Lägg till lista…";
 "Block the names of a hosts-format list" = "Blockera namnen i en lista i hosts-format";
 "It also unblocks the names your lists block, until routes are applied again." = "Det avblockerar också namnen som dina listor blockerar tills rutter tillämpas igen.";
+"Another app's transparent proxy is active. macOS can stall every connection when two run together, so per-app routing has not started." = "En annan apps transparenta proxy är aktiv. macOS kan stoppa varje anslutning när två körs samtidigt, så dirigering per app har inte startat.";
+"Another proxy is active (%@). macOS hasn't confirmed that per-app routing stopped. Retrying." = "En annan proxy är aktiv (%@). macOS har inte bekräftat att routningen per app har stoppats. Försöker igen.";
+"Another app's transparent proxy is active (%@). macOS can stall every connection when two run together, so per-app routing has not started." = "En annan apps transparenta proxy är aktiv (%@). macOS kan stoppa varje anslutning när två körs samtidigt, så dirigering per app har inte startat.";
+"Running beside %@ because you chose Turn On Anyway." = "Körs bredvid %@ eftersom du valde Slå på ändå.";
+"Turn On Anyway" = "Slå på ändå";
+"Stop Allowing" = "Sluta tillåta";
+"Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Anslutningar stannade medan dirigering per app kördes och fungerade igen när den stoppades, så den stängdes av. Troligen står en annan apps nätverkstillägg i vägen.";
+"No connection test has succeeded." = "Inget anslutningstest har lyckats.";
+"No connection test has succeeded yet. The recovery check is ready." = "Inget anslutningstest har lyckats. Återställningskontrollen är redo.";
+"Approval lasts until you quit VPN Bypass." = "Godkännandet gäller tills du avslutar VPN Bypass.";
+"Safety net inactive. No valid targets in safetyNetTargets." = "Skyddet är inaktivt. Inga giltiga mål i safetyNetTargets.";
+"Safety net disabled." = "Skyddet är avstängt.";
+"Couldn't check other proxies." = "Det gick inte att kontrollera andra proxyservrar.";
+"Another proxy is running without approval (%@)." = "En annan proxy körs utan godkännande (%@).";

@@ -105,6 +105,9 @@ final class TCPRelay {
         lookup = NameLookup.start(name, interfaceIndex: index, queue: queue) { [weak self] answers, answered in
             guard let self, !self.finished else { return }
             self.lookup = nil
+            // Never retry on the system resolver. It may expose this name to a VPN
+            // or answer from a different DNS view. Negative answers are still answers.
+            if !answered { self.count(.nameLookupFailed, 1) }
             // Without the interfaces a tunnel's own network cannot be checked: fail, never dial.
             // A failed read of this Mac's addresses says nothing of the interface's health.
             guard let addresses = NameLookup.interfaceAddresses() else {

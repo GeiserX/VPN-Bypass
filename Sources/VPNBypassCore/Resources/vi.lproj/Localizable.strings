@@ -918,8 +918,8 @@
 /* ===== General and About (6.0) ===== */
 "Website" = "Trang web";
 "Report a problem…" = "Báo cáo sự cố…";
-"Copies a diagnostics bundle with no names in it and opens a new issue" = "Sao chép gói chẩn đoán (không chứa tên miền) và mở một báo cáo lỗi mới";
-"Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "Đã sao chép chẩn đoán (không chứa tên miền). Nếu ô Nhật ký của báo cáo đang trống, hãy dán vào đó.";
+"Copies diagnostics with other network apps' product names and opens a new issue" = "Sao chép dữ liệu chẩn đoán kèm tên sản phẩm của các ứng dụng mạng khác và mở báo cáo mới";
+"Diagnostics copied, including other network apps' product names. Only the version was filled in. Review the copy before sharing it." = "Đã sao chép dữ liệu chẩn đoán kèm tên sản phẩm của các ứng dụng mạng khác. Chỉ phiên bản được điền sẵn. Hãy kiểm tra bản sao trước khi chia sẻ.";
 "Support the project" = "Ủng hộ dự án";
 "Two ways to give, in one menu" = "Hai cách ủng hộ trong một menu";
 "Choose…" = "Chọn…";
@@ -1304,3 +1304,17 @@
 "Add List…" = "Thêm danh sách…";
 "Block the names of a hosts-format list" = "Chặn các tên miền trong danh sách định dạng hosts";
 "It also unblocks the names your lists block, until routes are applied again." = "Thao tác này cũng bỏ chặn các tên miền do danh sách của bạn chặn cho đến khi các tuyến được áp dụng lại.";
+"Another app's transparent proxy is active. macOS can stall every connection when two run together, so per-app routing has not started." = "Proxy trong suốt của một ứng dụng khác đang hoạt động. macOS có thể làm treo mọi kết nối khi hai proxy chạy cùng lúc, nên định tuyến theo ứng dụng chưa khởi động.";
+"Another proxy is active (%@). macOS hasn't confirmed that per-app routing stopped. Retrying." = "Một proxy khác đang hoạt động (%@). macOS chưa xác nhận rằng định tuyến theo ứng dụng đã dừng. Đang thử lại.";
+"Another app's transparent proxy is active (%@). macOS can stall every connection when two run together, so per-app routing has not started." = "Proxy trong suốt của một ứng dụng khác đang hoạt động (%@). macOS có thể làm treo mọi kết nối khi hai proxy chạy cùng lúc, nên định tuyến theo ứng dụng chưa khởi động.";
+"Running beside %@ because you chose Turn On Anyway." = "Đang chạy cùng %@ vì bạn đã chọn Vẫn bật.";
+"Turn On Anyway" = "Vẫn bật";
+"Stop Allowing" = "Ngừng cho phép";
+"Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Các kết nối bị treo khi định tuyến theo ứng dụng chạy và hoạt động lại khi nó dừng, nên nó đã được tắt. Có thể phần mở rộng mạng của một ứng dụng khác đang cản trở.";
+"No connection test has succeeded." = "Chưa có lần kiểm tra kết nối nào thành công.";
+"No connection test has succeeded yet. The recovery check is ready." = "Chưa có lần kiểm tra kết nối nào thành công. Đã sẵn sàng kiểm tra khả năng khôi phục.";
+"Approval lasts until you quit VPN Bypass." = "Quyền này có hiệu lực cho đến khi bạn thoát VPN Bypass.";
+"Safety net inactive. No valid targets in safetyNetTargets." = "Tính năng bảo vệ chưa hoạt động. Không có đích hợp lệ trong safetyNetTargets.";
+"Safety net disabled." = "Đã tắt tính năng bảo vệ.";
+"Couldn't check other proxies." = "Không thể kiểm tra các proxy khác.";
+"Another proxy is running without approval (%@)." = "Một proxy khác đang chạy khi chưa được phê duyệt (%@).";

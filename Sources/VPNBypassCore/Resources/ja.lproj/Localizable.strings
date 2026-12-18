@@ -918,8 +918,8 @@
 /* ===== General and About (6.0) ===== */
 "Website" = "ウェブサイト";
 "Report a problem…" = "問題を報告…";
-"Copies a diagnostics bundle with no names in it and opens a new issue" = "ドメイン名を含まない診断情報をコピーし、新しい Issue を開きます";
-"Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "ドメイン名を含まない診断情報をコピーしました。Issue の Logs 欄が空の場合はそこにペーストしてください。";
+"Copies diagnostics with other network apps' product names and opens a new issue" = "他のネットワークアプリの製品名を含む診断情報をコピーして、新しい課題を開きます";
+"Diagnostics copied, including other network apps' product names. Only the version was filled in. Review the copy before sharing it." = "他のネットワークアプリの製品名を含む診断情報をコピーしました。バージョンのみ入力済みです。共有する前にコピーの内容を確認してください。";
 "Support the project" = "プロジェクトを支援";
 "Two ways to give, in one menu" = "2 つの支援方法から選べます";
 "Choose…" = "選択…";
@@ -1304,3 +1304,17 @@
 "Add List…" = "リストを追加…";
 "Block the names of a hosts-format list" = "hosts 形式リストの名前をブロック";
 "It also unblocks the names your lists block, until routes are applied again." = "ルートが再適用されるまで、リストでブロックしている名前のブロックも解除されます。";
+"Another app's transparent proxy is active. macOS can stall every connection when two run together, so per-app routing has not started." = "別のアプリの透過プロキシが有効です。2 つが同時に動作すると macOS がすべての接続を止めることがあるため、アプリ別ルーティングは開始していません。";
+"Another proxy is active (%@). macOS hasn't confirmed that per-app routing stopped. Retrying." = "別のプロキシが有効です（%@）。アプリごとのルーティングの停止を macOS がまだ確認していません。再試行しています。";
+"Another app's transparent proxy is active (%@). macOS can stall every connection when two run together, so per-app routing has not started." = "別のアプリの透過プロキシが有効です（%@）。2 つが同時に動作すると macOS がすべての接続を止めることがあるため、アプリ別ルーティングは開始していません。";
+"Running beside %@ because you chose Turn On Anyway." = "「それでもオンにする」を選んだため、%@ と並行して動作しています。";
+"Turn On Anyway" = "それでもオンにする";
+"Stop Allowing" = "許可をやめる";
+"Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "アプリ別ルーティングの動作中に接続が止まり、停止すると再び動作したため、オフにしました。別のアプリのネットワーク機能拡張が干渉している可能性があります。";
+"No connection test has succeeded." = "接続テストはまだ一度も成功していません。";
+"No connection test has succeeded yet. The recovery check is ready." = "接続テストはまだ一度も成功していません。復旧チェックの準備ができています。";
+"Approval lasts until you quit VPN Bypass." = "許可は VPN Bypass を終了するまで有効です。";
+"Safety net inactive. No valid targets in safetyNetTargets." = "保護機能は停止中です。safetyNetTargets に有効な接続先がありません。";
+"Safety net disabled." = "保護機能は無効です。";
+"Couldn't check other proxies." = "他のプロキシを確認できませんでした。";
+"Another proxy is running without approval (%@)." = "未承認の別のプロキシが動作しています（%@）。";

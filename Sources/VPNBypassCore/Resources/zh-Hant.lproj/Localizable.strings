@@ -918,8 +918,8 @@
 /* ===== General and About (6.0) ===== */
 "Website" = "網站";
 "Report a problem…" = "回報問題…";
-"Copies a diagnostics bundle with no names in it and opens a new issue" = "拷貝不含任何名稱的診斷套件並開啟新的問題回報";
-"Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "已拷貝不含名稱的診斷資訊。如果問題回報的 Logs 欄位為空，請貼到該處。";
+"Copies diagnostics with other network apps' product names and opens a new issue" = "複製包含其他網路應用程式產品名稱的診斷資訊並開啟新問題";
+"Diagnostics copied, including other network apps' product names. Only the version was filled in. Review the copy before sharing it." = "已複製診斷資訊，其中包含其他網路應用程式的產品名稱。僅預填了版本。分享前請檢查複製的內容。";
 "Support the project" = "支持本專案";
 "Two ways to give, in one menu" = "一個選單提供兩種贊助方式";
 "Choose…" = "選擇…";
@@ -1304,3 +1304,17 @@
 "Add List…" = "加入清單…";
 "Block the names of a hosts-format list" = "封鎖 hosts 格式清單中的名稱";
 "It also unblocks the names your lists block, until routes are applied again." = "同時也會解除清單所封鎖的名稱，直到再次套用路由為止。";
+"Another app's transparent proxy is active. macOS can stall every connection when two run together, so per-app routing has not started." = "另一個 App 的透明代理伺服器正在運作。兩個同時運作時，macOS 可能會卡住所有連線，因此依 App 路由尚未啟動。";
+"Another proxy is active (%@). macOS hasn't confirmed that per-app routing stopped. Retrying." = "另一個代理伺服器正在執行（%@）。macOS 尚未確認依 App 路由已停止。正在重試。";
+"Another app's transparent proxy is active (%@). macOS can stall every connection when two run together, so per-app routing has not started." = "另一個 App 的透明代理伺服器正在運作（%@）。兩個同時運作時，macOS 可能會卡住所有連線，因此依 App 路由尚未啟動。";
+"Running beside %@ because you chose Turn On Anyway." = "因為你選擇了「仍要開啟」，正與 %@ 一起運作。";
+"Turn On Anyway" = "仍要開啟";
+"Stop Allowing" = "停止允許";
+"Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "依 App 路由運作時連線卡住，停止後又恢復正常，因此已將其關閉。很可能是另一個 App 的網路延伸功能造成干擾。";
+"No connection test has succeeded." = "連線測試尚未成功。";
+"No connection test has succeeded yet. The recovery check is ready." = "連線測試尚未成功。復原檢查已就緒。";
+"Approval lasts until you quit VPN Bypass." = "授權在結束 VPN Bypass 時失效。";
+"Safety net inactive. No valid targets in safetyNetTargets." = "保護功能尚未生效。safetyNetTargets 中沒有有效的目標。";
+"Safety net disabled." = "保護功能已停用。";
+"Couldn't check other proxies." = "無法檢查其他代理伺服器。";
+"Another proxy is running without approval (%@)." = "另一個代理伺服器正在未經核准的情況下執行（%@）。";

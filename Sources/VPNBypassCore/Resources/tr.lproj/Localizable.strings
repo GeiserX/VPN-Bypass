@@ -918,8 +918,8 @@
 /* ===== General and About (6.0) ===== */
 "Website" = "Web Sitesi";
 "Report a problem…" = "Sorun bildir…";
-"Copies a diagnostics bundle with no names in it and opens a new issue" = "İçinde ad bulunmayan bir tanılama paketi kopyalar ve yeni bir sorun kaydı açar";
-"Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "Tanılama verileri ad içermeden kopyalandı. Sorun kaydının Logs alanı boşsa oraya yapıştırın.";
+"Copies diagnostics with other network apps' product names and opens a new issue" = "Diğer ağ uygulamalarının ürün adlarını içeren tanılama bilgilerini kopyalar ve yeni bir kayıt açar";
+"Diagnostics copied, including other network apps' product names. Only the version was filled in. Review the copy before sharing it." = "Diğer ağ uygulamalarının ürün adlarını içeren tanılama bilgileri kopyalandı. Yalnızca sürüm dolduruldu. Paylaşmadan önce kopyayı inceleyin.";
 "Support the project" = "Projeyi destekle";
 "Two ways to give, in one menu" = "Tek menüde destek olmanın iki yolu";
 "Choose…" = "Seç…";
@@ -1304,3 +1304,17 @@
 "Add List…" = "Liste Ekle…";
 "Block the names of a hosts-format list" = "hosts biçimindeki bir listenin adlarını engelle";
 "It also unblocks the names your lists block, until routes are applied again." = "Rotalar yeniden uygulanana kadar listelerinizin engellediği adların engelini de kaldırır.";
+"Another app's transparent proxy is active. macOS can stall every connection when two run together, so per-app routing has not started." = "Başka bir uygulamanın saydam proxy'si etkin. İkisi birlikte çalıştığında macOS tüm bağlantıları durdurabilir, bu yüzden uygulama bazlı yönlendirme başlatılmadı.";
+"Another proxy is active (%@). macOS hasn't confirmed that per-app routing stopped. Retrying." = "Başka bir proxy etkin (%@). macOS, uygulama başına yönlendirmenin durduğunu doğrulamadı. Yeniden deneniyor.";
+"Another app's transparent proxy is active (%@). macOS can stall every connection when two run together, so per-app routing has not started." = "Başka bir uygulamanın saydam proxy'si etkin (%@). İkisi birlikte çalıştığında macOS tüm bağlantıları durdurabilir, bu yüzden uygulama bazlı yönlendirme başlatılmadı.";
+"Running beside %@ because you chose Turn On Anyway." = "Yine de Aç'ı seçtiğiniz için %@ ile birlikte çalışıyor.";
+"Turn On Anyway" = "Yine de Aç";
+"Stop Allowing" = "İzin Vermeyi Durdur";
+"Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Uygulama bazlı yönlendirme çalışırken bağlantılar durdu ve durdurulunca yeniden çalıştı, bu yüzden kapatıldı. Büyük olasılıkla başka bir uygulamanın ağ genişletmesi engel oluyor.";
+"No connection test has succeeded." = "Hiçbir bağlantı testi başarılı olmadı.";
+"No connection test has succeeded yet. The recovery check is ready." = "Hiçbir bağlantı testi başarılı olmadı. Kurtarma kontrolü hazır.";
+"Approval lasts until you quit VPN Bypass." = "Onay, VPN Bypass uygulamasından çıkana kadar geçerlidir.";
+"Safety net inactive. No valid targets in safetyNetTargets." = "Koruma etkin değil. safetyNetTargets içinde geçerli hedef yok.";
+"Safety net disabled." = "Koruma devre dışı.";
+"Couldn't check other proxies." = "Diğer proxy’ler kontrol edilemedi.";
+"Another proxy is running without approval (%@)." = "Başka bir proxy onaysız çalışıyor (%@).";

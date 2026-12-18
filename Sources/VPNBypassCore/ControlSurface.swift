@@ -76,7 +76,7 @@ public enum ControlSurface {
         if request.v == 1, request.cmd == "why" {
             return await why(request.args ?? [:])
         }
-        if request.v == 1, let response = engine(request.cmd) {
+        if request.v == 1, let response = engine(request.cmd, args: request.args ?? [:]) {
             return response
         }
 
@@ -158,9 +158,12 @@ public enum ControlSurface {
     /// `engine.status`, `engine.on`, `engine.off`, `engine.remove`: per-app routing. `on` can only
     /// file the activation request: the reply says when the next step waits in System Settings.
     /// `off` (when it was on) and `remove` take the extension off the Mac, which waits for an
-    /// administrator password. Nil for any other verb.
+    /// administrator password. `engine.on anyway=yes` is Turn On Anyway: it starts per-app
+    /// routing beside the other apps' transparent proxies running now (`ProxyCoexistence`).
+    /// Approval ends when the app quits or per-app routing turns off.
+    /// Nil for any other verb.
     @MainActor
-    static func engine(_ cmd: String) -> ControlResponse? {
+    static func engine(_ cmd: String, args: [String: String] = [:]) -> ControlResponse? {
         let engine = FlowEngineManager.shared
         switch cmd {
         case "engine.status":
@@ -170,7 +173,15 @@ public enum ControlSurface {
                 return ControlResponse(ok: false, error: ControlError(code: "unavailable",
                     message: "per-app routing cannot run here: \(engine.state.reasonCode ?? "unavailable")"))
             }
-            engine.setEnabled(true)
+            if let anyway = args["anyway"] {
+                guard ["yes", "true", "1"].contains(anyway.lowercased()) else {
+                    return ControlResponse(ok: false, error: ControlError(code: "invalid_args",
+                        message: "engine.on takes anyway=yes to start beside another app's transparent proxy"))
+                }
+                engine.turnOnAnyway()
+            } else {
+                engine.setEnabled(true)
+            }
         case "engine.off":
             engine.setEnabled(false)
         case "engine.remove":

@@ -918,8 +918,8 @@
 /* ===== General and About (6.0) ===== */
 "Website" = "Situs Web";
 "Report a problem…" = "Laporkan masalah…";
-"Copies a diagnostics bundle with no names in it and opens a new issue" = "Menyalin bundel diagnostik tanpa nama apa pun dan membuka laporan masalah baru";
-"Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "Diagnostik disalin tanpa nama apa pun. Jika kolom Log pada laporan masalah kosong, tempelkan di sana.";
+"Copies diagnostics with other network apps' product names and opens a new issue" = "Menyalin diagnostik beserta nama produk aplikasi jaringan lain dan membuka laporan baru";
+"Diagnostics copied, including other network apps' product names. Only the version was filled in. Review the copy before sharing it." = "Diagnostik disalin beserta nama produk aplikasi jaringan lain. Hanya versi yang diisi. Periksa salinan sebelum membagikannya.";
 "Support the project" = "Dukung proyek ini";
 "Two ways to give, in one menu" = "Dua cara berdonasi, dalam satu menu";
 "Choose…" = "Pilih…";
@@ -1304,3 +1304,17 @@
 "Add List…" = "Tambah Daftar…";
 "Block the names of a hosts-format list" = "Blokir nama dari daftar berformat hosts";
 "It also unblocks the names your lists block, until routes are applied again." = "Ini juga membuka blokir nama yang diblokir daftar Anda hingga rute diterapkan lagi.";
+"Another app's transparent proxy is active. macOS can stall every connection when two run together, so per-app routing has not started." = "Proxy transparan milik aplikasi lain sedang aktif. macOS dapat menghentikan setiap koneksi saat dua berjalan bersamaan, jadi perutean per aplikasi belum dimulai.";
+"Another proxy is active (%@). macOS hasn't confirmed that per-app routing stopped. Retrying." = "Proksi lain aktif (%@). macOS belum mengonfirmasi bahwa perutean per aplikasi telah berhenti. Mencoba lagi.";
+"Another app's transparent proxy is active (%@). macOS can stall every connection when two run together, so per-app routing has not started." = "Proxy transparan milik aplikasi lain sedang aktif (%@). macOS dapat menghentikan setiap koneksi saat dua berjalan bersamaan, jadi perutean per aplikasi belum dimulai.";
+"Running beside %@ because you chose Turn On Anyway." = "Berjalan bersama %@ karena Anda memilih Tetap Aktifkan.";
+"Turn On Anyway" = "Tetap Aktifkan";
+"Stop Allowing" = "Berhenti Mengizinkan";
+"Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Koneksi macet saat perutean per aplikasi berjalan dan kembali berfungsi setelah dihentikan, jadi fitur ini dimatikan. Kemungkinan ekstensi jaringan milik aplikasi lain menghalangi.";
+"No connection test has succeeded." = "Belum ada uji koneksi yang berhasil.";
+"No connection test has succeeded yet. The recovery check is ready." = "Belum ada uji koneksi yang berhasil. Pemeriksaan pemulihan siap dijalankan.";
+"Approval lasts until you quit VPN Bypass." = "Persetujuan berlaku hingga Anda keluar dari VPN Bypass.";
+"Safety net inactive. No valid targets in safetyNetTargets." = "Perlindungan tidak aktif. Tidak ada tujuan yang valid di safetyNetTargets.";
+"Safety net disabled." = "Perlindungan dinonaktifkan.";
+"Couldn't check other proxies." = "Tidak dapat memeriksa proksi lain.";
+"Another proxy is running without approval (%@)." = "Proksi lain berjalan tanpa persetujuan (%@).";

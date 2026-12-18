@@ -16,8 +16,13 @@ extension FlowEngineManager {
         isEnabled = { rm.config.flowEngine.enabled }
         saveEnabled = { on in
             rm.config.flowEngine.enabled = on
-            rm.saveConfig()
+            if on { rm.saveConfig() } else { try rm.saveConfigThrowing() }
         }
+        readCoexistence = {
+            await Task.detached { ProxyCoexistence.readResult(path: VPNKillSwitchReader.configurationsPath) }.value
+        }
+        configuredTargets = { rm.config.flowEngine.safetyNetTargets }
+        probe = { await ConnectivityProbe.run(targets: $0) }
         egressRouteFacts = { (rm.isVPNConnected, rm.localGateway) }
         applyEgressRoute = { await HelperManager.shared.setScopedDefaultRoute($0) }
         HelperManager.shared.afterHelperRestart = { [weak self] in await self?.helperRestarted() }

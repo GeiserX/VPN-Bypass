@@ -918,8 +918,8 @@
 /* ===== General and About (6.0) ===== */
 "Website" = "الموقع الإلكتروني";
 "Report a problem…" = "الإبلاغ عن مشكلة…";
-"Copies a diagnostics bundle with no names in it and opens a new issue" = "ينسخ حزمة تشخيص بلا أي أسماء ويفتح بلاغًا جديدًا";
-"Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "تم نسخ التشخيصات دون أي أسماء. إذا كان حقل السجلات في البلاغ فارغًا، الصقها هناك.";
+"Copies diagnostics with other network apps' product names and opens a new issue" = "ينسخ بيانات التشخيص مع أسماء منتجات تطبيقات الشبكة الأخرى ويفتح بلاغًا جديدًا";
+"Diagnostics copied, including other network apps' product names. Only the version was filled in. Review the copy before sharing it." = "نُسخت بيانات التشخيص مع أسماء منتجات تطبيقات الشبكة الأخرى. مُلئ حقل الإصدار فقط. راجع النسخة قبل مشاركتها.";
 "Support the project" = "دعم المشروع";
 "Two ways to give, in one menu" = "طريقتان للدعم، في قائمة واحدة";
 "Choose…" = "اختيار…";
@@ -1304,3 +1304,17 @@
 "Add List…" = "إضافة قائمة…";
 "Block the names of a hosts-format list" = "حظر أسماء قائمة بصيغة hosts";
 "It also unblocks the names your lists block, until routes are applied again." = "كما يلغي حظر الأسماء التي تحظرها قوائمك، حتى تُطبّق المسارات مجددًا.";
+"Another app's transparent proxy is active. macOS can stall every connection when two run together, so per-app routing has not started." = "يعمل وكيل شفاف لتطبيق آخر. قد يوقف macOS كل اتصال عند تشغيل اثنين معًا، لذا لم يبدأ التوجيه حسب التطبيق.";
+"Another proxy is active (%@). macOS hasn't confirmed that per-app routing stopped. Retrying." = "هناك وكيل آخر نشط (%@). لم يؤكد macOS توقف التوجيه لكل تطبيق. جارٍ إعادة المحاولة.";
+"Another app's transparent proxy is active (%@). macOS can stall every connection when two run together, so per-app routing has not started." = "يعمل وكيل شفاف لتطبيق آخر (%@). قد يوقف macOS كل اتصال عند تشغيل اثنين معًا، لذا لم يبدأ التوجيه حسب التطبيق.";
+"Running beside %@ because you chose Turn On Anyway." = "يعمل بجانب %@ لأنك اخترت التشغيل على أي حال.";
+"Turn On Anyway" = "التشغيل على أي حال";
+"Stop Allowing" = "إيقاف السماح";
+"Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "توقفت الاتصالات أثناء عمل التوجيه حسب التطبيق وعادت للعمل بعد إيقافه، لذا تم إيقاف تشغيله. على الأرجح يعترض طريقه ملحق شبكة لتطبيق آخر.";
+"No connection test has succeeded." = "لم ينجح أي اختبار اتصال بعد.";
+"No connection test has succeeded yet. The recovery check is ready." = "لم ينجح أي اختبار اتصال بعد. فحص الاسترداد جاهز.";
+"Approval lasts until you quit VPN Bypass." = "تظل الموافقة سارية حتى تنهي تطبيق VPN Bypass.";
+"Safety net inactive. No valid targets in safetyNetTargets." = "الحماية غير نشطة. لا توجد وجهات صالحة في safetyNetTargets.";
+"Safety net disabled." = "الحماية معطلة.";
+"Couldn't check other proxies." = "تعذّر التحقق من خوادم الوكيل الأخرى.";
+"Another proxy is running without approval (%@)." = "يعمل وكيل آخر دون موافقة (%@).";

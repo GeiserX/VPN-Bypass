@@ -918,8 +918,8 @@
 /* ===== General and About (6.0) ===== */
 "Website" = "वेबसाइट";
 "Report a problem…" = "समस्या रिपोर्ट करें…";
-"Copies a diagnostics bundle with no names in it and opens a new issue" = "बिना किसी नाम वाला डायग्नोस्टिक्स बंडल कॉपी करता है और एक नया इश्यू खोलता है";
-"Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "डायग्नोस्टिक्स बिना किसी नाम के कॉपी किए गए। यदि इश्यू का लॉग फ़ील्ड खाली है, तो उन्हें वहाँ पेस्ट करें।";
+"Copies diagnostics with other network apps' product names and opens a new issue" = "दूसरे नेटवर्क ऐप के उत्पाद नामों सहित डायग्नोस्टिक्स कॉपी करता है और नया इश्यू खोलता है";
+"Diagnostics copied, including other network apps' product names. Only the version was filled in. Review the copy before sharing it." = "दूसरे नेटवर्क ऐप के उत्पाद नामों सहित डायग्नोस्टिक्स कॉपी किए गए। केवल वर्शन भरा गया है। शेयर करने से पहले कॉपी जाँचें।";
 "Support the project" = "परियोजना का समर्थन करें";
 "Two ways to give, in one menu" = "एक मेनू में योगदान के दो तरीके";
 "Choose…" = "चुनें…";
@@ -1304,3 +1304,17 @@
 "Add List…" = "सूची जोड़ें…";
 "Block the names of a hosts-format list" = "hosts-फ़ॉर्मैट सूची के नाम ब्लॉक करें";
 "It also unblocks the names your lists block, until routes are applied again." = "जब तक रूट फिर से लागू नहीं किए जाते, यह आपकी सूचियों द्वारा ब्लॉक किए गए नामों को भी अनब्लॉक कर देता है।";
+"Another app's transparent proxy is active. macOS can stall every connection when two run together, so per-app routing has not started." = "किसी अन्य ऐप का ट्रांसपेरेंट प्रॉक्सी सक्रिय है। दो एक साथ चलने पर macOS हर कनेक्शन को रोक सकता है, इसलिए प्रति-ऐप रूटिंग शुरू नहीं हुई।";
+"Another proxy is active (%@). macOS hasn't confirmed that per-app routing stopped. Retrying." = "एक और प्रॉक्सी सक्रिय है (%@)। macOS ने प्रति ऐप रूटिंग बंद होने की पुष्टि नहीं की है। फिर से कोशिश की जा रही है।";
+"Another app's transparent proxy is active (%@). macOS can stall every connection when two run together, so per-app routing has not started." = "किसी अन्य ऐप का ट्रांसपेरेंट प्रॉक्सी सक्रिय है (%@)। दो एक साथ चलने पर macOS हर कनेक्शन को रोक सकता है, इसलिए प्रति-ऐप रूटिंग शुरू नहीं हुई।";
+"Running beside %@ because you chose Turn On Anyway." = "%@ के साथ चल रहा है क्योंकि आपने फिर भी चालू करें चुना।";
+"Turn On Anyway" = "फिर भी चालू करें";
+"Stop Allowing" = "अनुमति देना बंद करें";
+"Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "प्रति-ऐप रूटिंग चलने के दौरान कनेक्शन रुक गए और उसके रुकते ही फिर से काम करने लगे, इसलिए इसे बंद कर दिया गया। संभवतः किसी अन्य ऐप का नेटवर्क एक्सटेंशन बाधा डाल रहा है।";
+"No connection test has succeeded." = "अभी तक कोई कनेक्शन परीक्षण सफल नहीं हुआ है।";
+"No connection test has succeeded yet. The recovery check is ready." = "अभी तक कोई कनेक्शन परीक्षण सफल नहीं हुआ है। रिकवरी जाँच तैयार है।";
+"Approval lasts until you quit VPN Bypass." = "अनुमति तब तक मान्य है जब तक आप VPN Bypass बंद नहीं करते।";
+"Safety net inactive. No valid targets in safetyNetTargets." = "सुरक्षा निष्क्रिय है। safetyNetTargets में कोई मान्य गंतव्य नहीं है।";
+"Safety net disabled." = "सुरक्षा बंद है।";
+"Couldn't check other proxies." = "दूसरे प्रॉक्सी की जाँच नहीं हो सकी।";
+"Another proxy is running without approval (%@)." = "एक और प्रॉक्सी बिना मंज़ूरी के चल रहा है (%@)।";

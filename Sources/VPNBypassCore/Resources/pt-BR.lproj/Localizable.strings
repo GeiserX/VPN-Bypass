@@ -918,8 +918,8 @@
 /* ===== General and About (6.0) ===== */
 "Website" = "Site";
 "Report a problem…" = "Relatar um problema…";
-"Copies a diagnostics bundle with no names in it and opens a new issue" = "Copia um pacote de diagnóstico sem nomes e abre uma nova ocorrência";
-"Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "Diagnósticos copiados, sem nomes. Se o campo de registros da ocorrência estiver vazio, cole-os lá.";
+"Copies diagnostics with other network apps' product names and opens a new issue" = "Copia o diagnóstico com os nomes dos produtos de outros apps de rede e abre um novo chamado";
+"Diagnostics copied, including other network apps' product names. Only the version was filled in. Review the copy before sharing it." = "Diagnóstico copiado com os nomes dos outros apps de rede. Só a versão foi preenchida. Revise a cópia antes de compartilhá-la.";
 "Support the project" = "Apoiar o projeto";
 "Two ways to give, in one menu" = "Duas formas de contribuir, em um só menu";
 "Choose…" = "Escolher…";
@@ -1304,3 +1304,17 @@
 "Add List…" = "Adicionar lista…";
 "Block the names of a hosts-format list" = "Bloquear os nomes de uma lista no formato hosts";
 "It also unblocks the names your lists block, until routes are applied again." = "Isso também desbloqueia os nomes bloqueados pelas suas listas, até que as rotas sejam aplicadas novamente.";
+"Another app's transparent proxy is active. macOS can stall every connection when two run together, so per-app routing has not started." = "O proxy transparente de outro app está ativo. O macOS pode travar todas as conexões quando dois funcionam juntos, por isso o roteamento por app não foi iniciado.";
+"Another proxy is active (%@). macOS hasn't confirmed that per-app routing stopped. Retrying." = "Outro proxy está ativo (%@). O macOS não confirmou a interrupção do roteamento por app. Tentando novamente.";
+"Another app's transparent proxy is active (%@). macOS can stall every connection when two run together, so per-app routing has not started." = "O proxy transparente de outro app está ativo (%@). O macOS pode travar todas as conexões quando dois funcionam juntos, por isso o roteamento por app não foi iniciado.";
+"Running beside %@ because you chose Turn On Anyway." = "Funcionando junto com %@ porque você escolheu Ativar mesmo assim.";
+"Turn On Anyway" = "Ativar mesmo assim";
+"Stop Allowing" = "Parar de permitir";
+"Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "As conexões travaram enquanto o roteamento por app funcionava e voltaram a funcionar quando ele parou, por isso foi desativado. Provavelmente a extensão de rede de outro app está atrapalhando.";
+"No connection test has succeeded." = "Nenhum teste de conexão teve sucesso.";
+"No connection test has succeeded yet. The recovery check is ready." = "Nenhum teste de conexão teve sucesso. A verificação de recuperação está pronta.";
+"Approval lasts until you quit VPN Bypass." = "A permissão vale até você sair do VPN Bypass.";
+"Safety net inactive. No valid targets in safetyNetTargets." = "Proteção inativa. Nenhum destino válido em safetyNetTargets.";
+"Safety net disabled." = "Proteção desativada.";
+"Couldn't check other proxies." = "Não foi possível verificar os outros proxies.";
+"Another proxy is running without approval (%@)." = "Outro proxy está ativo sem aprovação (%@).";

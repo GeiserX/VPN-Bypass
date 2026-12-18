@@ -90,7 +90,7 @@ Status comes first and says whether it is working right now: the helper, the VPN
 
 - Host routes in the system routing table, one per resolved address of each domain or service pack you turned on. In Bypass mode they point at your local gateway, in VPN Only mode at the VPN interface, in Custom mode at whatever the matching rule says. The app removes its routes when you quit, when you choose Remove All Routes…, and when the VPN goes away.
 - Entries in `/etc/hosts`, only if you turn on Pin listed names in /etc/hosts in Settings > General.
-- One small root helper, installed once with your admin password as a launchd daemon. It is the only part that runs as root, it does nothing but add and remove routes and hosts entries, and it accepts requests from this app alone (pinned to the app's code hash). There is no Network Extension and no kernel extension, so nothing to approve in System Settings beyond the Login Items entry on macOS 13 and later.
+- One small root helper, installed once with your admin password as a launchd daemon. It is the only part that runs as root, it does nothing but add and remove routes and hosts entries, and it accepts requests from this app alone (pinned to the app's code hash). There is no kernel extension. Per-app routing, when you turn it on, adds a Network Extension that macOS asks you to approve; with it off, there is nothing to approve in System Settings beyond the Login Items entry on macOS 13 and later.
 - A config file and a log under `~/Library/Application Support/VPNBypass/`, plus a socket there that only your account can open, which is what `vpnb` and the [MCP server](mcp-server.md) talk to.
 
 ## How it runs
@@ -115,13 +115,14 @@ flowchart LR
 
 ## What it does not do
 
-- It does not route per application. Rules are about where traffic goes, never about which process sent it; that would need a Network Extension, which the app deliberately does not use.
+- Routes cannot tell apps apart: a route is about where traffic goes, never about which process sent it. Per-app routing (off by default) can, through a Network Extension; see [Per-app routing](how-it-works.md#per-app-routing).
 - It never touches Tailscale's own range, loopback, or kernel-reserved addresses, whatever a rule asks for, and it never picks Tailscale as the VPN to act on. See [Addresses that are never touched](coexistence.md#addresses-that-are-never-touched).
 - It does not change what your VPN client does with DNS. The `/etc/hosts` option works around a client that forces DNS through the tunnel; it does not switch that off.
 
 ## Privacy
 
-- The app talks to no server of its own: no telemetry, no update check, no account. The only network activity it starts is resolving the domains you list, forwarding traffic to a proxy you configured, and, when you check routes, opening a connection to port 443 of up to 10 routed destinations and of the site you ask `vpnb why` about, plus one connection attempt to a documentation address (`192.0.2.1`, `198.51.100.1` or `203.0.113.1`) that serves as the check's control and is closed before it completes.
+- The app talks to no server of its own: no telemetry, no update check, no account. It resolves the domains you list and forwards traffic to a proxy you configure. When you check routes, it opens a connection to port 443 of up to 10 routed destinations and of the site you ask `vpnb why` about, plus one connection attempt to a documentation address (`192.0.2.1`, `198.51.100.1` or `203.0.113.1`) that serves as the check's control and is closed before it completes.
+- With per-app routing on, the [safety net](coexistence.md#other-transparent-proxies-per-app-routing) also opens TCP connections without sending application data. It tries `1.1.1.1:443` first, then `8.8.8.8:443` only if needed. Checks run every 20 seconds for five minutes after a start or network change, then every two minutes. You can change the addresses or disable the checks.
 - Config, logs and proxy credentials stay in your account's Application Support folder. The Logs tab shows local events only.
 - Proxy credentials live in the config file, readable by your account alone, and the local listener asks for them, so another account on the same Mac cannot spend them. `vpnb` reads passwords from standard input, never from the command line.
 

@@ -268,6 +268,14 @@ final class FlowDeciderTests: XCTestCase {
                        "any other team is claimed")
     }
 
+    /// Proxifier is a transparent proxy too (issue #297): its own connections, the ones it opens
+    /// for the apps it carries, are never claimed, even when the user lists Proxifier itself.
+    func testProxifiersOwnConnectionsAreNeverClaimed() {
+        let proxifier = facts("com.initex.proxifier.v3.macos.ProxifierExtension", team: "NXELXU5YLW")
+        XCTAssertEqual(decide(proxifier, live([matcher("com.initex.proxifier.v3.macos", ruleA)])),
+                       .decline(.protectedTeam, ruleID: ruleA))
+    }
+
     func testTunnelOwnerTeamFromThePolicyDeclines() {
         let s = live(teams: ["TEAM000001"])
         XCTAssertEqual(decide(facts(team: "TEAM000001"), s), .decline(.protectedTeam, ruleID: ruleA))

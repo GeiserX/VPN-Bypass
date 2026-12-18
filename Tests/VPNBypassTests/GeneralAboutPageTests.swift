@@ -1,7 +1,7 @@
 // GeneralAboutPageTests.swift
 // Rework step 10 (sections 3.5 and 3.6 of docs/design/APP-REWORK-PROPOSALS.md): General as five
 // groups with the SOCKS5 proxy behind Advanced and hidden in Custom, About in place of Info with
-// a diagnostics bundle that carries no names, and every sheet on SheetScaffold. The model tests
+// a diagnostics bundle with redaction, and every sheet on SheetScaffold. The model tests
 // pin the choices; the view tests open real windows and read them the way VoiceOver does.
 
 import AppKit
@@ -167,6 +167,38 @@ final class GeneralAboutModelTests: XCTestCase {
         XCTAssertTrue(Diagnostics.bundle(input(recent: [])).hasSuffix("Recent warnings and errors:\n(none)"))
     }
 
+    /// Issue #297: the report says what per-app routing did and what ran beside it, so the next
+    /// one answers itself.
+    func testTheBundleCarriesPerAppRoutingAndTheExtensionsBesideIt() {
+        var i = input(recent: [])
+        let reply = FlowEngineReplySummary(policyGeneration: 7, extensionVersion: "6.6.0",
+                                           claimedByRule: ["r1": 5, "r2": 3], boundByRule: ["r1": 1],
+                                           declined: ["ownProcess": 12, "noRule": 40, "nameLookupFailed": 2], leaseExpiries: 2)
+        i.perApp = FlowEngineStatus(enabled: true, state: .blocked(.otherTransparentProxy), reply: reply,
+                                    appVersion: "6.6.0", safetyNet: "watching", coexistence: .blocked,
+                                    otherProxies: ["Proxifier"])
+        i.otherExtensions = [
+            CoexistingExtension(kind: .appProxy, name: "Proxifier", application: "com.initex.proxifier.v3.macos",
+                                provider: "com.initex.proxifier.v3.macos.ProxifierExtension", team: "NXELXU5YLW",
+                                enabled: true, running: true),
+            CoexistingExtension(kind: .contentFilter, name: "LuLu", enabled: true),
+        ]
+        let text = Diagnostics.bundle(i)
+        for fact in ["Per-app routing: blocked (otherTransparentProxy); switch on; policy 7; extension 6.6.0; claimed 8; bound 1",
+                     "declined nameLookupFailed 2, noRule 40, ownProcess 12", "lease expiries 2", "safety net watching", "guard blocked",
+                     "Other network extensions:\n- appProxy, Proxifier, enabled, running\n- contentFilter, LuLu, enabled",
+                     "\nRecent warnings and errors:\n(none)"] {
+            XCTAssertTrue(text.contains(fact), "\(fact) missing from:\n\(text)")
+        }
+        XCTAssertFalse(text.contains("com.initex"))
+        XCTAssertFalse(text.contains("NXELXU5YLW"))
+        XCTAssertTrue(text.contains("product names"))
+        i.otherExtensions = []
+        XCTAssertTrue(Diagnostics.bundle(i).contains("Other network extensions:\n(none)"))
+        i.otherExtensions = nil
+        XCTAssertTrue(Diagnostics.bundle(i).contains("Other network extensions:\n(couldn't check other proxies)"))
+    }
+
     func testOneLetterNamesGoAndWordsAroundThemStay() {
         XCTAssertEqual(Diagnostics.redact("Route a failed via B", names: ["a", "b"]), "Route <name> failed via <name>")
     }
@@ -180,17 +212,39 @@ final class GeneralAboutModelTests: XCTestCase {
         XCTAssertTrue(text.contains("Helper: 1.5.0, failed(\"Cannot copy /Users/<user>"), text)
     }
 
+    @MainActor func testDiagnosticsReportInvalidTargetsWithoutTheirValues() async {
+        let engine = FlowEngineManager(system: FakeFlowEngineSystem())
+        engine.isEnabled = { true }
+        engine.configuredTargets = { ["private.example:123"] }
+        engine.probe = { _ in false }
+        engine.begin()
+        var i = input(recent: [])
+        i.perApp = engine.status()
+        let text = Diagnostics.bundle(i)
+        XCTAssertTrue(text.contains("invalidTargets") && text.contains("1 invalid"))
+        XCTAssertFalse(text.contains("private.example"))
+        engine.setEnabled(false)
+    }
+
+    func testIssueLinkExcludesNetworkInventoryAndWarnings() throws {
+        var i = input(recent: [.init(timestamp: Date(), level: .warning, message: "Turn On Anyway approved OldProxy")])
+        i.otherExtensions = [.init(kind: .appProxy, name: "NewProxy", enabled: true, running: true)]
+        let text = Diagnostics.bundle(i)
+        XCTAssertTrue(text.contains("NewProxy") && text.contains("OldProxy"))
+        let url = Diagnostics.issueURL(version: i.appVersion)
+        let query = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+        XCTAssertEqual(query.map(\.name), ["template", "version"])
+        XCTAssertFalse(url.absoluteString.contains("NewProxy") || url.absoluteString.contains("OldProxy"))
+    }
+
     func testTheIssueLinkFillsTheBugForm() throws {
-        let url = Diagnostics.issueURL(version: "6.0.0", bundle: "a+b = c")
+        let url = Diagnostics.issueURL(version: "6.0.0+build")
         let parts = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
         XCTAssertEqual(parts.path, "/GeiserX/VPN-Bypass/issues/new")
         let items = Dictionary(uniqueKeysWithValues: (parts.queryItems ?? []).map { ($0.name, $0.value ?? "") })
         XCTAssertEqual(items["template"], "bug_report.yml")
-        XCTAssertEqual(items["version"], "6.0.0")
-        XCTAssertEqual(items["logs"], "a+b = c")
-        XCTAssertTrue(url.absoluteString.contains("a%2Bb"), "a + would reach the form as a space")
-        let long = Diagnostics.issueURL(version: "6.0.0", bundle: String(repeating: "x", count: 9000))
-        XCTAssertFalse(long.absoluteString.contains("logs="), "a bundle too long for a link stays on the clipboard only")
+        XCTAssertEqual(items["version"], "6.0.0+build")
+        XCTAssertTrue(url.absoluteString.contains("%2B"), "a + would reach the form as a space")
     }
 }
 
@@ -305,6 +359,14 @@ final class GeneralAboutViewTests: XCTestCase {
         for gone in ["Thanks.dev", "Referral discounts", "AdGuard VPN", "Raycast"] {
             XCTAssertFalse(texts.contains(gone), "\(gone) shows outside its menu")
         }
+    }
+
+    /// The Network Extension store and every process path are read by the caller, off the main
+    /// actor (`ProxyCoexistence.read` blocks), never inside `current`, which runs on it.
+    func testTheLiveStateTakesTheOtherExtensionsFromItsCaller() {
+        XCTAssertNil(Diagnostics.current(rm).otherExtensions, "nothing read on the main actor")
+        let lulu = CoexistingExtension(kind: .contentFilter, name: "LuLu", enabled: true)
+        XCTAssertEqual(Diagnostics.current(rm, otherExtensions: [lulu]).otherExtensions, [lulu])
     }
 
     /// The bundle built from the live state names nothing the user typed.

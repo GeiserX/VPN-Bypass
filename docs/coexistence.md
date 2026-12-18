@@ -18,10 +18,13 @@ what follows.
 
 **It can** decide, per destination IP, whether traffic goes through the VPN or around it.
 
-**It cannot** decide anything per application. macOS only offers per-process network control through
-a Network Extension, and this app deliberately does not use one — that is what keeps it installable
-without special entitlements. So there is no way to say "this proxy goes direct, everything else
-goes through the VPN". Rules are about *where traffic is going*, never about *what sent it*.
+**Routes cannot** decide anything per application. The routing table has no field for the app that
+sent a connection, so every route is about *where traffic is going*, never about *what sent it*.
+
+Per-app routing is the one exception. It is off by default. When you turn it on, it adds a Network
+Extension, a transparent proxy, that takes the listed apps' TCP connections around the VPN. With it on,
+VPN Bypass shares the Mac with every other transparent proxy, which brings the limits in
+[Other transparent proxies](#other-transparent-proxies-per-app-routing).
 
 ---
 
@@ -92,6 +95,87 @@ regardless of what VPN Bypass is doing. This holds for any number of proxies on 
 If a proxy's upstream must stay inside the corporate VPN, add it as a **VPN Only** entry (or a
 Custom rule targeting the VPN) so it is routed through the tunnel explicitly rather than left to the
 catch-all.
+
+---
+
+## Other transparent proxies (per-app routing)
+
+This section applies only when per-app routing is on. Proxifier, AdGuard for Mac and some security
+products are transparent proxies or app proxies too. macOS sets no order between two of them unless
+a device-management profile sets one. A user on macOS 27.2.1 reported that, with Proxifier running
+as a catch-all proxy, turning per-app routing on stalled every connection on the Mac. AdGuard for
+Mac tracks a stall on the same macOS build when two transparent proxies are chained (with UDP
+traffic). We think it is the same macOS fault, but we have not reproduced it.
+
+VPN Bypass protects you from it in three ways:
+
+- **It waits instead of starting.** Before it starts, and every 30 seconds while it waits, the app
+  reads the Mac's network extension settings and the running processes. If another app's transparent
+  proxy is enabled and runs, per-app routing does not start. Settings > General shows "Another app's transparent proxy is active (Proxifier)", and `vpnb engine.status` shows the
+  state `blocked` with the reason `otherTransparentProxy`. On relaunch the guard asks macOS to stop
+  an existing session and disable its configuration. If macOS refuses or the session is still up,
+  status shows `shutdownUnconfirmed` and the guard retries every 30 seconds.
+  GlobalProtect's known split-tunnel provider is exempt.
+  If the app cannot read the store, routing can start and status shows `unreadable`. An unreadable
+  entry needs approval only when it identifies an enabled type 2 proxy with another provider.
+  Built-in VPNs without a tunnel type do not block startup.
+  The app checks again on every heartbeat. A new proxy appears as `unapproved` while routing
+  continues. It will block the next start unless you approve it.
+- **You can still choose to run both.** **Turn On Anyway** (or `vpnb engine.on anyway=yes`) runs per-app
+  routing beside the other proxies. Settings approves the list on screen. The CLI approves
+  the latest scan, even while routing is running, or the first scan if none is available yet.
+  Approval lasts until you quit VPN Bypass. The app keeps it in memory and asks again
+  if the same proxy is running when you reopen it. A different proxy needs its own approval.
+  Replacing a configuration requires fresh approval even if the provider stays the same.
+  **Stop Allowing** immediately requests a stop and disables the configuration. Routing waits
+  for a scan that finds no active proxy or for your approval, even if the store becomes unreadable.
+  Turning the switch off also withdraws it, even when the app does so after repeated crashes.
+- **It turns itself off when connections stall.** While per-app routing runs, the app opens one TCP
+  connection at a time to the configured safety-net targets. The defaults are `1.1.1.1:443` and
+  `8.8.8.8:443`, and the second target is tried only if the first fails. It sends no data and closes
+  the connection at once. Checks run every 20 seconds for the first five minutes after a start or
+  detected network change, then every two minutes. Status shows `inactive` when probing is disabled.
+  The targets can see your source address and the timing of the checks.
+
+Normally the app waits for a successful check (`noBaseline`). With **Turn On Anyway** and
+an approved proxy running, status shows `recoveryArmed` before the first success. This allows
+one comparison even if the connection was already stalled when you approved the proxy.
+
+After three failures on an available network, the app briefly stops the session and tests again.
+If a check succeeds while stopped, the app restarts the session and tests twice more. If both
+checks fail, it turns off per-app routing and explains why in Settings > General. A change
+to the targets or a network change the app detects cancels the comparison. The app watches
+network status and interfaces. A change that leaves both unchanged can go unnoticed.
+
+If the checks fail while stopped too, the app restarts the session. With a previous success
+it waits before comparing again. Without one, it keeps testing but will not interrupt the
+session again until a check succeeds, the app detects a network change, you change the targets
+or you give fresh approval. If a firewall such as LuLu or Little Snitch blocks the checks,
+the safety net may never get a baseline. If macOS does not confirm the stop within ten seconds,
+the app skips the comparison and resumes monitoring. Turn per-app routing off yourself if the
+stall persists.
+
+To change the targets, quit VPN Bypass and edit `~/Library/Application Support/VPNBypass/config.json`.
+In the existing `flowEngine` object, set `safetyNetTargets` to an ordered list of public IPv4
+addresses and ports, for example `["9.9.9.9:443"]`. The app uses the first three valid targets.
+It reports invalid and extra entries in `vpnb engine.status`, diagnostics and the log. If none
+are valid, status shows `invalidTargets`. Use `[]` to disable checks intentionally. Reopen VPN Bypass.
+The checks use the path taken by unlisted apps. They do not test the physical interface separately.
+
+Per-app routing never takes Proxifier's own connections: Proxifier's team is on the list of
+protected teams. This does not stop two proxies chaining, because a connection that another proxy
+passes on still carries the app's identity. Content filters, such as LuLu or Little Snitch's network
+filter, do not block per-app routing. **Report a problem** copies the names and status of
+transparent proxies, DNS proxies and content filters to the clipboard. The GitHub link fills
+in only the app version. Review the copy before sharing it.
+
+**A local DNS resolver on loopback.** If your Mac's DNS server is a local resolver such as
+DNSCrypt on `127.0.0.54`, a listed app that connects by name may get no answer from the physical
+interface's scoped lookup. VPN Bypass keeps that lookup scoped and fails the claimed flow instead
+of sending the name to the system or VPN resolver. After two consecutive failures,
+new connections use normal routing (usually the VPN) for 30 seconds.
+Configure a resolver reachable on the physical interface, or use an address when the app permits
+it. The engine status and diagnostics count these failures as `nameLookupFailed`.
 
 ---
 

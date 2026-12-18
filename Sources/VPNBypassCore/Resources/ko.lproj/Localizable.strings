@@ -918,8 +918,8 @@
 /* ===== General and About (6.0) ===== */
 "Website" = "웹사이트";
 "Report a problem…" = "문제 보고…";
-"Copies a diagnostics bundle with no names in it and opens a new issue" = "도메인 이름이 제외된 진단 번들을 복사하고 새 이슈를 엽니다";
-"Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "도메인 이름이 제외된 진단 정보가 복사되었습니다. 이슈의 로그 입력란이 비어 있으면 거기에 붙여넣으세요.";
+"Copies diagnostics with other network apps' product names and opens a new issue" = "다른 네트워크 앱의 제품명이 포함된 진단 정보를 복사하고 새 이슈를 엽니다";
+"Diagnostics copied, including other network apps' product names. Only the version was filled in. Review the copy before sharing it." = "다른 네트워크 앱의 제품명이 포함된 진단 정보를 복사했습니다. 버전만 입력했습니다. 공유하기 전에 복사한 내용을 확인하세요.";
 "Support the project" = "프로젝트 후원";
 "Two ways to give, in one menu" = "한 메뉴에서 두 가지 후원 방법 제공";
 "Choose…" = "선택…";
@@ -1304,3 +1304,17 @@
 "Add List…" = "목록 추가…";
 "Block the names of a hosts-format list" = "hosts 형식 목록의 이름 차단";
 "It also unblocks the names your lists block, until routes are applied again." = "경로가 다시 적용될 때까지 목록이 차단하는 이름의 차단도 해제합니다.";
+"Another app's transparent proxy is active. macOS can stall every connection when two run together, so per-app routing has not started." = "다른 앱의 투명 프록시가 활성 상태입니다. 두 개가 함께 실행되면 macOS가 모든 연결을 멈출 수 있으므로 앱별 라우팅을 시작하지 않았습니다.";
+"Another proxy is active (%@). macOS hasn't confirmed that per-app routing stopped. Retrying." = "다른 프록시가 활성 상태입니다(%@). macOS에서 앱별 라우팅 중지를 확인하지 못했습니다. 다시 시도 중입니다.";
+"Another app's transparent proxy is active (%@). macOS can stall every connection when two run together, so per-app routing has not started." = "다른 앱의 투명 프록시가 활성 상태입니다(%@). 두 개가 함께 실행되면 macOS가 모든 연결을 멈출 수 있으므로 앱별 라우팅을 시작하지 않았습니다.";
+"Running beside %@ because you chose Turn On Anyway." = "'그래도 켜기'를 선택했으므로 %@와(과) 함께 실행 중입니다.";
+"Turn On Anyway" = "그래도 켜기";
+"Stop Allowing" = "허용 중단";
+"Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "앱별 라우팅이 실행되는 동안 연결이 멈췄다가 중지하자 다시 작동했으므로 꺼졌습니다. 다른 앱의 네트워크 확장 프로그램이 방해하고 있을 가능성이 높습니다.";
+"No connection test has succeeded." = "아직 연결 테스트에 성공하지 못했습니다.";
+"No connection test has succeeded yet. The recovery check is ready." = "아직 연결 테스트에 성공하지 못했습니다. 복구 검사를 실행할 준비가 되었습니다.";
+"Approval lasts until you quit VPN Bypass." = "VPN Bypass를 종료할 때까지 승인이 유지됩니다.";
+"Safety net inactive. No valid targets in safetyNetTargets." = "보호 기능이 작동하지 않습니다. safetyNetTargets에 유효한 대상이 없습니다.";
+"Safety net disabled." = "보호 기능이 꺼져 있습니다.";
+"Couldn't check other proxies." = "다른 프록시를 확인할 수 없습니다.";
+"Another proxy is running without approval (%@)." = "승인되지 않은 다른 프록시가 실행 중입니다(%@).";

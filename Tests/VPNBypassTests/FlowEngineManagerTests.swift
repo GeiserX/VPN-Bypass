@@ -109,7 +109,15 @@ final class FakeFlowEngineSystem: FlowEngineSystem {
         return configuration
     }
 
-    func loadConfiguration() async throws -> Bool? { try read() }
+    var sessionOnLoad: FlowEngineSession?
+    var ignoreStop = false
+    func loadConfiguration() async throws -> Bool? {
+        if let sessionOnLoad {
+            session = sessionOnLoad
+            self.sessionOnLoad = nil
+        }
+        return try read()
+    }
 
     func saveConfiguration(enabled: Bool) async -> FlowEngineSaveResult {
         saves.append(enabled)
@@ -131,6 +139,7 @@ final class FakeFlowEngineSystem: FlowEngineSystem {
 
     func stopSession() {
         stops += 1
+        if ignoreStop { return }
         if session != .none { session = .disconnected }
         onSessionChange?()
     }
@@ -916,6 +925,13 @@ final class FlowEngineManagerTests: XCTestCase {
         let asked = system.statusRequests
         await engine.refreshCounts()
         XCTAssertEqual(system.statusRequests, asked)
+    }
+
+    func testScopedLookupFailureAppearsInEngineStatus() {
+        let reply = FlowEngineManager.summary(FlowPolicyReply(declined: ["noMatch": 3], counters: ["nameLookupFailed": 2]))
+        let status = FlowEngineStatus(enabled: true, state: .active, reply: reply)
+        XCTAssertEqual(status.declined, ["noMatch": 3, "nameLookupFailed": 2])
+        XCTAssertTrue(status.textLines.joined().contains("nameLookupFailed: 2"))
     }
 
     func testCountsLandOnTheRuleAndCarryNoNames() async throws {

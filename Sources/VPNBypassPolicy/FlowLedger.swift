@@ -119,6 +119,8 @@ public struct FlowLedger: Sendable {
         case flowOpenFailed
         /// A claimed flow whose server side failed after it opened (reset, send or receive error).
         case aborted
+        /// A claimed hostname could not be resolved on the selected physical interface.
+        case nameLookupFailed
         /// A claimed flow the app itself reset (it closed without a clean shutdown, which
         /// clients often do once they have their answer). Not a failure of ours.
         case appReset

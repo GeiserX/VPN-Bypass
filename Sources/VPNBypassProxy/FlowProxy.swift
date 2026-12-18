@@ -126,6 +126,11 @@ final class FlowProxy: NETransparentProxyProvider {
             return false
         }
         // Order matters (3.5): the flow's metadata into the parameters, then the connection from them.
+        // Kept on purpose (issue #297, 3.5 step 2): with it, a later transparent proxy sees the
+        // listed app, so its per-app rules still apply. Without it, that proxy would see this
+        // extension instead, and a catch-all one such as Proxifier would take the connection all
+        // the same. Removing it would only break the other proxy's rules, not prevent the overlap.
+        // The guard (ProxyCoexistence) handles the overlap.
         let params = Egress.parameters(on: out.iface)
         flow.setMetadata(params)
         TCPRelay(flow: tcp, target: target, parameters: params, interfaceName: out.name, queue: queue,

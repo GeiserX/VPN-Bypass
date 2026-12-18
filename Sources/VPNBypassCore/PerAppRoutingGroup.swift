@@ -60,6 +60,24 @@ enum PerAppRouting {
         String(localized: "An update of the extension is waiting for approval in System Settings.", bundle: bundle)
     }
 
+    /// The line under the switch: the state's, with the other proxies' names while the guard
+    /// holds it (`ProxyCoexistence`).
+    static func stateLine(_ state: FlowEngineState, coexistence: ProxyCoexistenceReport?,
+                          shutdownUnconfirmed: Bool = false, in bundle: Bundle = .main) -> String {
+        if state == .blocked(.otherTransparentProxy), let names = coexistence?.activeNames, !names.isEmpty {
+            if shutdownUnconfirmed {
+                return String(localized: "Another proxy is active (\(names)). macOS hasn't confirmed that per-app routing stopped. Retrying.", bundle: bundle)
+            }
+            return FlowEngineState.otherProxyLine(names: names, in: bundle)
+        }
+        return state.line(in: bundle)
+    }
+
+    /// While it runs beside another transparent proxy because the user chose Turn On Anyway.
+    static func allowedNote(names: String, in bundle: Bundle = .main) -> String {
+        String(localized: "Running beside \(names) because you chose Turn On Anyway.", bundle: bundle)
+    }
+
     /// The switch can be used in every state but unavailable.
     static func switchEnabled(_ state: FlowEngineState) -> Bool {
         if case .unavailable = state { return false }
@@ -80,7 +98,9 @@ struct PerAppRoutingGroup: View {
 
     var body: some View {
         GroupSection(GeneralPage.Group.perAppRouting.title()) {
-            GeneralRow(String(localized: "Use per-app routing"), detail: engine.state.line(), detailLines: nil) {
+            GeneralRow(String(localized: "Use per-app routing"),
+                       detail: PerAppRouting.stateLine(engine.state, coexistence: engine.coexistence,
+                                                       shutdownUnconfirmed: engine.shutdownUnconfirmed), detailLines: nil) {
                 Toggle(String(localized: "Use per-app routing"), isOn: Binding(
                     get: { routeManager.config.flowEngine.enabled },
                     set: { engine.setEnabled($0) }
@@ -108,6 +128,37 @@ struct PerAppRoutingGroup: View {
                 }
                 if !routeManager.config.flowEngine.enabled, let removal = engine.removal {
                     note(removal.line())
+                }
+                if routeManager.config.flowEngine.enabled {
+                    let safety = engine.status().safetyNet
+                    if safety == "noBaseline" {
+                        note(String(localized: "No connection test has succeeded."))
+                    } else if safety == "recoveryArmed" {
+                        note(String(localized: "No connection test has succeeded yet. The recovery check is ready."))
+                    } else if safety == "invalidTargets" {
+                        note(String(localized: "Safety net inactive. No valid targets in safetyNetTargets."))
+                    } else if safety == "inactive" {
+                        note(String(localized: "Safety net disabled."))
+                    }
+                    if engine.coexistenceVerdict == .unreadable {
+                        note(String(localized: "Couldn't check other proxies."))
+                    } else if engine.coexistenceVerdict == .unapproved, let names = engine.coexistence?.activeNames {
+                        note(String(localized: "Another proxy is running without approval (\(names))."))
+                    }
+                }
+                if engine.state == .blocked(.otherTransparentProxy), let displayed = engine.coexistence {
+                    note(String(localized: "Approval lasts until you quit VPN Bypass."))
+                    Button(String(localized: "Turn On Anyway")) {
+                        engine.turnOnAnyway(displayed: displayed)
+                    }
+                    .controlSize(.small)
+                } else if routeManager.config.flowEngine.enabled, engine.coexistenceVerdict == .allowed,
+                          let names = engine.coexistence?.activeNames {
+                    note(PerAppRouting.allowedNote(names: names))
+                    Button(String(localized: "Stop Allowing")) {
+                        engine.withdrawAllowance()
+                    }
+                    .controlSize(.small)
                 }
                 if engine.state.waitsInSystemSettings {
                     Button(String(localized: "Open System Settings")) {

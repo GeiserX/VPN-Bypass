@@ -101,12 +101,20 @@ struct ProxyConfig: Codable, Equatable {
 /// The Per-app routing switch as config.json keeps it.
 struct FlowEngineSetting: Codable, Equatable {
     var enabled: Bool = false
+    /// TCP probe destinations for the per-app routing safety net, as `host:port` strings.
+    /// The first three valid entries are used. An empty list disables probing.
+    static let defaultTargets = ["1.1.1.1:443", "8.8.8.8:443"]
+    var safetyNetTargets: [String]
 
-    init(enabled: Bool = false) { self.enabled = enabled }
+    init(enabled: Bool = false, safetyNetTargets: [String] = Self.defaultTargets) {
+        self.enabled = enabled
+        self.safetyNetTargets = safetyNetTargets
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        safetyNetTargets = try c.decodeIfPresent([String].self, forKey: .safetyNetTargets) ?? Self.defaultTargets
     }
 }
 

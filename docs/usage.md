@@ -120,7 +120,7 @@ Block listed sites when the VPN drops, under Routing, is off by default and acts
 
 Logs: the last 200 log entries, newest first. The segmented control above the list shows All, Warnings (warnings and errors) or Errors, and the header's search (⌘F) keeps the entries whose text contains what you type, ignoring case and accents, with the match marked. Beside the control, a line says how many entries match, for example "3 of 200 entries". Copy, at the end of that line, copies only the entries shown. Clear removes every entry, including the ones the filter hides. A line written while the app served a request on the control socket, from `vpnb` or an MCP server, ends in "via the command line", and so do the lines of the work that request started. The dropdown's "Last change" line opens the page with a "From the command line" token that shows only those lines; click the token to show every line again.
 
-About: the version, the licence and the author, then Website, GitHub and Report a problem…, a Support the project row whose menu lists GitHub Sponsors and Buy Me a Coffee, and a Useful tools row whose menu opens AdGuard VPN, Raycast and More tools and discounts (the [GeiserX referrals page](https://geiserx.github.io/referrals/)). A small line under the rows says some of those tools are affiliate links; see [Tools & Discounts](tools.md). Report a problem… copies a diagnostics bundle (the app, helper and macOS versions, the VPN type, the mode, counts, the settings and the last 10 warnings and errors) and opens a new bug report with the version and, when it fits in the link, the bundle filled in. The bundle has no names: every domain, address, service, rule, route, URL, e-mail and user folder is replaced before it is copied.
+About: the version, the licence and the author, then Website, GitHub and Report a problem…, a Support the project row whose menu lists GitHub Sponsors and Buy Me a Coffee, and a Useful tools row whose menu opens AdGuard VPN, Raycast and More tools and discounts (the [GeiserX referrals page](https://geiserx.github.io/referrals/)). A small line under the rows says some of those tools are affiliate links; see [Tools & Discounts](tools.md). Report a problem… copies a diagnostics bundle (the app, helper and macOS versions, the VPN type, the mode, counts, the settings and the last 10 warnings and errors) and opens a new bug report with only the app version filled in. Review the clipboard copy before pasting it into the Logs field. It lists other network apps’ product names and omits their bundle, provider and team identifiers. It redacts domains, addresses, services, rules, routes, URLs, e-mail addresses and user folders before copying.
 
 ## Command-line control (`vpnb`)
 
@@ -146,7 +146,24 @@ Secrets are never passed on the command line (argv is world-visible via `ps`). P
 read -rs PASS && printf '%s' "$PASS" | vpnb route.set id=<uuid> pass:-
 ```
 
-Per-app routing (off by default, see [How it works](how-it-works.md#per-app-routing)) has its own verbs: `vpnb engine.status` (the switch, the state and its reason, the policy the extension confirmed, and per rule the connections that went around the VPN), `vpnb engine.on` (files the activation request; macOS then asks for the two approvals), `vpnb engine.off` (turns it off and, if it was on, removes the extension, which asks for the administrator password; with the switch already off it changes nothing) and `vpnb engine.remove` (removes the extension and its configuration, also when the switch is already off). `engine.off` and `engine.remove` return as soon as the removal is requested, before macOS has finished it, so a script checks `engine.status`: its `removal` field says `removing` while the request waits (for the password, for example), `removed` once it is done, `needsRestart` when macOS finishes it at the next restart, and `failed`.
+[Per-app routing](how-it-works.md#per-app-routing) is off by default.
+
+- `vpnb engine.status` shows the switch, state and reason, the policy the extension confirmed and per-rule connection counts.
+- `vpnb engine.on` requests a start, subject to the [coexistence check](coexistence.md#other-transparent-proxies-per-app-routing) and macOS approvals.
+- `vpnb engine.on anyway=yes` approves the proxies in the latest scan, or the first scan if none has finished. It leaves a running session up. **Approval lasts until VPN Bypass quits or per-app routing turns off.** On relaunch, the app asks again if the proxy is still running.
+- `vpnb engine.off` turns routing off and clears pending and active approvals. If routing was on, it also removes the extension, which requires the administrator password.
+- `vpnb engine.remove` removes the extension and its configuration even when the switch is already off.
+
+Both removal commands return as soon as they request removal. Scripts can check the `removal` field in `engine.status` for `removing`, `removed`, `needsRestart` (macOS will finish at the next restart) or `failed`.
+
+The `coexistence` field shows `blocked` (state `blocked`, reason `otherTransparentProxy`) or `allowed` (Turn On Anyway), with product names in `otherProxies`. A new proxy detected during a session shows as `unapproved`. If the store cannot be checked, the field shows `unreadable`.
+
+The `safetyNet` field describes the connection checks.
+
+- `noBaseline` means the app is waiting for a successful check. With `recoveryArmed`, an approved proxy allows one comparison with the session stopped before the first success.
+- `watching`, `confirming`, `rechecking` and `backingOff` track monitoring, a stopped-session test, the checks after restarting and a pause between comparisons.
+- `tripped` means the app turned per-app routing off. The state is `failed` with reason `connectionsStalled`.
+- `inactive` means checks are disabled. `invalidTargets` means no configured target is valid. The app uses the first three valid targets and reports invalid and extra counts in `safetyNetTargetWarning`.
 
 Set `VPNB_SOCKET` to override the socket path (default: `~/Library/Application Support/VPNBypass/control.sock`).
 

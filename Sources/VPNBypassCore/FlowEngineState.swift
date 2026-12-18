@@ -26,6 +26,9 @@ public enum FlowEngineState: Equatable, Sendable {
         case notInApplications
         /// macOS finishes the activation after a restart.
         case needsRestart
+        /// Another app's transparent proxy is active (`ProxyCoexistence`): two on one Mac can stall
+        /// every connection (issue #297). It waits for Turn On Anyway, or for that proxy to stop.
+        case otherTransparentProxy
     }
 
     public enum Paused: String, Codable, Sendable {
@@ -48,6 +51,9 @@ public enum FlowEngineState: Equatable, Sendable {
         case startFailed
         /// The user said no to the proxy configuration, so per-app routing is off again.
         case configurationDeclined
+        /// Connections stalled while it ran and worked once its session stopped, so the app
+        /// turned it off (`PerAppSafetyNet`, issue #297).
+        case connectionsStalled
     }
 
     case unavailable(Unavailable)
@@ -128,6 +134,8 @@ public enum FlowEngineState: Equatable, Sendable {
             return String(localized: "Blocked: macOS runs it only when VPN Bypass is in the Applications folder.", bundle: bundle)
         case .blocked(.needsRestart):
             return String(localized: "macOS finishes turning it on after you restart the Mac.", bundle: bundle)
+        case .blocked(.otherTransparentProxy):
+            return String(localized: "Another app's transparent proxy is active. macOS can stall every connection when two run together, so per-app routing has not started.", bundle: bundle)
         case .starting:
             return String(localized: "Starting…", bundle: bundle)
         case .active:
@@ -150,7 +158,14 @@ public enum FlowEngineState: Equatable, Sendable {
             return String(localized: "Per-app routing would not start. Your listed apps use the VPN.", bundle: bundle)
         case .failed(.configurationDeclined):
             return String(localized: "The proxy configuration was not allowed, so per-app routing is off. Nothing else changed.", bundle: bundle)
+        case .failed(.connectionsStalled):
+            return String(localized: "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way.", bundle: bundle)
         }
+    }
+
+    /// The blocked line with the proxies' names (`ProxyCoexistenceReport.activeNames`).
+    static func otherProxyLine(names: String, in bundle: Bundle = .main) -> String {
+        String(localized: "Another app's transparent proxy is active (\(names)). macOS can stall every connection when two run together, so per-app routing has not started.", bundle: bundle)
     }
 
     /// States where System Settings holds the next step.
@@ -211,8 +226,7 @@ public struct FlowEngineRuleCounters: Codable, Equatable, Sendable {
     public var bound: Int
 }
 
-/// Per-app routing in the `status` reply and `vpnb engine.*`. Counts and codes only: no app
-/// names, no addresses, no host names (design 3.8).
+/// Per-app routing in the `status` reply and `vpnb engine.*`. Includes other network products, never listed apps, addresses or host names.
 public struct FlowEngineStatus: Codable, Equatable, Sendable {
     /// The switch in Settings > General (saved in config.json).
     public var enabled: Bool
@@ -236,12 +250,34 @@ public struct FlowEngineStatus: Codable, Equatable, Sendable {
     public var removal: String? = nil
     /// `FlowEngineStartRetry` code: when a failed start is tried again; omitted otherwise.
     public var retry: String? = nil
+    /// Other apps' transparent proxies running now (`ProxyCoexistence`), by app name; omitted when
+    /// none. Product names of what is installed, never an app the user listed.
+    public var otherProxies: [String]? = nil
+    /// idle, inactive (disabled), invalidTargets, noBaseline, recoveryArmed, watching, confirming, rechecking, backingOff
+    /// or tripped. Omitted when switched off normally or without a probe implementation.
+    public var safetyNet: String? = nil
+    /// Counts of ignored targets, never their values.
+    public var safetyNetTargetWarning: String? = nil
+    /// The guard denied a start but the existing configuration or session may still be active.
+    public var shutdownUnconfirmed: Bool? = nil
+    /// blocked or allowed at start, unapproved if a new proxy appears, unreadable if
+    /// the store could not be checked. Omitted for a clear result or when switched off.
+    public var coexistence: String? = nil
 
     public init(enabled: Bool, state: FlowEngineState, reply: FlowEngineReplySummary? = nil, appVersion: String? = nil,
-                removal: FlowEngineRemoval? = nil, retry: FlowEngineStartRetry? = nil) {
+                removal: FlowEngineRemoval? = nil, retry: FlowEngineStartRetry? = nil, safetyNet: String? = nil,
+                safetyNetTargetWarning: String? = nil, shutdownUnconfirmed: Bool = false,
+                coexistence: CoexistenceGuard = .clear, otherProxies: [String] = []) {
         self.enabled = enabled
+        self.safetyNet = safetyNet
+        self.safetyNetTargetWarning = safetyNetTargetWarning
+        self.shutdownUnconfirmed = shutdownUnconfirmed ? true : nil
         self.removal = removal?.rawValue
         self.retry = retry?.rawValue
+        if coexistence != .clear {
+            self.coexistence = coexistence.rawValue
+            self.otherProxies = otherProxies.isEmpty ? nil : otherProxies
+        }
         self.state = state.code
         self.reason = state.reasonCode
         // Also with no reply: a replacement waiting for approval has none.
@@ -267,14 +303,36 @@ public struct FlowEngineStatus: Codable, Equatable, Sendable {
         if let extensionVersion { line += "  extension: \(extensionVersion)" }
         if updateWaiting == true { line += "  update waiting" }
         if let removal { line += "  extension removal: \(removal)" }
+        if let safetyNet { line += "  safety net: \(safetyNet)" }
+        if let safetyNetTargetWarning { line += "  " + safetyNetTargetWarning }
         switch retry.flatMap(FlowEngineStartRetry.init(rawValue:)) {
         case .waitingForNetwork: line += "  retry: when the network is up"
         case .onNextChange: line += "  retry: on the next change of the network or the settings"
         case nil: break
         }
         var out = [line]
+        if shutdownUnconfirmed == true {
+            out.append("  shutdown unconfirmed. The existing configuration or session may still be active. Retrying.")
+        }
+        if let coexistence {
+            let names = (otherProxies ?? []).joined(separator: ", ")
+            switch coexistence {
+            case CoexistenceGuard.blocked.rawValue:
+                out.append("  another app's transparent proxy runs (\(names)): start blocked, since two can stall every connection. vpnb engine.on anyway=yes approves them until VPN Bypass quits or routing turns off")
+            case CoexistenceGuard.unapproved.rawValue:
+                out.append("  another proxy is running without approval (\(names)). The next start will wait for approval.")
+            case CoexistenceGuard.unreadable.rawValue:
+                out.append(state == "blocked" ? "  couldn't check other proxies. Waiting for a clear scan or approval."
+                           : "  couldn't check other proxies; routing continued")
+            default:
+                out.append("  started beside another app's transparent proxy (\(names)), allowed with turn on anyway")
+            }
+        }
         for r in rules ?? [] {
             out.append("  rule \(r.ruleId): \(r.claimed) around the VPN, \(r.bound) bound to an interface (not served)")
+        }
+        if let failed = declined?["nameLookupFailed"] {
+            out.append("  nameLookupFailed: \(failed) lookups failed on the physical interface")
         }
         return out
     }
