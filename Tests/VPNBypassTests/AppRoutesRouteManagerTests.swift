@@ -427,4 +427,15 @@ final class AppRoutesRouteManagerTests: XCTestCase {
         PerAppSwitch.shared.setOn(false)
         await rm.appRoutes.syncForTests()
     }
+
+    /// "app:<uuid>" is stored as "app: <uuid>": a second service spelled the first way clashes with
+    /// the first instead of sharing its route source.
+    func testAServiceNameIsCheckedInItsStoredForm() {
+        let id = UUID().uuidString
+        rm.config.services = [ServiceEntry(id: "custom_a", name: "app:\(id)", enabled: true, domains: [], ipRanges: [], isCustom: true)]
+        XCTAssertEqual(rm.config.services[0].name, "app: \(id)")
+        XCTAssertNotNil(rm.customServiceNameClash("app:\(id)"))
+        XCTAssertNotNil(rm.addCustomService(name: "app:\(id)", domains: [], ipRanges: []))
+        XCTAssertEqual(rm.config.services.count, 1)
+    }
 }
