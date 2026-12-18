@@ -131,8 +131,11 @@ extension it finds, with whether it is enabled and running.
 
 **A local DNS resolver on loopback.** If your Mac's DNS server is a local resolver such as
 dnscrypt-proxy on `127.0.0.54`, per-app routing looks up a listed app's host names through the
-system resolver when the network interface's own lookup gets no answer. The connection still goes
-around the VPN. Earlier versions put the app back into the VPN in that case.
+system resolver when the network interface's own lookup gets no answer. After two such lookups
+within a minute, it uses the system resolver for that interface's names for 5 minutes. The
+connection still goes around the VPN. Earlier versions put the app back into the VPN in that case.
+While the VPN is up, the system resolver is usually the VPN's DNS server, so the VPN sees those
+names. A name that the VPN's DNS answers with a private address is not connected around the VPN.
 
 ---
 

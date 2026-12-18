@@ -341,14 +341,18 @@ do this and are the starting point.
    answer is closed as a failed connect. The name is held in memory for that lookup only, never logged
    or stored (3.8).
    When the interface's resolvers do not answer at all (a timeout or a failure, not a negative answer),
-   the name is looked up once more through the system's resolver (index 0), and for 5 minutes that
-   interface's names are looked up that way from the start (`ScopedLookupMemory`, counted as
-   `nameLookupUnscoped`). This is the Mac whose DNS is a local resolver on loopback (dnscrypt-proxy on
-   127.0.0.54, issue #297): a lookup scoped to the physical interface never reaches it, so every claimed
-   connect-by-name flow failed after 5 s and the listed app fell back into the VPN. The extension cannot
-   read an interface's resolvers through a public API, so the failed lookup is the signal. The answers
-   pass the same `NameAnswer` check, and the connection still leaves on the interface; only the
-   resolver changes, and the system's resolver is the one the app's own lookups use anyway.
+   the name is looked up once more through the system's resolver (index 0), counted as
+   `nameLookupUnscoped`. When a second scoped lookup on that interface gets no answer within 60 s, its
+   names are looked up that way from the start for 5 minutes (`ScopedLookupMemory`); one slow lookup
+   alone (a Wi-Fi drop, a slow router) never does that. This is the Mac whose DNS is a local resolver on
+   loopback (dnscrypt-proxy on 127.0.0.54, issue #297): a lookup scoped to the physical interface most
+   likely never reaches it, so every claimed connect-by-name flow would fail after 5 s and the listed
+   app would fall back into the VPN. The extension cannot read an interface's resolvers through a
+   public API, so the failed lookup is the signal. The answers pass the same `NameAnswer` check, and the
+   connection still leaves on the interface; only the resolver changes, and the system's resolver is
+   the one the app's own lookups use anyway. While a VPN is up that is usually the VPN's DNS: it sees
+   those names, and a split-horizon name it answers with a private address is refused by the check, so
+   that connection fails instead of going around the VPN.
 5. When the connection is ready, `flow.open`, then copy both ways with a bounded buffer per direction
    (Apple warns that unbounded buffering gets the provider jetsam-killed).
 6. If the connect fails, close the flow with an error. A claimed flow cannot be handed back.
