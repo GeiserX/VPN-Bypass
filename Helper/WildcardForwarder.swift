@@ -135,6 +135,12 @@ final class WildcardForwarder {
         if changed { HelperTool.flushResolverCaches() }
     }
 
+    /// Whether a wildcard learned this route since the last drain: the app does not know yet
+    /// that a wildcard relies on it, so a per-app release must leave it (`removeAppRoutes`).
+    func learnedSinceDrain(ip: String, gateway: String) -> Bool {
+        queue.sync { learned.contains { $0.ip == ip && $0.gateway == gateway } }
+    }
+
     /// The routes learned since the last drain, and whether the forwarder runs. Renews the lease.
     func drain() -> (Bool, [LearnedWildcardRoute]) {
         queue.sync {
@@ -354,8 +360,13 @@ final class WildcardForwarder {
                 // Already ours, to this gateway: answered now, and reported so the app's
                 // "last seen" moves, without waiting on the route queue.
                 let inPlace = HelperTool.learnedRoutesInPlace(candidates, gateway: spec.gateway)
-                if !inPlace.isEmpty, self.queue.sync(execute: { self.generation == generation }) {
-                    self.record(candidates.filter(inPlace.contains), suffix: spec.suffix, gateway: spec.gateway)
+                if !inPlace.isEmpty {
+                    // Recorded now, not queued: from here a per-app release keeps the route
+                    // (`learnedSinceDrain`) until the app's drain names the wildcard its owner.
+                    self.queue.sync {
+                        guard self.generation == generation else { return }
+                        self.recordLocked(candidates.filter(inPlace.contains), suffix: spec.suffix, gateway: spec.gateway)
+                    }
                 }
                 return inPlace
             },
@@ -451,11 +462,7 @@ final class WildcardForwarder {
         return WildcardLookup.Install(installed: pending.installed)
     }
 
-    private func record(_ ips: [String], suffix: String, gateway: String) {
-        queue.async { self.recordLocked(ips, suffix: suffix, gateway: gateway) }
-    }
-
-    /// `record` for a caller already on `queue`.
+    /// Records learned routes for the app's next drain. Call it on `queue`.
     private func recordLocked(_ ips: [String], suffix: String, gateway: String) {
         for ip in ips {
             let route = LearnedWildcardRoute(ip: ip, suffix: suffix, gateway: gateway)

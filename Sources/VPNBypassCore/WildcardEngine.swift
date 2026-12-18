@@ -67,8 +67,10 @@ final class WildcardEngine {
     /// configured, so its reason counts too.
     static func currentSkipped(_ skipped: [String: String], configured: [WildcardPlanner.Configured],
                                leftOut: [String: String] = [:]) -> [String: String] {
+        // The selection's own reasons are current; they win over the last plan's, which may be
+        // missing (no wildcard left to plan) or stale.
         let suffixes = Set(configured.map(\.suffix)).union(leftOut.keys)
-        return skipped.filter { suffixes.contains($0.key) }
+        return skipped.filter { suffixes.contains($0.key) }.merging(leftOut) { _, current in current }
     }
     /// The wildcards the helper's forwarder serves now, and the guard it was sent, so `vpnb why`
     /// can ask of a name what the forwarder asks.

@@ -125,6 +125,10 @@ final class PerAppReviewFixesTests: XCTestCase {
         // One the selection leaves out is still configured: its reason stays.
         let leftOut = ["crowded.example": "more than 64 names under it go to earlier rules"]
         XCTAssertEqual(WildcardEngine.currentSkipped(leftOut, configured: configured, leftOut: leftOut), leftOut)
+        // With no plan run (the only wildcard is left out), the selection's reason still counts.
+        XCTAssertEqual(WildcardEngine.currentSkipped([:], configured: [], leftOut: leftOut), leftOut)
+        // The current reason wins over an older one for the same suffix.
+        XCTAssertEqual(WildcardEngine.currentSkipped(["crowded.example": "old"], configured: [], leftOut: leftOut), leftOut)
     }
 
     // MARK: - Apps rows (F25, F26)

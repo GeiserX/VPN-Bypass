@@ -789,6 +789,13 @@ class HelperTool: NSObject, HelperProtocol {
                     kept.append(ip)
                     continue
                 }
+                // A wildcard answered with this route and its record waits for the app's next
+                // drain: the route is the wildcard's too. Kept; the app retries, and once the
+                // drain lists the wildcard as an owner it drops its own entry without a delete.
+                if WildcardForwarder.shared.learnedSinceDrain(ip: ip, gateway: gateway) {
+                    kept.append(ip)
+                    continue
+                }
                 let result = self.deleteRoute(destination: ip)
                 result.success ? removed.append(ip) : kept.append(ip)
             }

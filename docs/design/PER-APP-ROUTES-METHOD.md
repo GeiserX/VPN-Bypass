@@ -7,7 +7,7 @@
 **Basis.** This document starts from the winning "user" design (scores 41 / 41 / 41.5). It adds ideas from the other two designs and fixes every flaw the judges found:
 - **Kept from "user":** two small guarded helper calls, app-side enumeration, per-app routes as `ActiveRoute`s, and the UX.
 - **Taken from "minimal":** a static-signature identity cache keyed by path+mtime, reuse of `WildcardLedger` / `WildcardSafetyGuard` / `WildcardLearnLimiter` / `OpenTCPPeers` without changes, a stale-ledger cleanup at launch, teardown on VPN down, gateway change and kill switch, Custom non-Direct ranges added to the guard, and the local upstream also on the Block branch.
-- **Taken from "robust":** via-VPN and "no address" socket counts, the direct-path-failed check with backoff, a 60-minute cap on shared use, a refusal when a VPN product owns the loopback resolver, and refusal (never CHANGE) on EEXIST.
+- **Taken from "robust":** via-VPN and "no address" socket counts, the direct-path-failed check with backoff, a 60-minute cap on shared use, a refusal when a VPN product owns the loopback resolver (later dropped, L8), and refusal (never CHANGE) on EEXIST.
 - **Dropped:** robust's helper keeper, PROTO2 tag, lease and its `removeRoute` change; robust's SERVFAIL-on-any-duplicate loop guard (replaced by a depth cap); bundle-member matching (removed so both methods match the same processes).
 
 ---
@@ -528,12 +528,11 @@ public enum AppRoutesState: Equatable, Sendable {
 3. **Skip texts** (English log, `WildcardEngine.swift:184-189`):
    - helper too old: `"en3's only DNS server is on this Mac (127.0.0.54); the helper needs an update to ask it"`
    - nothing at all: `"no DNS server is known for en3, and Fallback DNS has no IPv4 server (DoH and DoT entries can't serve wildcards)"`
-   - helper refused, `!local-vpn:`: `"the DNS server on this Mac (127.0.0.54) belongs to a VPN app; its names are not routed"`
-   - helper refused, `!local-none:`: `"nothing answers DNS at 127.0.0.54"`
+   - (dropped with the owner check, L8: `!local-vpn:` "belongs to a VPN app" and `!local-none:` "nothing answers")
    - once per change, info: `"Wildcards around the VPN ask the DNS server on this Mac (127.0.0.54): en3 has no other and Fallback DNS has no IPv4 server"`
 4. **`WildcardEngine.sync`** (`:205-216`) parses `"!local-…:"` entries from `result.unserved` separately from foreign-file suffixes.
 5. **Leak properties:**
-   - No query goes to the VPN provider's resolver, unless the user's own local resolver forwards there, which every other lookup on the Mac already does. A loopback resolver owned by a VPN product's team is refused.
+   - No query goes to the VPN provider's resolver, unless the user's own local resolver forwards there. The owner of the loopback resolver is not checked (L8, R15).
    - DNSCrypt's own upstream traffic stays encrypted inside utun10.
    - Learned routes still go via 192.168.1.254 and pass `WildcardSafetyGuard`.
    - Trade-off, documented: CDN answers are chosen from the DNSCrypt server's location.
@@ -708,7 +707,7 @@ Profiles: 2, one in use (the Apps list belongs to each profile)
   - v4-mapped → IPv4; native IPv6 counted;
   - faddr 0 → unaddressed; ports 53 and 853 skipped;
   - laddr on the physical interface → direct, otherwise viaVPN.
-  - Live smoke test gated by `VPNB_LIVE_NETWORK`: own-process connect to a `TestPorts` listener is seen; it prints the median tick time (S5).
+  - Live smoke test gated by `VPNB_LIVE_NETWORK`: own-process connect to a `TestPorts` listener is seen; it prints the median process scan and the median socket walk of 20 same-user pids (S5).
 - `AppMatcherFirstMatchTests` (VPNBypassPolicyTests): the extracted function equals the old cases (dot-child, exact, dotless basename, first-match order); `FlowDecider` tests stay green.
 - `AppRoutesEngineTests`, with seams `scan`, `sockets`, `identity`, `openPeers`, `kernelTable`, `now` and a fake `AppRoutesHelper`:
   - each guard refusal (private, 198.18/15, gateway, every scutil DNS, fallback IPv4, VPN Only CIDR, Custom tunnel CIDR, non-local-gateway `activeRoutes` destination);
@@ -967,11 +966,12 @@ Not touched: `docs/CHANGELOG.md` (frozen). No new site page, so no nav change. `
 - **R7. `removeAllRoutes`, quit and the startup sweep.** Changed at integration review: `removeAllRoutes` leaves `app:` entries out of its generic batch and calls `AppRoutesEngine.releaseForRemoveAll()` (guarded delete; a failure keeps its entry for the retry). The startup sweep leaves every ledger address to the engine's launch cleanup. Only a `/32` the ledger never recorded (a crash inside the 2 s ledger save delay) still goes by the generic PROTO1 orphan sweep, as before.
 - **R8. RTM_CHANGE keeps flags** (`RouteKernel.swift:296-299`). A VPN client that CHANGEs our `/32` into its pin keeps PROTO1. Our guarded remove still deletes it only if the gateway equals ours, in which case traffic was going there anyway. Pre-existing class.
 - **R9. Same-gateway sharing with listed routes.** Indistinguishable in the kernel; handled by `stillNeeded` on the app side.
-- **R10. Downgrade:** after a crash, `/32`s via the local router stay until 6.6.2's sweep path or a reboot. A normal quit removes them through the helper; a removal the helper refuses or cannot answer is left for the retry, which ends with the app. So before going back to 6.6.2, set the method to System extension or turn per-app routing off, check that `vpnb engine.routes` lists nothing, then quit (release notes 6.7.0).
-- **R11. Local-DNS loop:** loop cap 4 identical questions, 8 local exchanges in all, 4 s budget; port 53530 is never asked. Kept: a resolver that asks back over TCP still holds one of the forwarder's shared TCP listener slots per connection until it closes or times out, so heavy recursion can delay other TCP lookups (UDP, which the stub uses first, is not affected).
-- **R15. Who the local resolver is:** it is the scoped resolver macOS itself already uses for that interface (`scutil --dns`), so the forwarder sends it nothing macOS does not already send it; no owner check is made. If a VPN product's process listens there, it already sees that interface's lookups.
+- **R10. Downgrade:** after a crash, `/32`s via the local router stay until 6.6.2's sweep path or a reboot. A normal quit removes them through the helper; a removal the helper refuses or cannot answer is left for the retry, which ends with the app, and an empty `engine.routes` does not prove cleanup (it lists tracked routes, not in-flight adds or the last run's ledger). So before going back to 6.6.2, run `vpnb engine.off` while Routes is still selected and go on only when it exits 0; if it cannot confirm the cleanup, restart the Mac before the downgrade (release notes 6.7.0).
+- **R11. Local-DNS loop:** loop cap 4 identical questions, 8 local exchanges in all, 4 s budget; port 53530 is never asked. Kept: the cap bounds the work, not the listener slots. A lookup waiting on the local resolver holds a shared UDP slot while it waits, and a resolver that asks back over TCP holds a shared TCP slot per connection until it closes or times out, so heavy recursion can delay or drop other wildcard lookups until slots free up.
+- **R15. Who the local resolver is:** it is the scoped resolver macOS lists for the physical interface (`scutil --dns`); no owner check is made (L8). Names under a wildcard around the VPN now go to it, although without the wildcard they would go to the default resolver. If a VPN product's process listens there, it sees those names and supplies the answers; the safety guard still limits which addresses get a route.
+- **R17. A wildcard relying on an app route:** the forwarder answers at once when our tagged route to the right gateway is already in place, possibly one Routes added. Until the app's next drain records the wildcard as an owner, `removeAppRoutes` keeps an address the forwarder learned since the last drain, so a per-app release cannot take the route a wildcard just answered with. Kept: the forwarder's in-place check is not on the route queue, so a release in the instant between that check and its record can still remove the route; the wildcard then reinstalls it on the next lookup.
 - **R16. Delete by destination:** the helper re-reads the route just before each delete and deletes only our tagged host route through the expected gateway, but the routing socket deletes by destination. A privileged program that replaces the route between that read and the delete loses its route. The window is one route write; no unprivileged process can write the table.
-- **R12. Energy:** 1 s tick only while a matched app runs with the VPN up; 5 s scan otherwise while active. Target < 1 ms per tick (S5).
+- **R12. Energy:** 1 s tick only while a matched app runs with the VPN up; 5 s scan otherwise while active. Target < 1 ms for a tick's kernel reads; S5 measures the scan and the socket walk, not the whole tick.
 - **R13. Matcher drift:** both methods call `AppMatcher.firstMatch`.
 - **R14. Block ranges fail closed:** the Routes guard excludes the ranges of every enabled Block service rule, and of every enabled Block Country rule the GeoIP budget accepts (a country over the per-country limit is not blocked at all, so it is not excluded either), taken from the config whether or not their block install succeeded, and without applying Custom first-match. A range that an earlier Direct rule also claims therefore stays out of Routes (its traffic keeps the VPN). Chosen over deriving it from the compiled first-match result, which would again depend on what got installed.
 

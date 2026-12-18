@@ -299,8 +299,12 @@ public enum ControlSurface {
             // helper is not ready, say): say that, not that routes are still being removed.
             return "per-app routing (routes) is off and holds no route now; the engine has not confirmed it stopped yet (engine.status shows when it has)"
         }
+        let lastRunNote = outcome.lastRun > 0
+            ? ". Routes from the last run are not in engine.routes: run engine.off again once the helper is ready, until it reports them removed"
+            : ""
         return "per-app routing (routes) is off, but " + left.joined(separator: " and ")
             + "; they are taken out as soon as the helper can. engine.routes lists the routes left, engine.status counts them"
+            + lastRunNote
     }
 
     /// `engine.remove` under Routes: the extension goes, the Routes method stays as it is.
