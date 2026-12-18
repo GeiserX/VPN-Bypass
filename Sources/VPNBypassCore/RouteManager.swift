@@ -3129,7 +3129,9 @@ final class RouteManager: ObservableObject {
         // never committed (pendingKernelAdds) — the latter is invisible to the model by
         // design of the epoch guard, and was the strand mechanism on 2026-08-07. A block is
         // never in it: removal is by destination, so a block's address would lose its block.
-        let destinations = Array(Set(activeRoutes.map { $0.destination }).union(pendingKernelAdds)
+        // Per-app routes (`app:`) are left out: they go only through the guarded delete, below.
+        let destinations = Array(Set(activeRoutes.filter { !AppRouteSource.isAppRoute($0.source) }.map { $0.destination })
+            .union(pendingKernelAdds)
             .subtracting(blockedDestinations))
 
         var failedDests: Set<String> = []
@@ -3179,6 +3181,12 @@ final class RouteManager: ObservableObject {
                                                     error: String(localized: "the helper is not running"))
             }
         }
+        // The Routes method's routes, through the guarded delete only (design C.5): never the
+        // batch above, which deletes by destination whatever route is there. After the
+        // catch-alls, so a time-capped quit spends its first write on them. A removal that
+        // fails keeps its entry, and the engine tries it again.
+        await appRoutes.releaseForRemoveAll()
+
         // After the catch-alls: a time-capped quit must spend its first write on them.
         if !keepingBlocked {
             await releaseBlocks(reason: "all routes removed")
@@ -3197,11 +3205,12 @@ final class RouteManager: ObservableObject {
             activeRoutes.append(ActiveRoute(destination: dest, gateway: localGateway ?? "", source: "pending-sweep-retry", timestamp: Date()))
         }
         pendingKernelAdds.removeAll()
+        // A per-app entry still here is one whose guarded delete failed: it stays with its route.
         if !failedDests.isEmpty {
             // Retain entries for destinations that failed kernel removal — they're still live
-            activeRoutes.removeAll { !failedDests.contains($0.destination) }
+            activeRoutes.removeAll { !failedDests.contains($0.destination) && !AppRouteSource.isAppRoute($0.source) }
         } else {
-            activeRoutes.removeAll()
+            activeRoutes.removeAll { !AppRouteSource.isAppRoute($0.source) }
         }
         clearRouteCheck()
         dnsCache.removeAll()
@@ -6263,7 +6272,9 @@ final class RouteManager: ObservableObject {
         guard !didStartupSweep else { return }
         didStartupSweep = true
         guard let table = RouteKernel.currentTable() else { return }
-        let orphans = Self.orphanedDestinations(table: table, desired: Set(desired))
+        // A per-app route in the ledger is the Routes engine's to remove, through the guarded
+        // delete at its launch cleanup, whether Routes is still on or not.
+        let orphans = Self.orphanedDestinations(table: table, desired: Set(desired).union(appRoutes.ledgerAllDestinations()))
         guard !orphans.isEmpty else { return }
         log(.warning, "Startup sweep: removing \(orphans.count) route(s) left by a previous run")
         _ = await removeRoutesBatchVia(orphans)

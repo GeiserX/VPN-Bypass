@@ -223,6 +223,18 @@ final class AppRoutesEngine: ObservableObject {
         requestSync()
     }
 
+    /// Remove All Routes, Pause, a mode or profile switch or quit: every route this method holds
+    /// leaves through the guarded delete before `removeAllRoutes` clears the books, which never
+    /// sends an `app:` route to the generic batch. A failed removal keeps its entry and is retried.
+    func releaseForRemoveAll() async {
+        await teardown()
+    }
+
+    /// Every address the ledger holds, for the startup sweep to leave to the launch cleanup.
+    func ledgerAllDestinations() -> Set<String> {
+        Set(ledger.seen.values.flatMap { $0.keys })
+    }
+
     /// The helper restarted or updated itself: read what it supports again and sync.
     func helperRestarted() {
         requestSync()
@@ -316,8 +328,8 @@ final class AppRoutesEngine: ObservableObject {
         }
 
         // Rules that are no longer Direct (an app removed or turned off, a Custom change, another
-        // profile): their routes go now.
-        let directIDs = Set(direct.map(\.ruleID))
+        // profile), or that an earlier rule now wins for every process: their routes go now.
+        let directIDs = Set(Self.reachableDirectMatchers(compiled).map(\.ruleID))
         let dropped = heldRoutes().filter { !directIDs.contains(AppRouteSource.ruleID(of: $0.source) ?? "") }
         if !dropped.isEmpty {
             engineEpoch &+= 1
@@ -405,6 +417,24 @@ final class AppRoutesEngine: ObservableObject {
 
     static func directMatchers(_ policy: FlowPolicy) -> [AppMatcher] {
         policy.matchers.filter { if case .direct = $0.egress { return true }; return false }
+    }
+
+    /// The Direct matchers some process can still match first. One that an earlier matcher covers
+    /// entirely (the same pattern of the same kind, or a bundle id under an earlier bundle id) never
+    /// wins `AppMatcher.firstMatch`, so a route it holds serves no listed app. A partial overlap (an
+    /// executable name beside a bundle id) is per process: the scan finds the winner, and a route
+    /// no winner uses expires.
+    static func reachableDirectMatchers(_ policy: FlowPolicy) -> [AppMatcher] {
+        var earlier: [AppMatcher] = []
+        var result: [AppMatcher] = []
+        for m in policy.matchers where !m.pattern.isEmpty {
+            let covered = earlier.contains { e in
+                e.kind == m.kind && (e.pattern == m.pattern || (m.kind == .bundleID && m.pattern.hasPrefix(e.pattern + ".")))
+            }
+            if !covered, case .direct = m.egress { result.append(m) }
+            earlier.append(m)
+        }
+        return result
     }
 
     static func noAppsCause(config: Config, mode: FlowPolicyCompiler.Mode) -> AppRoutesState.NoAppsCause {
@@ -924,7 +954,7 @@ final class AppRoutesEngine: ObservableObject {
     }
 
     private var directRuleIDs: Set<String> {
-        Set(policy.map(Self.directMatchers)?.map(\.ruleID) ?? [])
+        Set(policy.map(Self.reachableDirectMatchers)?.map(\.ruleID) ?? [])
     }
 
     // MARK: - Maintenance (60 s)
@@ -947,6 +977,7 @@ final class AppRoutesEngine: ObservableObject {
             guard epoch == engineEpoch, state == .active else { return }
         }
         await checkDirectPaths(now: now)
+        guard epoch == engineEpoch, state == .active else { return }
         await expire(at: now, openPeers: peers)
         forgetVanished()
         backoffUntil = backoffUntil.filter { $0.value > now }

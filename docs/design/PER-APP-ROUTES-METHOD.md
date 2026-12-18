@@ -943,7 +943,7 @@ Not touched: `docs/CHANGELOG.md` (frozen). No new site page, so no nav change. `
 |---|---|---|
 | Per-app adds through `addRoutesBatch` CHANGE another program's host route; the VPN-gateway check protects nothing under def1 | `HelperTool.swift:132-174`, `:305-344`; `RouteManager.swift:6253-6262`, `:6587-6597` | Guarded `addAppRoutes` with an in-helper step on `routeQueue`; EEXIST refuses; no fallback for older helpers |
 | An app-side ownership check over the raw table sees clones | `RouteKernel.swift:282-309`; `HelperTool.swift:284-287` | The check is in the helper, over `installIndex` (clones dropped) |
-| Unguarded delete on expiry | `HelperTool.swift:348-364` | `removeAppRoutes` checks ours + host + not a block + gateway; `removeAllRoutes` and quit stay on the old path (K-R7) |
+| Unguarded delete on expiry | `HelperTool.swift:348-364` | `removeAppRoutes` checks ours + host + not a block + gateway; `removeAllRoutes`, quit and the startup sweep also send `app:` routes there (K-R7) |
 | No hard cap on expiry | `WildcardLedger.expired` | `unownedCap` of 60 min |
 | `reconcileMissingRoutes` re-adds through the unguarded path | `:6156-6212` (only absent addresses, `:6141-6146`) | `app:` routes excluded |
 | Robust: `removeRoute` semantics changed, a lease that could not be stopped, PROTO2 bet, 700 lines of root code, SERVFAIL-on-duplicate | — | None adopted; loop cap of 4 instead |
@@ -964,7 +964,7 @@ Not touched: `docs/CHANGELOG.md` (frozen). No new site page, so no nav change. `
 - **R4. Access to hardened-runtime apps** (IINA, VLC): unprivileged fd reads are not measured. If they are refused, the counts show `unreadable` and the row says so (S1).
 - **R5. IPv6** is not routed (`RouteKernel.swift:374-380`); it is counted and shown.
 - **R6. pf kill switch:** handled by the direct-fail check plus docs. A kill switch built on the NE is handled by the state machine.
-- **R7. `removeAllRoutes` and quit use the unguarded `deleteRoute`.** Pre-existing. Per-app routes exist only where no other program's host route existed at install time.
+- **R7. `removeAllRoutes`, quit and the startup sweep.** Changed at integration review: `removeAllRoutes` leaves `app:` entries out of its generic batch and calls `AppRoutesEngine.releaseForRemoveAll()` (guarded delete; a failure keeps its entry for the retry). The startup sweep leaves every ledger address to the engine's launch cleanup. Only a `/32` the ledger never recorded (a crash inside the 2 s ledger save delay) still goes by the generic PROTO1 orphan sweep, as before.
 - **R8. RTM_CHANGE keeps flags** (`RouteKernel.swift:296-299`). A VPN client that CHANGEs our `/32` into its pin keeps PROTO1. Our guarded remove still deletes it only if the gateway equals ours, in which case traffic was going there anyway. Pre-existing class.
 - **R9. Same-gateway sharing with listed routes.** Indistinguishable in the kernel; handled by `stillNeeded` on the app side.
 - **R10. Downgrade after a crash:** `/32`s via the local router until 6.6.2's sweep path or a reboot. A normal quit clears them.

@@ -128,7 +128,7 @@ final class AppRoutesRouteManagerTests: XCTestCase {
 
     func testRemoveAllRoutesSweepsPendingPerAppAddsOnlyThroughTheGuardedDelete() async {
         let fake = FakeAppRoutesHelper()
-        fake.ours = ["151.101.1.9": gw]
+        fake.ours = ["151.101.1.9": gw, "2.2.2.2": gw]
         fake.others = ["185.10.10.10": gw]   // a VPN client's server pin the add was refused on
         rm.appRoutes.helper = fake
         var unguarded: [String] = []
@@ -139,9 +139,10 @@ final class AppRoutesRouteManagerTests: XCTestCase {
         rm.activeRoutes = [route("1.1.1.1", "example.com"), route("2.2.2.2", appSource)]
         rm.pendingAppKernelAdds = ["151.101.1.9": gw, "185.10.10.10": gw]
         await rm.removeAllRoutes()
-        XCTAssertEqual(Set(unguarded), ["1.1.1.1", "2.2.2.2"], "tracked routes go the usual way (K-R7)")
+        XCTAssertEqual(Set(unguarded), ["1.1.1.1"], "a per-app route never goes to the generic batch (K-R7)")
         XCTAssertFalse(unguarded.contains("185.10.10.10"), "another program's route is never swept unguarded")
-        XCTAssertEqual(Set(fake.removedIPs), ["151.101.1.9", "185.10.10.10"])
+        XCTAssertEqual(Set(fake.removedIPs), ["2.2.2.2", "151.101.1.9", "185.10.10.10"])
+        XCTAssertNil(fake.ours["2.2.2.2"])
         XCTAssertNil(fake.ours["151.101.1.9"])
         XCTAssertEqual(fake.others["185.10.10.10"], gw, "the guarded delete kept the other program's route")
         XCTAssertTrue(rm.pendingAppKernelAdds.isEmpty)
@@ -182,5 +183,38 @@ final class AppRoutesRouteManagerTests: XCTestCase {
         rm.pendingAppKernelAdds = ["151.101.1.9": gw]
         await rm.sweepPendingAppKernelAdds()
         XCTAssertEqual(rm.pendingAppKernelAdds, ["151.101.1.9": gw])
+    }
+
+    func testRemoveAllRoutesKeepsAPerAppEntryWhoseGuardedDeleteFailed() async {
+        let fake = FakeAppRoutesHelper()
+        fake.ours = ["2.2.2.2": gw]
+        fake.answerRemoves = false
+        rm.appRoutes.helper = fake
+        var unguarded: [String] = []
+        rm.removeRoutesBatchOverrideForTests = { dests in
+            unguarded += dests
+            return (dests.count, 0, [], nil)
+        }
+        rm.activeRoutes = [route("1.1.1.1", "example.com"), route("2.2.2.2", appSource)]
+        await rm.removeAllRoutes()
+        XCTAssertEqual(unguarded, ["1.1.1.1"])
+        XCTAssertEqual(rm.activeRoutes.map(\.destination), ["2.2.2.2"], "the entry stays with its route for the retry")
+        XCTAssertEqual(fake.ours["2.2.2.2"], gw)
+    }
+
+    func testRemoveAllRoutesLeavesAListedRouteOnASharedAddressToTheGenericBatch() async {
+        let fake = FakeAppRoutesHelper()
+        fake.ours = ["2.2.2.2": gw]
+        rm.appRoutes.helper = fake
+        var unguarded: [String] = []
+        rm.removeRoutesBatchOverrideForTests = { dests in
+            unguarded += dests
+            return (dests.count, 0, [], nil)
+        }
+        rm.activeRoutes = [route("2.2.2.2", "example.com"), route("2.2.2.2", appSource)]
+        await rm.removeAllRoutes()
+        XCTAssertEqual(unguarded, ["2.2.2.2"], "the listed entry's batch takes the shared route")
+        XCTAssertTrue(fake.removes.isEmpty, "the per-app entry needs no delete of its own")
+        XCTAssertTrue(rm.activeRoutes.isEmpty)
     }
 }

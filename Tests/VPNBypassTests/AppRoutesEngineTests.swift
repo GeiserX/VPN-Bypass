@@ -703,6 +703,40 @@ final class AppRoutesEngineTests: XCTestCase {
         XCTAssertEqual(engine.state, .noApps(.emptyList))
     }
 
+    func testACustomRuleThatNowWinsFirstTakesTheShadowedRulesRoutes() async {
+        var c = Config()
+        c.schemaVersion = 2
+        c.routingMode = .custom
+        c.flowEngine = rm.config.flowEngine
+        let direct = Route(name: "Direct", egress: .direct)
+        let vpn = Route(name: "VPN", egress: .vpnDefault)
+        c.routes = [direct, vpn]
+        let directRule = Rule(matchType: .process, pattern: "com.colliderli.iina", routeId: direct.id, order: 1)
+        c.rules = [directRule]
+        rm.config = c
+        await learnOne()
+        XCTAssertEqual(appRoutes().map(\.source), [AppRouteSource.source(for: directRule.id.uuidString)])
+        // A VPN rule for the same app, ahead of the Direct one: IINA's flows follow the VPN now.
+        rm.config.rules = [Rule(matchType: .process, pattern: "com.colliderli.iina", routeId: vpn.id, order: 0), directRule]
+        await engine.syncForTests()
+        XCTAssertTrue(appRoutes().isEmpty, "a shadowed rule's route goes at once, not after the idle expiry")
+        XCTAssertEqual(helper.removedIPs, ["151.101.1.1"])
+    }
+
+    func testReachableDirectMatchersLeaveOutAFullyShadowedRule() {
+        let m = { (id: String, kind: AppMatcher.Kind, pattern: String, direct: Bool) in
+            AppMatcher(ruleID: id, kind: kind, pattern: pattern, egress: direct ? .direct(interface: nil) : .vpnDefault)
+        }
+        let policy = FlowPolicy(generation: 1, matchers: [
+            m("vpnApp", .bundleID, "com.example", false),
+            m("child", .bundleID, "com.example.player", true),      // under an earlier bundle id
+            m("same", .bundleID, "com.example", true),              // the same pattern
+            m("name", .executableName, "player", true),             // another kind: per process
+            m("other", .bundleID, "org.other", true),
+        ])
+        XCTAssertEqual(AppRoutesEngine.reachableDirectMatchers(policy).map(\.ruleID), ["name", "other"])
+    }
+
     func testCustomWithNoDirectRuleIsNoApps() async {
         var c = Config()
         c.schemaVersion = 2

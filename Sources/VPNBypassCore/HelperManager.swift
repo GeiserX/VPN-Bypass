@@ -115,6 +115,8 @@ final class HelperManager: ObservableObject {
         // routes must not wait for it.
         if reapplyRoutes { await reapplyRoutesAfterUpdate() }
         await DNSLookupsMonitor.shared.helperRestarted()
+        // The Routes method may be waiting for this helper (design E.2, waitingForHelper).
+        RouteManager.shared.appRoutes.helperRestarted()
         // Last: a new helper removed per-app routing's scoped default route at start (R12).
         await afterHelperRestart?()
     }

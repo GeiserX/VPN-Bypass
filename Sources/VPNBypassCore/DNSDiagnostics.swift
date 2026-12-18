@@ -22,7 +22,8 @@ enum DNSDiagnostics {
         let physical = physicalInterface ?? "none"
         let scoped = resolvers.filter { $0.scoped && $0.interface == physical && $0.domain == nil && !$0.isWildcardForwarder }
         let plain = scoped.flatMap(\.nameservers).filter(WildcardPlanner.isUsableUpstream)
-        let local = scoped.flatMap(\.nameservers).contains(where: WildcardPlanner.isUsableLocalUpstream)
+        // As the planner chooses: a loopback server counts only when no plain one is there.
+        let local = plain.isEmpty && scoped.flatMap(\.nameservers).contains(where: WildcardPlanner.isUsableLocalUpstream)
         let dnsDescription: String
         if local { dnsDescription = "on this Mac (loopback, scoped)" }
         else if plain.isEmpty { dnsDescription = "none" }
