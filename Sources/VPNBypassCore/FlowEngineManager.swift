@@ -131,6 +131,8 @@ final class FlowEngineManager: ObservableObject {
     private var established = false
     /// The app stopped the session itself; the status change that follows is not a crash.
     private var stoppingOnPurpose = false
+    /// A timed-out comparison can adopt the same session before its stop takes effect.
+    private var comparisonStopAttempt: Int?
     /// The policy the extension last confirmed (nil: unknown, e.g. after a launch).
     private(set) var confirmed: FlowPolicy?
     private var lastGeneration = 0
@@ -685,9 +687,14 @@ final class FlowEngineManager: ObservableObject {
             state = .awaitingConfigApproval
             let saved = await system.saveConfiguration(enabled: true)
             guard attempt == a else {
-                // Turned off while macOS's prompt was open, then allowed: this save enabled a
-                // configuration nobody wants now. Disable it, after any teardown in flight.
-                if saved == .saved, !wantsOn { disableConfiguration() }
+                // Off or Stop Allowing may have disabled before this configuration existed.
+                // A newer start that cleared the guard owns the enabled configuration.
+                guard saved == .saved else { return }
+                if !wantsOn {
+                    disableConfiguration()
+                } else if state == .blocked(.otherTransparentProxy) {
+                    disableConfiguration(blockedAttempt: attempt)
+                }
                 return
             }
             switch saved {
@@ -750,6 +757,8 @@ final class FlowEngineManager: ObservableObject {
         stoppingOnPurpose = false
         confirmed = nil
         if system.session != .connected {
+            // Only a fresh session supersedes a stop still pending on the adopted one.
+            comparisonStopAttempt = nil
             guard system.startSession() else {
                 log(.warning, "Per-app routing: the session would not start")
                 startFailed()
@@ -961,9 +970,15 @@ final class FlowEngineManager: ObservableObject {
     private func sessionChanged() {
         guard wantsOn, established, !stoppingOnPurpose else { return }
         guard system.session == .disconnected || system.session == .none else { return }
-        log(.warning, "Per-app routing: the extension's session ended on its own")
         let a = attempt
-        Task { await failed(a) }
+        Task {
+            // Another callback or a failed push may already have restarted the session.
+            guard attempt == a, established, system.session == .disconnected || system.session == .none else { return }
+            if comparisonStopAttempt != a {
+                log(.warning, "Per-app routing: the extension's session ended on its own")
+            }
+            await failed(a)
+        }
     }
 
     /// The extension stopped, went silent or did not confirm: stop what is left of the session,
@@ -975,10 +990,16 @@ final class FlowEngineManager: ObservableObject {
         heartbeatTask = nil
         probeTask?.cancel()
         probeTask = nil
-        stoppingOnPurpose = true
-        system.stopSession()
         // Nothing claims while it is down; a restart asks for the route again before its push.
         Task { await syncEgressRoute(claims: false, interface: nil) }
+        // A status change or a failed push can be the first to see the delayed stop.
+        if comparisonStopAttempt == a, system.session == .disconnected || system.session == .none {
+            comparisonStopAttempt = nil
+            await startSession(a)
+            return
+        }
+        stoppingOnPurpose = true
+        system.stopSession()
         let t = now()
         failures = failures.filter { t.timeIntervalSince($0) < Self.failureWindow } + [t]
         if failures.count >= 2 {
@@ -1072,6 +1093,7 @@ final class FlowEngineManager: ObservableObject {
         }
         guard system.session == .disconnected || system.session == .none else {
             log(.warning, "Per-app routing: session stop timed out, skipping the comparison")
+            comparisonStopAttempt = a
             _ = safetyNet.confirmed(passed: false, at: now())
             await startSession(a)
             return

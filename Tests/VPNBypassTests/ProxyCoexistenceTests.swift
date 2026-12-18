@@ -467,6 +467,39 @@ final class CoexistenceGuardTests: XCTestCase {
         XCTAssertEqual(system.starts, 2)
     }
 
+    private func withdrawDuringEnablingSave() async {
+        system.holdSave = true
+        system.holdOnlyEnablingSaves = true
+        engine.turnOnAnyway()
+        await until("configuration prompt") { system.saves == [true] }
+        engine.withdrawAllowance()
+        await until("withdrawal disabled before the prompt completed") { system.saves == [true, false] }
+        XCTAssertNil(system.configuration)
+    }
+
+    func testLateEnablingSaveAfterWithdrawalIsDisabled() async {
+        await withdrawDuringEnablingSave()
+        system.holdSave = false
+        await until("late save disabled") { system.configuration == false }
+        XCTAssertEqual(system.saves, [true, false, false])
+        XCTAssertEqual(engine.state, .blocked(.otherTransparentProxy))
+        XCTAssertTrue(enabled)
+        XCTAssertEqual(system.starts, 0)
+    }
+
+    func testLateEnablingSaveAfterReapprovalIsKept() async {
+        await withdrawDuringEnablingSave()
+        system.activationAnswer = nil
+        engine.turnOnAnyway()
+        await until("new approval reached activation") { system.activationRequests == 2 }
+        system.holdSave = false
+        await until("old prompt completed") { system.configuration == true }
+        system.finishActivation(.activated)
+        await until("active") { engine.state == .active }
+        XCTAssertEqual(system.saves, [true, false])
+        XCTAssertEqual(system.configuration, true)
+    }
+
     func testOffAfterWithdrawalDoesNotStrandTheNextTurnOn() async {
         engine.turnOnAnyway()
         await until("active") { engine.state == .active }

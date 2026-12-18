@@ -716,6 +716,35 @@ final class SafetyNetManagerTests: XCTestCase {
         XCTAssertNotEqual(engine.status().safetyNet, "tripped")
     }
 
+    func testLateComparisonDisconnectPreservesTheCrashRetry() async {
+        system.ignoreStop = true
+        works = { _, n in n == 1 || n >= 5 }
+        engine.probeWait = { [unowned self] seconds in
+            if self.probes >= 5 { try? await Task.sleep(nanoseconds: 3_600_000_000_000); return }
+            self.clock.addTimeInterval(seconds)
+            await Task.yield()
+        }
+        engine.setEnabled(true)
+        await until("adopted after timeout") { probes == 5 && engine.state == .active }
+        XCTAssertEqual(system.stops, 1)
+        XCTAssertEqual(system.starts, 1)
+
+        system.ignoreStop = false
+        system.session = .disconnected
+        system.onSessionChange?()
+        system.onSessionChange?() // Two queued notifications can both read the same down status.
+        await until("recovered from the delayed stop") { system.starts == 2 && engine.state == .active }
+
+        system.crash()
+        await until("first real crash handled") { !enabled || (system.starts == 3 && engine.state == .active) }
+        XCTAssertTrue(enabled)
+        XCTAssertEqual(engine.state, .active)
+        XCTAssertEqual(system.starts, 3)
+
+        system.crash()
+        await until("second real crash still turns it off") { engine.state == .failed(.stoppedTwice) }
+    }
+
     func testSteadyCadenceAndNetworkChange() async {
         var intervals = [TimeInterval]()
         engine.probeWait = { [unowned self] seconds in
