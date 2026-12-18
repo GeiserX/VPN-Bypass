@@ -25,6 +25,8 @@ final class FlowProxy: NETransparentProxyProvider {
     private var health = EgressHealth()
     private var watchdog: DispatchSourceTimer?
     private lazy var egress = Egress(queue: queue)
+    /// Touched on `queue` only, by the relays.
+    private let lookupScopes = LookupScopes()
     private let teamLock = NSLock()
     private var teamCache: [Data: String] = [:]
     private let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
@@ -129,6 +131,7 @@ final class FlowProxy: NETransparentProxyProvider {
         let params = Egress.parameters(on: out.iface)
         flow.setMetadata(params)
         TCPRelay(flow: tcp, target: target, parameters: params, interfaceName: out.name, queue: queue,
+                 scopes: lookupScopes,
                  count: { [weak self] counter, n in
                      guard let self else { return }
                      self.lock.lock(); self.ledger.add(counter, n); self.lock.unlock()
