@@ -69,10 +69,14 @@ final class PerAppSafetyNetTests: XCTestCase {
                        "a pass earlier in this session is a baseline too")
     }
 
-    func testAPassWithTheSessionStoppedTurnsItOffForGood() {
+    func testAPassWithTheSessionStoppedThenFailuresAgainTurnItOffForGood() {
         var net = watching()
         for s in [20.0, 40, 60] { _ = net.probed(passed: false, networkUp: true, at: at(s)) }
-        XCTAssertEqual(net.confirmed(passed: true, at: at(63)), .turnOff)
+        XCTAssertEqual(net.confirmed(passed: true, at: at(63)), .recheck, "checked once more the other way")
+        net.sessionStarted()
+        XCTAssertEqual(net.phase, .rechecking, "the restarted session keeps the recheck")
+        XCTAssertEqual(net.probed(passed: false, networkUp: true, at: at(64)), .none)
+        XCTAssertEqual(net.probed(passed: false, networkUp: true, at: at(69)), .turnOff)
         XCTAssertEqual(net.phase, .tripped)
         net.sessionStarted()
         XCTAssertEqual(net.phase, .tripped, "latched")
@@ -82,6 +86,35 @@ final class PerAppSafetyNetTests: XCTestCase {
         XCTAssertTrue(net.hasBaseline(at: at(100)), "the confirming pass is a baseline")
     }
 
+    /// An outage that ends during the confirmation (a VPN that finishes reconnecting, a captive
+    /// portal, a flaky link) passes the session-down test, but the restarted session passes too.
+    func testANetworkThatCameBackDuringTheConfirmationIsNotAStall() {
+        var net = watching()
+        for s in [20.0, 40, 60] { _ = net.probed(passed: false, networkUp: true, at: at(s)) }
+        XCTAssertEqual(net.confirmed(passed: true, at: at(63)), .recheck)
+        net.sessionStarted()
+        XCTAssertEqual(net.probed(passed: false, networkUp: true, at: at(64)), .none)
+        XCTAssertEqual(net.probed(passed: true, networkUp: true, at: at(69)), .none)
+        XCTAssertEqual(net.phase, .watching, "connections work with the session up again: not per-app routing")
+        var lost = watching()
+        for s in [20.0, 40, 60] { _ = lost.probed(passed: false, networkUp: true, at: at(s)) }
+        _ = lost.confirmed(passed: true, at: at(63))
+        lost.sessionStarted()
+        XCTAssertEqual(lost.probed(passed: false, networkUp: false, at: at(64)), .none)
+        XCTAssertEqual(lost.phase, .watching, "a recheck with no network decides nothing")
+    }
+
+    func testFailuresFromBeforeASleepDoNotCount() {
+        var net = watching()
+        _ = net.probed(passed: false, networkUp: true, at: at(20))
+        _ = net.probed(passed: false, networkUp: true, at: at(40))
+        // The Mac slept; on wake the network is up but the VPN still reconnects.
+        XCTAssertEqual(net.probed(passed: false, networkUp: true, at: at(400)), .none,
+                       "the two failures before the sleep are too old to count")
+        XCTAssertEqual(net.probed(passed: false, networkUp: true, at: at(420)), .none)
+        XCTAssertEqual(net.probed(passed: false, networkUp: true, at: at(440)), .confirm, "three failures after the wake count")
+    }
+
     func testANetworkThatIsDownRestartsAndBacksOffWithoutFlapping() {
         var net = watching()
         for s in [20.0, 40, 60] { _ = net.probed(passed: false, networkUp: true, at: at(s)) }
@@ -89,15 +122,44 @@ final class PerAppSafetyNetTests: XCTestCase {
         XCTAssertEqual(net.phase, .backingOff)
         net.sessionStarted()
         XCTAssertEqual(net.phase, .backingOff, "the restart keeps the backoff")
-        for s in stride(from: 80.0, through: 1000, by: 20) {
-            XCTAssertEqual(net.probed(passed: false, networkUp: true, at: at(s)), .none,
-                           "no baseline left and a backoff: a down network never loops stops and starts")
+        for s in stride(from: 80.0, through: 360, by: 20) {
+            XCTAssertEqual(net.probed(passed: false, networkUp: true, at: at(s)), .none, "nothing is confirmed in the backoff")
         }
-        XCTAssertEqual(net.probed(passed: true, networkUp: true, at: at(1020)), .none)
+        _ = net.probed(passed: false, networkUp: true, at: at(380))
+        _ = net.probed(passed: false, networkUp: true, at: at(400))
+        XCTAssertEqual(net.probed(passed: false, networkUp: true, at: at(420)), .confirm,
+                       "the baseline is kept, so the next confirmation can still catch a stall")
+        XCTAssertEqual(net.confirmed(passed: false, at: at(423)), .restart)
+        net.sessionStarted()
+        for s in stride(from: 440.0, through: 2000, by: 20) {
+            XCTAssertEqual(net.probed(passed: false, networkUp: true, at: at(s)), .none,
+                           "after the doubled backoff the baseline has aged out: a down network stops the session at most twice")
+        }
+        XCTAssertEqual(net.probed(passed: true, networkUp: true, at: at(2020)), .none)
         XCTAssertEqual(net.phase, .watching, "the way out: a test that passes")
-        _ = net.probed(passed: false, networkUp: true, at: at(1040))
-        _ = net.probed(passed: false, networkUp: true, at: at(1060))
-        XCTAssertEqual(net.probed(passed: false, networkUp: true, at: at(1080)), .confirm)
+        _ = net.probed(passed: false, networkUp: true, at: at(2040))
+        _ = net.probed(passed: false, networkUp: true, at: at(2060))
+        XCTAssertEqual(net.probed(passed: false, networkUp: true, at: at(2080)), .confirm)
+    }
+
+    /// A stall whose session-down test failed by chance (slow teardown, both addresses failing
+    /// at that moment) is still caught: the baseline survives, and the next confirmation decides.
+    func testAStallWhoseConfirmationFailedByChanceIsCaughtAtTheNextOne() {
+        var net = watching()
+        for s in [20.0, 40, 60] { _ = net.probed(passed: false, networkUp: true, at: at(s)) }
+        XCTAssertEqual(net.confirmed(passed: false, at: at(63)), .restart)
+        net.sessionStarted()
+        var t = 80.0
+        var action = PerAppSafetyNet.Action.none
+        while action != .confirm, t < 600 {
+            action = net.probed(passed: false, networkUp: true, at: at(t))
+            t += 20
+        }
+        XCTAssertEqual(action, .confirm, "the stall goes on, and it is confirmed again after the backoff")
+        XCTAssertEqual(net.confirmed(passed: true, at: at(t)), .recheck)
+        net.sessionStarted()
+        _ = net.probed(passed: false, networkUp: true, at: at(t + 1))
+        XCTAssertEqual(net.probed(passed: false, networkUp: true, at: at(t + 6)), .turnOff)
     }
 
     func testTheBackoffDoublesUpToHalfAnHour() {
@@ -219,8 +281,70 @@ final class SafetyNetManagerTests: XCTestCase {
         await until("back to active") { engine.state == .active }
         XCTAssertTrue(enabled, "never turned off for a down network")
         await until("the tests ran on") { self.probes > 60 }
-        XCTAssertEqual(system.starts, 2, "with no baseline left, the session is not stopped again")
+        XCTAssertEqual(system.starts, 3,
+                       "stopped once more after the first backoff, while the baseline lasts; then never again")
         XCTAssertNotEqual(engine.status().safetyNet, "tripped")
+        XCTAssertTrue(enabled)
+    }
+
+    /// The first confirmation failed by chance (the session was slow to go down, or both
+    /// addresses failed at that moment) while the stall went on: the next one still catches it.
+    func testAStallWhoseFirstConfirmationFailedIsStillCaught() async {
+        var down = 0
+        works = { sessionUp, _ in
+            if sessionUp { return false }
+            down += 1
+            // The baseline passes; every test of the first confirmation fails; later ones pass.
+            return down == 1 || down > 1 + PerAppSafetyNet.confirmAttempts
+        }
+        engine.setEnabled(true)
+        await until("turned off at the second confirmation") { engine.state == .failed(.connectionsStalled) }
+        XCTAssertFalse(enabled)
+        XCTAssertEqual(system.starts, 3, "the first start, the restart after the failed confirmation, the recheck")
+    }
+
+    /// An outage that ends while the session is stopped (a VPN that finishes reconnecting after
+    /// a wake): the session-down test passes, but so do the tests once the session runs again.
+    func testAnOutageThatEndsDuringTheConfirmationDoesNotTurnItOff() async {
+        works = { _, count in count == 1 || count > 1 + PerAppSafetyNet.failuresToConfirm }
+        engine.setEnabled(true)
+        await until("the session was stopped and started again") { self.system.starts >= 2 }
+        await until("watching again") { engine.status().safetyNet == "watching" && engine.state == .active }
+        XCTAssertTrue(enabled, "not turned off")
+        XCTAssertEqual(system.starts, 2)
+    }
+
+    /// Turned on again by an import or a profile after a trip, not the switch: the safety net
+    /// watches again instead of staying latched.
+    func testTurnedOnAgainByAnImportItWatchesAgain() async {
+        works = { sessionUp, _ in !sessionUp }
+        engine.setEnabled(true)
+        await until("tripped") { engine.state == .failed(.connectionsStalled) }
+        works = { _, _ in true }
+        enabled = true
+        engine.inputsChanged()
+        await until("on again") { engine.state == .active }
+        XCTAssertEqual(engine.status().safetyNet, "watching", "not tripped while the session runs")
+        XCTAssertEqual(engine.safetyNet.phase, .watching, "its tests count again")
+    }
+
+    /// A trip beside a proxy allowed with Turn On Anyway takes that choice back: the next
+    /// turn-on asks again instead of stalling the Mac once more.
+    func testATripWithdrawsTurnOnAnyway() async {
+        var allowed: [String] = []
+        let proxy = CoexistingExtension(kind: .appProxy, name: "Proxifier", provider: "com.initex.proxifier.v3.macos.ProxifierExtension",
+                                        team: "NXELXU5YLW", enabled: true, running: true)
+        engine.readCoexistence = { ProxyCoexistenceReport(extensions: [proxy]) }
+        engine.allowedProxies = { allowed }
+        engine.saveAllowedProxies = { allowed = $0 }
+        works = { sessionUp, _ in !sessionUp }
+        engine.turnOnAnyway()
+        await until("tripped") { engine.state == .failed(.connectionsStalled) }
+        XCTAssertEqual(allowed, [], "the stall is the evidence against the allowance")
+        XCTAssertNil(engine.status().coexistence, "nothing is said to run beside it while it is off")
+        works = { _, _ in true }
+        engine.setEnabled(true)
+        await until("held by the guard") { engine.state == .blocked(.otherTransparentProxy) }
     }
 
     func testWithoutABaselineFailuresDoNothing() async {

@@ -306,6 +306,9 @@ final class FlowEngineManager: ObservableObject {
     }
 
     private func turnOn() {
+        // A real turn-on (the switch, an import, a profile): the safety net starts over, so one
+        // that tripped is not left latched while the session runs again.
+        if !wantsOn { safetyNet.reset() }
         wantsOn = true
         attempt += 1
         networkUpsAtStart = networkUps
@@ -855,7 +858,8 @@ final class FlowEngineManager: ObservableObject {
 
     // MARK: - The safety net
 
-    /// A connection test now and every `probeSeconds` while this session runs.
+    /// A connection test now and every `probeSeconds` while this session runs (every
+    /// `recheckSeconds` while it rechecks a confirmation).
     private func startProbes(_ a: Int) {
         probeTask?.cancel()
         probeTask = nil
@@ -866,20 +870,26 @@ final class FlowEngineManager: ObservableObject {
             while true {
                 let passed = await probe()
                 guard let self, !Task.isCancelled, self.attempt == a, self.established else { return }
-                let action = self.safetyNet.probed(passed: passed, networkUp: self.networkAvailable == true, at: self.now())
-                if action == .confirm {
+                switch self.safetyNet.probed(passed: passed, networkUp: self.networkAvailable == true, at: self.now()) {
+                case .confirm:
                     await self.confirmStall(a)
                     return
+                case .turnOff:
+                    self.tripSafetyNet()
+                    return
+                case .none, .recheck, .restart:
+                    break
                 }
-                await wait(PerAppSafetyNet.probeSeconds)
+                await wait(self.safetyNet.phase == .rechecking ? PerAppSafetyNet.recheckSeconds : PerAppSafetyNet.probeSeconds)
                 guard !Task.isCancelled else { return }
             }
         }
     }
 
-    /// Connection tests kept failing while the session ran: stop it and test again. Passing now
-    /// means per-app routing was the cause, so it is turned off and stays off; failing means the
-    /// network is down, so the session starts again (`PerAppSafetyNet.confirmed`).
+    /// Connection tests kept failing while the session ran: stop it, wait for it to go down, and
+    /// test again. Passing now starts the session again to see whether they fail once more
+    /// (`PerAppSafetyNet.rechecked`); failing means the network is down, so the session starts
+    /// again (`PerAppSafetyNet.confirmed`).
     private func confirmStall(_ a: Int) async {
         guard let probe, attempt == a, established else { return }
         log(.warning, "Per-app routing: \(PerAppSafetyNet.failuresToConfirm) connection tests in a row failed while it ran; its session is stopped to see whether it is the cause")
@@ -889,23 +899,45 @@ final class FlowEngineManager: ObservableObject {
         stoppingOnPurpose = true
         system.stopSession()
         Task { await syncEgressRoute(claims: false, interface: nil) }
-        // Let the session go down before the test that decides.
-        await sleep(2)
-        guard attempt == a else { return }
-        let passed = await probe()
-        guard attempt == a else { return }
+        // Stopping is asynchronous: a test made while its rules are still in place fails like the
+        // stall. Wait for the session to go down, then test up to three times.
+        var waited: TimeInterval = 0
+        while system.session != .disconnected, system.session != .none, waited < PerAppSafetyNet.sessionDownSeconds {
+            await sleep(0.25)
+            waited += 0.25
+            guard attempt == a else { return }
+        }
+        var passed = false
+        for n in 0..<PerAppSafetyNet.confirmAttempts where !passed {
+            if n > 0 { await sleep(2) }
+            guard attempt == a else { return }
+            passed = await probe()
+            guard attempt == a else { return }
+        }
         switch safetyNet.confirmed(passed: passed, at: now()) {
-        case .turnOff:
-            log(.error, "Per-app routing stalled connections: they failed while it ran and work with it stopped, so it is turned off. Another app's network extension, such as a transparent proxy, is likely in the way; see Troubleshooting")
-            turnOff()
-            saveEnabled(false)
-            state = .failed(.connectionsStalled)
+        case .recheck:
+            log(.warning, "Per-app routing: connections work with its session stopped; it starts again to see whether they stall again")
+            await startSession(a)
         case .restart:
             log(.warning, "Per-app routing: connections fail with it stopped too, so the network is down, not per-app routing; it starts again")
             await startSession(a)
-        case .none, .confirm:
+        case .none, .confirm, .turnOff:
             break
         }
+    }
+
+    /// The stall is confirmed both ways: turn per-app routing off and keep it off. A Turn On
+    /// Anyway allowance is withdrawn too: this stall is the evidence against it, so the next
+    /// turn-on asks again.
+    private func tripSafetyNet() {
+        let allowed = allowedProxies()
+        log(.error, "Per-app routing stalled connections: they failed while it ran, worked with it stopped and failed again once it started, so it is turned off."
+            + (allowed.isEmpty ? "" : " It ran beside another app's transparent proxy allowed with Turn On Anyway; that choice is withdrawn.")
+            + " Another app's network extension, such as a transparent proxy, is likely in the way; see Troubleshooting")
+        turnOff()
+        saveEnabled(false)
+        if !allowed.isEmpty { saveAllowedProxies([]) }
+        state = .failed(.connectionsStalled)
     }
 
     // MARK: - App Nap

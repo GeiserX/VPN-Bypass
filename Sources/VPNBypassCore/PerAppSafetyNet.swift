@@ -9,14 +9,17 @@
 // the same decline path as every app the user did not list. Failures count only while the
 // network is up and with a baseline: a test that passed with the session down in the last 10
 // minutes, or one that passed since the session started. Three failures in a row, at least 30 s
-// apart from the first to the last, start the confirmation: the app stops the session and tests
-// again. Passing then means per-app routing was the cause: it is turned off and stays off, with
-// the reason in the log, the General page and `vpnb engine.status`, until the user turns it on.
-// Failing then means the network is down: the session starts again, the baseline is dropped (so
-// nothing counts until a test passes again), and nothing is confirmed again for 5 minutes, then
-// 10, 20 and 30 after each further such confirmation, until the user turns per-app routing on
-// again. So a down or flapping network restarts the session at most that often. Pure: the
-// manager owns the timer and the connects.
+// and at most 90 s from the first to the last (so failures from before a sleep do not count),
+// start the confirmation: the app stops the session, waits for it to go down and tests again, up
+// to three times. Passing then is checked once more the other way: the session starts again, and
+// only if two tests fail again is per-app routing taken as the cause (a network that came back
+// during the confirmation passes them). It is then turned off and stays off, with the reason in
+// the log, the General page and `vpnb engine.status`, until the user turns it on. Failing with
+// the session down means the network is down: the session starts again, and nothing is confirmed
+// again for 5 minutes, then 10, 20 and 30 after each further such confirmation. The baseline is
+// kept, so a stall whose confirmation failed by chance is still caught at the next one; it ages
+// out after 10 minutes, so a network that stays down restarts the session at most twice. Pure:
+// the manager owns the timer and the connects.
 
 import Foundation
 import Network
@@ -28,6 +31,15 @@ struct PerAppSafetyNet: Equatable {
     static let failuresToConfirm = 3
     /// The least time from the first of those failures to the last.
     static let minFailingSpan: TimeInterval = 30
+    /// The most: older failures (before a sleep, a long outage) are dropped.
+    static let maxFailingSpan: TimeInterval = 90
+    /// Tests with the session stopped, and how long to wait for it to go down first.
+    static let confirmAttempts = 3
+    static let sessionDownSeconds: TimeInterval = 10
+    /// After the session-down test passed: the session runs again and this many tests in a row,
+    /// this far apart, must fail again before per-app routing is turned off.
+    static let rechecksToTrip = 2
+    static let recheckSeconds: TimeInterval = 5
     /// How long a test that passed with the session down stays a baseline.
     static let baselineSeconds: TimeInterval = 600
     /// After a confirmation that found the network down: no confirmation for this long, then
@@ -39,6 +51,8 @@ struct PerAppSafetyNet: Equatable {
         case none
         /// Stop the session and test again (`confirmed`).
         case confirm
+        /// Connections work with the session stopped: start it again and test (`probed`).
+        case recheck
         /// Per-app routing stalled connections: turn it off and keep it off.
         case turnOff
         /// The network is down: start the session again.
@@ -52,6 +66,8 @@ struct PerAppSafetyNet: Equatable {
         case watching
         /// The session is stopped for the test that decides.
         case confirming
+        /// They worked with it stopped: the session runs again, and tests decide.
+        case rechecking
         /// The network was down at the last confirmation: nothing is confirmed until the backoff ends.
         case backingOff
         /// It turned per-app routing off.
@@ -64,6 +80,7 @@ struct PerAppSafetyNet: Equatable {
     private(set) var failures: [Date] = []
     private(set) var backoffUntil: Date?
     private(set) var nextBackoff: TimeInterval = firstBackoff
+    private(set) var recheckFailures = 0
 
     /// A test that passed shows connections work here: one with the session down in the last
     /// `baselineSeconds`, or one since this session started.
@@ -83,11 +100,13 @@ struct PerAppSafetyNet: Equatable {
     mutating func sessionStarted() {
         passedThisSession = false
         failures = []
-        if phase != .tripped { phase = backoffUntil == nil ? .watching : .backingOff }
+        recheckFailures = 0
+        if phase != .tripped, phase != .rechecking { phase = backoffUntil == nil ? .watching : .backingOff }
     }
 
     /// A test made while the session runs.
     mutating func probed(passed: Bool, networkUp: Bool, at now: Date) -> Action {
+        if phase == .rechecking { return rechecked(passed: passed, networkUp: networkUp) }
         guard phase == .watching || phase == .backingOff else { return .none }
         if let until = backoffUntil, now >= until || now < until.addingTimeInterval(-Self.maxBackoff) {
             backoffUntil = nil
@@ -102,7 +121,8 @@ struct PerAppSafetyNet: Equatable {
             failures = []
             return .none
         }
-        failures = Array((failures + [now]).suffix(Self.failuresToConfirm))
+        failures = Array((failures.filter { now.timeIntervalSince($0) <= Self.maxFailingSpan } + [now])
+            .suffix(Self.failuresToConfirm))
         guard failures.count == Self.failuresToConfirm,
               now.timeIntervalSince(failures[0]) >= Self.minFailingSpan else { return .none }
         failures = []
@@ -115,16 +135,31 @@ struct PerAppSafetyNet: Equatable {
         guard phase == .confirming else { return .none }
         if passed {
             passedWithSessionDownAt = now
-            phase = .tripped
-            return .turnOff
+            phase = .rechecking
+            return .recheck
         }
-        // The network is down: no baseline until a test passes again, and a pause before the
-        // next confirmation, so a down network never stops and starts the session in a loop.
-        passedWithSessionDownAt = nil
+        // The network is down, or the test failed by chance: a pause before the next
+        // confirmation, so a down network never stops and starts the session in a loop. The
+        // baseline stays: a real stall is still caught at the next confirmation.
         backoffUntil = now.addingTimeInterval(nextBackoff)
         nextBackoff = min(nextBackoff * 2, Self.maxBackoff)
         phase = .backingOff
         return .restart
+    }
+
+    /// A test with the session running again after the session-down test passed: failing again
+    /// confirms the stall; passing means the network had only come back meanwhile.
+    private mutating func rechecked(passed: Bool, networkUp: Bool) -> Action {
+        if passed || !networkUp {
+            if passed { passedThisSession = true }
+            phase = .watching
+            recheckFailures = 0
+            return .none
+        }
+        recheckFailures += 1
+        guard recheckFailures >= Self.rechecksToTrip else { return .none }
+        phase = .tripped
+        return .turnOff
     }
 
     /// Turned on by hand: starts over, keeping only a recent baseline.
