@@ -318,7 +318,9 @@ public struct FlowEngineStatus: Codable, Equatable, Sendable {
     public var textLines: [String] {
         var line = "per-app routing: \(state)"
         if let reason { line += " (\(reason))" }
+        if let method { line += "  method: \(method)" }
         line += enabled ? "  switch: on" : "  switch: off"
+        if let appRules { line += "  app rules: \(appRules)" }
         if let policyGeneration { line += "  generation: \(policyGeneration)" }
         if let extensionVersion { line += "  extension: \(extensionVersion)" }
         if updateWaiting == true { line += "  update waiting" }
@@ -331,6 +333,19 @@ public struct FlowEngineStatus: Codable, Equatable, Sendable {
         case nil: break
         }
         var out = [line]
+        if let r = routes {
+            var routeLine = "  routes: \(r.addresses) addresses for \(r.runningApps) running apps; via VPN \(r.viaVPN ?? 0); ipv6 \(r.ipv6 ?? 0); no address \(r.unaddressed ?? 0); unreadable \(r.unreadable ?? 0)"
+            if let ref = r.refused, !ref.isEmpty {
+                let parts = ref.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
+                routeLine += "; refused \(parts)"
+            }
+            out.append(routeLine)
+            out.append("  routes are per address: any app that reaches these addresses skips the VPN too")
+        }
+        if appRules == 0, enabled {
+            let cause = reason ?? "none"
+            out.append("  no app to route: \(cause)")
+        }
         if shutdownUnconfirmed == true {
             out.append("  shutdown unconfirmed. The existing configuration or session may still be active. Retrying.")
         }

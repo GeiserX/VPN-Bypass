@@ -102,15 +102,15 @@ public enum ControlSurface {
                 killSwitch: rm.vpnKillSwitch?.flagNames,
                 paused: rm.pauseState?.wireDescription,
                 convertedEntries: rm.convertedEntries.isEmpty ? nil : rm.convertedEntries,
-                flowEngine: FlowEngineManager.shared.status()
+                flowEngine: PerAppSwitch.shared.status()
             )
         }
 
         // Which engine serves each rule depends on per-app routing's live state, which the pure
         // router cannot see: fill it in here.
         if let rules = response.result?.rules {
-            let engineState = FlowEngineManager.shared.state
-            let declinedTeams = FlowEngineManager.shared.confirmed?.declinedTeams ?? []
+            let engineState = PerAppSwitch.shared.servingState
+            let declinedTeams = PerAppSwitch.shared.declinedTeams
             let byId = Dictionary(newConfig.rules.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             // A list rule's state, planned for the config this reply describes.
             let lists = RouteManager.shared
@@ -155,53 +155,120 @@ public enum ControlSurface {
         return response
     }
 
-    /// `engine.status`, `engine.on`, `engine.off`, `engine.remove`: per-app routing. `on` can only
-    /// file the activation request: the reply says when the next step waits in System Settings.
-    /// `off` (when it was on) and `remove` take the extension off the Mac, which waits for an
-    /// administrator password. `engine.on anyway=yes` is Turn On Anyway: it starts per-app
-    /// routing beside the other apps' transparent proxies running now (`ProxyCoexistence`).
-    /// Approval ends when the app quits or per-app routing turns off.
-    /// Nil for any other verb.
+    /// Parses `method=routes|extension` (alias `systemExtension`).
+    static func parseMethod(_ raw: String) -> PerAppMethod? {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "routes": return .routes
+        case "extension", "systemextension": return .systemExtension
+        default: return nil
+        }
+    }
+
+    /// `engine.status`, `engine.method`, `engine.on`, `engine.off`, `engine.remove`, `engine.routes`:
+    /// per-app routing. Nil for any other verb.
     @MainActor
     static func engine(_ cmd: String, args: [String: String] = [:]) -> ControlResponse? {
         let engine = FlowEngineManager.shared
+        let perApp = PerAppSwitch.shared
         switch cmd {
         case "engine.status":
-            break
+            return ControlResponse(ok: true, result: ControlResult(engine: perApp.status()))
+        case "engine.routes":
+            let entries = perApp.learnedRoutes()
+            let config = RouteManager.shared.config
+            var labels: [String: String] = [:]
+            for entry in entries where labels[entry.ruleId] == nil {
+                if let uuid = UUID(uuidString: entry.ruleId) {
+                    if let app = config.bypassApps.first(where: { $0.id == uuid }) {
+                        labels[entry.ruleId] = app.displayName == app.pattern
+                            ? app.pattern
+                            : "\(app.displayName) (\(app.pattern))"
+                    } else if let rule = config.rules.first(where: { $0.id == uuid && $0.matchType == .process }) {
+                        labels[entry.ruleId] = rule.pattern
+                    }
+                }
+            }
+            return ControlResponse(ok: true, result: ControlResult(
+                appRoutes: entries, appRouteLabels: labels.isEmpty ? nil : labels))
+        case "engine.method":
+            guard let raw = args["method"], let chosen = parseMethod(raw) else {
+                return ControlResponse(ok: false, error: ControlError(code: "invalid_args",
+                    message: "engine.method needs method=routes or method=extension"))
+            }
+            perApp.setMethod(chosen)
+            return ControlResponse(ok: true, result: ControlResult(engine: perApp.status()))
         case "engine.on":
+            var requestedMethod: PerAppMethod?
+            if let raw = args["method"] {
+                guard let parsed = parseMethod(raw) else {
+                    return ControlResponse(ok: false, error: ControlError(code: "invalid_args",
+                        message: "engine.on method must be routes or extension"))
+                }
+                requestedMethod = parsed
+            }
+            let effectiveMethod = requestedMethod ?? perApp.method
+            if effectiveMethod == .routes {
+                if args["anyway"] != nil {
+                    return ControlResponse(ok: false, error: ControlError(code: "invalid_args",
+                        message: "anyway applies to the system extension method"))
+                }
+                if let m = requestedMethod, m != perApp.method {
+                    perApp.setMethod(m)
+                }
+                perApp.setOn(true)
+                var result = ControlResult(engine: perApp.status())
+                result.message = "per-app routing (routes) is on; engine.status shows where it is"
+                return ControlResponse(ok: true, result: result)
+            }
             if case .unavailable = engine.state {
                 return ControlResponse(ok: false, error: ControlError(code: "unavailable",
                     message: "per-app routing cannot run here: \(engine.state.reasonCode ?? "unavailable")"))
             }
-            if let anyway = args["anyway"] {
-                guard ["yes", "true", "1"].contains(anyway.lowercased()) else {
-                    return ControlResponse(ok: false, error: ControlError(code: "invalid_args",
-                        message: "engine.on takes anyway=yes to start beside another app's transparent proxy"))
-                }
-                engine.turnOnAnyway()
-            } else {
-                engine.setEnabled(true)
+            // Refuse a bad argument before anything changes.
+            if let anyway = args["anyway"], !["yes", "true", "1"].contains(anyway.lowercased()) {
+                return ControlResponse(ok: false, error: ControlError(code: "invalid_args",
+                    message: "engine.on takes anyway=yes to start beside another app's transparent proxy"))
             }
+            // Moving from Routes while it is on already turns the extension on (setMethod).
+            var turnedOnByMethod = false
+            if let m = requestedMethod, m != perApp.method {
+                turnedOnByMethod = perApp.isOn
+                perApp.setMethod(m)
+            }
+            if args["anyway"] != nil {
+                engine.turnOnAnyway()
+            } else if !turnedOnByMethod {
+                perApp.setOn(true)
+            }
+            var result = ControlResult(engine: perApp.status())
+            result.message = "per-app routing is turning on; macOS asks to allow the extension in System Settings > General > Login Items & Extensions > Network Extensions, then to allow the proxy configuration. engine.status shows where it is"
+            return ControlResponse(ok: true, result: result)
         case "engine.off":
-            engine.setEnabled(false)
+            let wasRoutes = perApp.method == .routes
+            perApp.setOn(false)
+            var result = ControlResult(engine: perApp.status())
+            if wasRoutes {
+                result.message = "per-app routing (routes) is off; its routes were removed"
+            } else {
+                result.message = engine.removal == .removing
+                    ? "per-app routing is off; every app follows the routes. Its extension is being removed: macOS asks for an administrator password. engine.status shows the removal"
+                    : "per-app routing is off; every app follows the routes"
+            }
+            return ControlResponse(ok: true, result: result)
         case "engine.remove":
             if case .unavailable = engine.state {
                 return ControlResponse(ok: false, error: ControlError(code: "unavailable",
                     message: "per-app routing cannot run here, so there is no extension to remove: \(engine.state.reasonCode ?? "unavailable")"))
             }
             engine.removeExtension()
-        default:
-            return nil
-        }
-        var result = ControlResult(engine: engine.status())
-        if cmd == "engine.on" {
-            result.message = "per-app routing is turning on; macOS asks to allow the extension in System Settings > General > Login Items & Extensions > Network Extensions, then to allow the proxy configuration. engine.status shows where it is"
-        } else if cmd == "engine.off" || cmd == "engine.remove" {
+            var result = ControlResult(engine: perApp.status())
             result.message = engine.removal == .removing
                 ? "per-app routing is off; every app follows the routes. Its extension is being removed: macOS asks for an administrator password. engine.status shows the removal"
                 : "per-app routing is off; every app follows the routes"
+            return ControlResponse(ok: true, result: result)
+        default:
+            return nil
         }
-        return ControlResponse(ok: true, result: result)
     }
 
     /// `why host=<name, link or address>`: which entry routes it, and the path check on it.

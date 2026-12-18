@@ -33,6 +33,8 @@ The kernel engine routes by destination IP. Three things are out of its reach:
 
 ## 2. Decision
 
+> **Update (v6.7.0, #297):** Per-app routing now offers a second, entitlement-free method (**Routes**) beside the system extension for users on macOS 13–14 or running another transparent proxy such as Proxifier. See [`PER-APP-ROUTES-METHOD.md`](PER-APP-ROUTES-METHOD.md).
+
 **The owner's decision (2026-11-04): build it now, as an opt-in.** Per-app routing ships off by default.
 The kernel engine stays the default for everyone and the fallback whenever the extension is off,
 unapproved, failing or standing down. Turning per-app routing off is the old way: the app then behaves
@@ -582,6 +584,8 @@ Modes:
 
 ## 5. Opt-in UX and fallbacks
 
+> **Update (v6.7.0, #297):** Settings > General > Per-app routing now includes a **Method** picker (**System extension** | **Routes**) and a **Use Routes Instead** button when another transparent proxy blocks the extension. See [`PER-APP-ROUTES-METHOD.md`](PER-APP-ROUTES-METHOD.md) §G.1.
+
 **Settings > General, "Per-app routing" group**, off by default. Before any system prompt it says:
 - what it does: apps you list skip the VPN for their TCP connections to public IPv4 addresses; the
   extension leaves the rest alone (IPv6, connections the app binds to an interface itself, protected
@@ -810,7 +814,7 @@ Before L4 is answered, every live step uses one narrow rule: a test binary, neve
 | # | Risk | Hard or impossible |
 |---|---|---|
 | R1 | Starting the proxy closes flows | **Hard, mostly answered.** The spike saw only claimed flows close, on both Macs, the VPN client's untouched (2.1). Left: the OS's own starts at boot and login (L11). An update (L9) ends the session and leaves unclaimed flows alone (step 5). Fallback if they do harm: the per-session engine (3.7) |
-| R2 | Order between several transparent proxies is unspecified without MDM; another proxy running after ours may re-route our flows into the tunnel | **Impossible to control** from our side without MDM's `Order` (an OS rule). Mitigation: `setMetadata` so attribution survives (3.5 step 2). A user report (issue #297, macOS 27.2.1) says two of them can stall every connection, so the coexistence guard waits while another app's transparent proxy runs, and the safety net turns per-app routing off when connections stall while it runs (3.7) |
+| R2 | Order between several transparent proxies is unspecified without MDM; another proxy running after ours may re-route our flows into the tunnel | **Impossible to control** from our side without MDM's `Order` (an OS rule). Mitigation: `setMetadata` so attribution survives (3.5 step 2). A user report (issue #297, macOS 27.2.1) says two of them can stall every connection, so the coexistence guard waits while another app's transparent proxy runs, the safety net turns per-app routing off when connections stall while it runs (3.7), and v6.7.0 adds the **Routes** method (`PER-APP-ROUTES-METHOD.md`) with a **Use Routes Instead** button in the blocked state |
 | R3 | A VPN with `includeAllNetworks` or `enforceRoutes` | **Impossible** to escape: Apple says it supersedes scoping by apps, and `NETransparentProxyManager` cannot opt out. We stand down and say so (3.7) |
 | R4 | MDM sets `AllowUserOverrides=false` | **Impossible** on that Mac unless its admin allow-lists team 624WUVM8B4. Kernel engine stays |
 | R5 | Bad profile kills the whole app at launch | **Hard.** Seen in the spike (2.1). Release launch gate proven red (6.3), or the nested activator |

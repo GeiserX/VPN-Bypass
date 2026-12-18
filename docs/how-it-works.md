@@ -104,7 +104,7 @@ Destination        Gateway            Flags               Netif Expire
 198.51.100/24      192.168.1.1        UGS1c                 en0
 ```
 
-`netstat -rn -f inet | awk '$3 ~ /1/'` lists them. Per-app routing's scoped default route shows as `default ... UGS1cIg en0` (the `I` is `RTF_IFSCOPE`), next to the system's own `default ... UGScg en0`; see [Per-app routing](#per-app-routing). Two catches: when the exact route the app wants is already in the table, the helper writes nothing, and when a destination already had another program's route (the VPN's, say), the helper rewrites that entry in place and it may keep that program's flags. Either way the destination can lack the `1` even though the app counts it as its own. `vpnb routes.active` (below) is the app's own list and covers those too. `netstat` shortens network destinations (`198.51.100/24` is `198.51.100.0/24`).
+`netstat -rn -f inet | awk '$3 ~ /1/'` lists them. Per-app routing's System extension method adds a scoped default route shown as `default ... UGS1cIg en0` (the `I` is `RTF_IFSCOPE`), next to the system's own `default ... UGScg en0`; its Routes method adds ordinary `UGHS1` host routes to the servers listed apps connect to. See [Per-app routing](#per-app-routing). Two catches: when the exact route the app wants is already in the table, the helper writes nothing, and when a destination already had another program's route (the VPN's, say), the helper rewrites that entry in place and it may keep that program's flags (the Routes method refuses instead of rewriting another program's host route). Either way the destination can lack the `1` even though the app counts it as its own. `vpnb routes.active` (below) is the app's own list and covers those too. `netstat` shortens network destinations (`198.51.100/24` is `198.51.100.0/24`).
 
 ### Wildcards
 
@@ -124,7 +124,7 @@ Both steps read the same routing table, so the check reports the route the syste
 
 ## Which app uses a route
 
-A route belongs to a destination address, not to an application. Once VPN Bypass installs a route for `203.0.113.10`, every process on the Mac that sends to `203.0.113.10` uses it, whichever process caused the lookup and whether or not it is the app you listed. A wildcard route is created by a lookup, but the lookup reaches the forwarder through the macOS resolver, so it carries no process; every other route comes from your lists, apart from VPN Only's catch-alls. The routing table has no field that could record an app either. Routes cannot tell apps apart; only [per-app routing](#per-app-routing), which is off by default, can, and it does not tell apps apart with routes (its one route, a scoped default on the physical interface, serves every connection tied to that interface).
+A route belongs to a destination address, not to an application. Once VPN Bypass installs a route for `203.0.113.10`, every process on the Mac that sends to `203.0.113.10` uses it, whichever process caused the lookup and whether or not it is the app you listed. A wildcard route is created by a lookup, but the lookup reaches the forwarder through the macOS resolver, so it carries no process; every other route comes from your lists, apart from VPN Only's catch-alls and per-app routing's Routes method (which learns per app and routes per destination). The routing table has no field that could record an app either. Only [per-app routing](#per-app-routing)'s System extension method moves individual connections per process; the Routes method learns which addresses a listed app connects to and adds ordinary host routes for those addresses.
 
 What a route does record is why it exists. `vpnb routes.active` gives each route a `source`:
 
@@ -134,6 +134,7 @@ What a route does record is why it exists. `vpnb routes.active` gives each route
 | a service name, e.g. `Example Service` | one of that service's addresses or IP ranges (a Custom `service` rule shows the service's id) |
 | a range, e.g. `10.0.0.0/8` | an entry on the VPN Only list, or a Custom `ip` or `cidr` rule |
 | `*.example.com` | an address learned by a wildcard lookup |
+| `app:<uuid>` | an address learned by per-app routing's Routes method for a listed app or process rule (shown by app name in the menu, Status and `vpnb engine.routes`) |
 | `VPN Only catch-all` | one of VPN Only's /2 routes (up to four: a quarter that a listed range covers gets none) |
 
 Several sources can share one destination when two names resolve to the same address. To find which process is talking to a routed address, for example to rule out a false leak alert, ask the system about live connections:
@@ -146,9 +147,39 @@ route -n get 203.0.113.10             # the route and interface macOS would use 
 
 ## Per-app routing
 
-Routes work per destination. Per-app routing works per app: an app on the Apps list (Bypass mode), or named in a `process` rule with the Direct route (Custom mode), reaches public IPv4 addresses over TCP around the VPN, whatever the destination's routes say. It is **off by default**, and with it off the app behaves exactly as it does without it. Turn it on in Settings > General > Per-app routing, or with `vpnb engine.on`.
+Routes work per destination. Per-app routing works per app: an app on the Apps list (Bypass mode), or named in a `process` rule with the Direct route (Custom mode), skips the VPN for its connections to public IPv4 addresses. It is **off by default**, and with it off the app behaves exactly as it does without it. Turn it on in Settings > General > Per-app routing, or with `vpnb engine.on`.
 
-It is a second engine beside the routes: a Network Extension, a transparent proxy that runs as a system extension. While it is on, macOS hands it every new outgoing TCP connection. For a connection from a listed app to a public IPv4 address, the extension opens its own connection, tied to the physical interface (Wi-Fi or Ethernet, so it cannot enter the tunnel), and copies the bytes both ways. Every other connection it hands back untouched, and it keeps its normal route, which may be the VPN:
+Per-app routing offers two methods (chosen in Settings > General > Per-app routing > Method, or `vpnb engine.method`):
+
+| | System extension *(default)* | Routes |
+|---|---|---|
+| How it works | Network Extension transparent proxy moves each new TCP connection as it opens | Watches listed apps' sockets and adds guarded `/32` host routes around the VPN |
+| macOS & approvals | Needs macOS 15+, `/Applications`, and two approvals in System Settings | Works on macOS 13+, needs no extension or approval (uses helper 2.12.0+) |
+| Beside Proxifier / transparent proxies | Waits while another transparent proxy runs (or needs Turn On Anyway) | Works beside Proxifier for connections Proxifier sends directly |
+| Protocols | TCP only (public IPv4) | TCP and connected UDP (including QUIC), public IPv4 |
+| First connection to a new server | Routed around the VPN from the first packet | Stays in the VPN; new connections to that server usually go around the VPN within a second or two |
+| Shared server addresses | Only the listed app skips the VPN | Any other app that reaches those same IP addresses skips the VPN too |
+| Processes of other users / root | Matched by macOS | Not visible without root; shown as unreadable on the app's row |
+| Expiry / turn off | Turning off removes the extension (asks for password) | Routes expire 10 min after last use (at most 60 min after last listed-app use), and are removed at once when turned off, paused, or when the VPN disconnects |
+
+Both methods match processes by the exact same rule: signing identifier (dotted pattern, exact or dot-boundary child) or executable basename (dotless pattern). Neither method matches unrelated child helpers by parent PID or shared system XPC services; list a helper's executable name separately if needed. Both decline VPN Bypass itself, Apple's system services, protected VPN/security teams, and the live tunnel owners' teams.
+
+### Routes method
+
+While the Routes method is active and the VPN is connected, the app scans running processes every 5 seconds (and on app launch/quit) and inspects sockets of matched same-user processes every 1 second. For each public IPv4 remote address (excluding ports 53 and 853, RFC 6890 / fake-IP ranges, gateways, DNS servers, VPN Only ranges, and Custom non-Direct ranges), the app asks the helper (`addAppRoutes`) to install a guarded `/32` host route via the local router. The helper checks the routing table on its serial queue and **refuses** if another program already owns a host route for that address (such as OpenVPN's server pin); it never overwrites another program's route.
+
+**Limits of the Routes method:**
+- **First connection:** a connection already open when its route is added stays in the VPN until the app reconnects (`via VPN` count).
+- **Shared addresses:** routes work per IP address, so any other app connecting to the same server also skips the VPN until the route expires (10 minutes idle with no open TCP peer, capped at 60 minutes after the last listed-app sighting).
+- **IPv6:** never routed; IPv6 connections keep their normal route and are counted per app.
+- **Other users and system daemons:** unprivileged socket reads cannot inspect processes owned by root or another user; those are counted as `unreadable`.
+- **Other proxy apps:** connections that another proxy app sends to a proxy server keep that path; set the app to Direct there. Sockets with no remote address are counted as `no address`.
+- **Direct path failed:** if connections to a newly routed server fail to establish directly (for example under a `pf` kill switch), the route is removed after 20 seconds and backed off for 30 minutes.
+- **Crash:** a normal quit removes every learned per-app route. After a crash, relaunching adopts or cleans them up from `app-routes.json`; without relaunching, they remain until reboot like listed routes.
+
+### System extension method
+
+The System extension method is a second engine beside the routes: a Network Extension, a transparent proxy that runs as a system extension. While it is on, macOS hands it every new outgoing TCP connection. For a connection from a listed app to a public IPv4 address, the extension opens its own connection, tied to the physical interface (Wi-Fi or Ethernet, so it cannot enter the tunnel), and copies the bytes both ways. Every other connection it hands back untouched, and it keeps its normal route, which may be the VPN:
 
 - apps that are not listed;
 - IPv6, UDP (QUIC, voice and video calls), and local, private and reserved addresses;
