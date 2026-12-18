@@ -18,10 +18,13 @@ what follows.
 
 **It can** decide, per destination IP, whether traffic goes through the VPN or around it.
 
-**It cannot** decide anything per application. macOS only offers per-process network control through
-a Network Extension, and this app deliberately does not use one — that is what keeps it installable
-without special entitlements. So there is no way to say "this proxy goes direct, everything else
-goes through the VPN". Rules are about *where traffic is going*, never about *what sent it*.
+**Routes cannot** decide anything per application. The routing table has no field for the app that
+sent a connection, so every route is about *where traffic is going*, never about *what sent it*.
+
+Per-app routing is the one exception. It is off by default. When you turn it on, it adds a Network
+Extension, a transparent proxy, that takes the listed apps' TCP connections around the VPN. With it on,
+VPN Bypass shares the Mac with every other transparent proxy, which brings the limits in
+[Other transparent proxies](#other-transparent-proxies-per-app-routing).
 
 ---
 
@@ -92,6 +95,44 @@ regardless of what VPN Bypass is doing. This holds for any number of proxies on 
 If a proxy's upstream must stay inside the corporate VPN, add it as a **VPN Only** entry (or a
 Custom rule targeting the VPN) so it is routed through the tunnel explicitly rather than left to the
 catch-all.
+
+---
+
+## Other transparent proxies (per-app routing)
+
+This section applies only when per-app routing is on. Proxifier, AdGuard for Mac and some security
+products are transparent proxies or app proxies too. macOS sets no order between two of them unless
+a device-management profile sets one. On macOS 27.2.1 we saw
+something worse: with Proxifier running as a catch-all proxy, turning per-app routing on stalled
+every connection on the Mac. AdGuard for Mac tracks a similar stall on the same macOS version. The
+stall is in macOS's own flow handling, so neither app can fix it from its side.
+
+VPN Bypass protects you from it in three ways:
+
+- **It waits instead of starting.** Before it starts, and every 30 seconds while it waits, the app
+  reads the Mac's network extension settings and the running processes. If another app's transparent
+  proxy is enabled and runs, per-app routing does not start. Settings > General shows "Another app's transparent proxy is active (Proxifier)", and `vpnb engine.status` shows the
+  state `blocked` with the reason `otherTransparentProxy`.
+- **You can still choose to run both.** **Turn On Anyway** (or `vpnb engine.on anyway=yes`) runs per-app
+  routing beside the proxies found at that moment. A new proxy blocks it again at its next start.
+  **Stop Allowing**, or turning per-app routing off, takes the choice back.
+- **It turns itself off when connections stall.** While per-app routing runs, the app tests a
+  connection to two public addresses every 20 seconds. If the tests keep failing while it runs, the
+  app stops it and tests again. If the test then passes, per-app routing caused the stall: it is
+  turned off and stays off until you turn it on, and Settings > General says why. If the test still
+  fails, the network itself is down: per-app routing starts again and waits a while before it tests
+  this way again. This also covers a proxy that the app does not recognise, and one that starts
+  while per-app routing runs.
+
+The other proxy's own connections are never taken by per-app routing (Proxifier's team is on the
+list of protected teams, with every proxy the app finds). Content filters, such as LuLu or Little
+Snitch's network filter, do not block per-app routing. "Report a problem" lists every other network
+extension it finds, with whether it is enabled and running.
+
+**A local DNS resolver on loopback.** If your Mac's DNS server is a local resolver such as
+dnscrypt-proxy on `127.0.0.54`, per-app routing looks up a listed app's host names through the
+system resolver when the network interface's own lookup gets no answer. The connection still goes
+around the VPN. Earlier versions put the app back into the VPN in that case.
 
 ---
 

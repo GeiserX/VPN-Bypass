@@ -80,6 +80,17 @@ The log says `the activation request failed (code 4)`. The extension is in the a
 
 A VPN that sends everything into its tunnel with two routes (`0.0.0.0/1` and `128.0.0.0/1`) without becoming the Mac's main network service, as `wg-quick` does, can leave the physical interface with no route of its own. Connections tied to that interface then cannot connect, so the extension stops taking them for 30 seconds at a time and the app goes through the VPN instead.
 
+### Everything stops when per-app routing is on
+
+If every connection on the Mac stalls as soon as per-app routing is on, and works again once it is off, another app's transparent proxy is usually running beside it (Proxifier, AdGuard for Mac, a security product). On macOS 27.2.1 two transparent proxies together can stall every connection, and no app can fix that from its side. See [Other transparent proxies](coexistence.md#other-transparent-proxies-per-app-routing).
+
+- Per-app routing now waits instead of starting when it finds one. Settings > General shows "Another app's transparent proxy is active", and `vpnb engine.status` shows `blocked` with `otherTransparentProxy`. Leave it that way, or turn the other proxy off in its own app or in System Settings > Network > Filters & Proxies. Per-app routing tries again every 30 seconds.
+- If you chose **Turn On Anyway** and the stall comes back, click **Stop Allowing** or turn per-app routing off.
+- If connections stall while it runs, the app tests them, turns per-app routing off by itself and says "Connections stalled while per-app routing ran". `vpnb engine.status` shows `failed` with `connectionsStalled`. It stays off until you turn it on.
+- To get back at once: turn per-app routing off in Settings > General, or run `vpnb engine.off`. If the app does not respond, open System Settings > Network > Filters & Proxies, select **VPN Bypass per-app routing** and remove it (see [Remove the per-app routing extension](#remove-the-per-app-routing-extension)).
+
+When you report it, use **Report a problem** in the About tab. The report lists the other network extensions and per-app routing's counters.
+
 ### Every new connection hangs for about 5 seconds
 
 That is what macOS does once when the extension crashes: it holds new TCP connections for about 5 seconds, then lets them through without it. The app starts the extension again once; a second crash within 10 minutes turns per-app routing off, and Settings > General says so. If it keeps happening, turn per-app routing off.
