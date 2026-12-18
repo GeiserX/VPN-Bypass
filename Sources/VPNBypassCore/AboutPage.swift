@@ -69,6 +69,8 @@ enum Diagnostics {
         var vpnOnlyEntries: Int
         var rules: Int
         var routes: Int
+        var appsListed: Int = 0
+        var appsOn: Int = 0
         var routedAddresses: Int
         var lastFailed: Int?
         var autoApply: Bool
@@ -84,6 +86,11 @@ enum Diagnostics {
         /// the store could not be read. Product names are retained so the report shows which proxy
         /// or filter runs beside per-app routing. Bundle, provider and team identifiers are omitted.
         var otherExtensions: [CoexistingExtension]? = nil
+        /// DNS and wildcard lines from `DNSDiagnostics.lines` (counts only, no addresses or names).
+        var dnsLines: [String] = []
+        /// Network profile counts (no profile names).
+        var profilesCount: Int = 0
+        var hasActiveProfile: Bool = false
         /// The newest warnings and errors, oldest first.
         var recent: [RouteManager.LogEntry]
         /// Every name the user typed or picked: domains, services, rule patterns, route names,
@@ -104,11 +111,15 @@ enum Diagnostics {
             "macOS: \(i.macOS), \(i.architecture)",
             "VPN: \(i.vpnConnected ? "connected" : "not connected")\(i.vpnType.map { ", \($0)" } ?? "")",
             "Mode: \(i.mode.rawValue)",
-            "Lists: \(i.servicesOn) services on, \(i.domainsOn) of \(i.domainsTotal) domains on, \(i.vpnOnlyEntries) VPN Only entries, \(i.rules) rules, \(i.routes) routes",
+            "Lists: \(i.servicesOn) services on, \(i.domainsOn) of \(i.domainsTotal) domains on, \(i.vpnOnlyEntries) VPN Only entries, \(i.rules) rules, \(i.routes) routes, apps \(i.appsListed) listed, \(i.appsOn) on",
             "Routed: \(i.routedAddresses) addresses\(i.lastFailed.map { ", \($0) failed at the last apply" } ?? "")",
             "Settings: apply on connect \(onOff(i.autoApply)), /etc/hosts \(onOff(i.hostsFile)), path check \(onOff(i.pathCheck)), look up again \(i.refreshEvery.map { "every \(Int($0)) s" } ?? "never"), SOCKS5 proxy \(onOff(i.globalProxy)), lookups \(onOff(i.lookups))",
         ]
         lines += perAppLines(i)
+        lines += i.dnsLines
+        if i.profilesCount > 0 {
+            lines.append("Profiles: \(i.profilesCount), \(i.hasActiveProfile ? "one in use" : "none in use") (the Apps list belongs to each profile)")
+        }
         lines.append("Recent warnings and errors:")
         let recent = i.recent.suffix(recentLimit)
         if recent.isEmpty {
@@ -131,7 +142,11 @@ enum Diagnostics {
     static func perAppLines(_ i: Input) -> [String] {
         var lines: [String] = []
         if let s = i.perApp {
-            var parts = ["\(s.state)\(s.reason.map { " (\($0))" } ?? "")", "switch \(s.enabled ? "on" : "off")"]
+            var parts = ["\(s.state)\(s.reason.map { " (\($0))" } ?? "")"]
+            if let method = s.method { parts.append("method \(method)") }
+            parts.append("switch \(s.enabled ? "on" : "off")")
+            if let appRules = s.appRules { parts.append("app rules \(appRules)") }
+            if let extInstalled = s.extensionInstalled { parts.append("extension installed \(extInstalled ? "yes" : "no")") }
             if let g = s.policyGeneration { parts.append("policy \(g)") }
             if let v = s.extensionVersion { parts.append("extension \(v)\(s.updateWaiting == true ? " (update waiting)" : "")") }
             parts.append("claimed \((s.rules ?? []).reduce(0) { $0 + $1.claimed })")
@@ -148,6 +163,13 @@ enum Diagnostics {
             if let retry = s.retry { parts.append("retry \(retry)") }
             if let removal = s.removal { parts.append("removal \(removal)") }
             lines.append("Per-app routing: " + parts.joined(separator: "; "))
+            if let r = s.routes {
+                let ref = (r.refused ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }
+                let refText = ref.isEmpty ? "none" : ref.joined(separator: ", ")
+                let learnedAge = r.lastLearnedAt.map { "\(max(0, Int(Date().timeIntervalSince($0)))) s ago" } ?? "never"
+                let helper = i.helperVersion ?? "unknown"
+                lines.append("Routes method: \(r.addresses) addresses for \(r.runningApps) running apps; via VPN \(r.viaVPN ?? 0); IPv6 \(r.ipv6 ?? 0); no address \(r.unaddressed ?? 0); unreadable \(r.unreadable ?? 0); direct failed \(r.directFailed ?? 0); refused \(refText); last learned \(learnedAge); helper \(helper)")
+            }
         }
         lines.append("Other network extensions:")
         switch i.otherExtensions {
@@ -199,9 +221,16 @@ enum Diagnostics {
         return components.url!
     }
 
-    /// The live state, read on the main actor when the button is pressed.
-    /// Every name a config holds: domains, services, rule patterns, route names, proxy hosts.
+    /// Every name a config holds: domains, services, rule patterns, route names, proxy hosts,
+    /// listed apps, profile names, and every stored profile's lists.
     static func names(in config: RouteManager.Config) -> Set<String> {
+        func appNames(_ apps: [BypassApp]) -> [String] {
+            apps.flatMap { [$0.pattern, $0.name, $0.bundleID].compactMap { $0 } }
+        }
+        func settingsNames(_ s: ProfileSettings) -> [String] {
+            s.domains.map(\.domain) + s.inverseDomains.map(\.domain) + s.rules.map(\.pattern)
+                + appNames(s.bypassApps ?? [])
+        }
         var names = config.domains.map(\.domain) + config.inverseDomains.map(\.domain)
         names += config.services.flatMap { [$0.name] + $0.domains + $0.ipRanges }
         // The built-in Direct and VPN routes' names are words every log line may use; they name nothing.
@@ -209,12 +238,19 @@ enum Diagnostics {
             + config.routes.filter { $0.egress != .direct && $0.name.lowercased() != "vpn" }.map(\.name)
         names += config.routes.compactMap(\.proxyHost)
         names += [config.proxyConfig.server, config.proxyConfig.username].filter { !$0.isEmpty }
+        names += appNames(config.bypassApps)
+        names += config.profiles.map(\.name)
+        names += config.profiles.flatMap { settingsNames($0.settings) }
+        if let other = config.otherNetworksSettings {
+            names += settingsNames(other)
+        }
         return Set(names)
     }
 
     /// `otherExtensions` is `ProxyCoexistence.readResult`, read by the caller off the main actor.
     @MainActor
-    static func current(_ rm: RouteManager, otherExtensions: [CoexistingExtension]? = nil) -> Input {
+    static func current(_ rm: RouteManager, otherExtensions: [CoexistingExtension]? = nil,
+                        dnsLines: [String] = []) -> Input {
         let config = rm.config
         // Names removed since launch too: a warning about a deleted service still names it.
         let names = Array(names(in: config).union(rm.namesSeenThisSession))
@@ -242,6 +278,8 @@ enum Diagnostics {
             vpnOnlyEntries: config.inverseDomains.count,
             rules: config.rules.count,
             routes: config.routes.count,
+            appsListed: config.bypassApps.count,
+            appsOn: config.bypassApps.filter(\.enabled).count,
             routedAddresses: rm.activeRoutes.count,
             lastFailed: rm.lastRouteChange?.failedCount,
             autoApply: config.autoApplyOnVPN,
@@ -250,8 +288,11 @@ enum Diagnostics {
             refreshEvery: config.autoDNSRefresh ? config.dnsRefreshInterval : nil,
             globalProxy: config.proxyConfig.enabled,
             lookups: config.dnsLookupsEnabled,
-            perApp: FlowEngineManager.shared.status(),
+            perApp: PerAppSwitch.shared.status(),
             otherExtensions: otherExtensions,
+            dnsLines: dnsLines,
+            profilesCount: config.profiles.count,
+            hasActiveProfile: config.activeProfileId != nil,
             recent: recent,
             names: names
         )
@@ -332,11 +373,19 @@ struct AboutTab: View {
 
     private func reportProblem() {
         Task { @MainActor in
+            let rm = RouteManager.shared
             // The store and every process path are read off the main actor (`ProxyCoexistence.readResult`).
             let others = await Task.detached {
                 ProxyCoexistence.readResult(path: VPNKillSwitchReader.configurationsPath).report?.extensions
             }.value
-            let text = Diagnostics.bundle(Diagnostics.current(RouteManager.shared, otherExtensions: others))
+            let scutilOutput = await rm.runProcessAsync("/usr/sbin/scutil", arguments: ["--dns"], timeout: 3)?.output ?? ""
+            let resolvers = ScutilDNS.parse(scutilOutput)
+            let physicalInterface = await rm.detectPhysicalInterface()
+            let ipv6Default = await DNSDiagnostics.ipv6DefaultInterface()
+            let dnsLines = DNSDiagnostics.lines(
+                config: rm.config, resolvers: resolvers, physicalInterface: physicalInterface,
+                wildcards: rm.wildcards.dnsFacts, ipv6DefaultInterface: ipv6Default)
+            let text = Diagnostics.bundle(Diagnostics.current(rm, otherExtensions: others, dnsLines: dnsLines))
             NSPasteboard.general.clearContents()
             reportCopied = NSPasteboard.general.setString(text, forType: .string)
             NSWorkspace.shared.open(Diagnostics.issueURL(version: AboutPage.appVersion))

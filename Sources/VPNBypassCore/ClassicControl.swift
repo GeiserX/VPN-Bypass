@@ -74,8 +74,13 @@ public struct ControlApp: Codable, Equatable, Sendable {
     public var enabled: Bool
     public var servedBy: RuleServedBy? = nil
     public var inactiveReason: String? = nil
+    /// Routes method: whether a matching process is running now.
+    public var running: Bool? = nil
+    /// Routes method: addresses currently routed around the VPN for this app.
+    public var routedAddresses: Int? = nil
 
-    init(_ app: BypassApp, engine: FlowEngineState, listIsLive: Bool, turnedDown: Bool = false) {
+    init(_ app: BypassApp, engine: FlowEngineState, listIsLive: Bool, turnedDown: Bool = false,
+         running: Bool? = nil, routedAddresses: Int? = nil) {
         id = app.id
         pattern = app.pattern
         name = app.name
@@ -83,6 +88,8 @@ public struct ControlApp: Codable, Equatable, Sendable {
         let serving = BypassAppServing.serving(app, engine: engine, listIsLive: listIsLive, turnedDown: turnedDown)
         servedBy = serving.servedBy
         inactiveReason = serving.reason?.rawValue
+        self.running = running
+        self.routedAddresses = routedAddresses
     }
 
     /// A `servedBy` this build does not know decodes as nil (`SanitizedRule`).
@@ -94,6 +101,8 @@ public struct ControlApp: Codable, Equatable, Sendable {
         enabled = try c.decode(Bool.self, forKey: .enabled)
         servedBy = RuleServedBy.lenient(c, forKey: .servedBy)
         inactiveReason = try c.decodeIfPresent(String.self, forKey: .inactiveReason)
+        running = try c.decodeIfPresent(Bool.self, forKey: .running)
+        routedAddresses = try c.decodeIfPresent(Int.self, forKey: .routedAddresses)
     }
 }
 
@@ -295,16 +304,28 @@ enum ClassicControl {
     // MARK: - app.*
 
     /// The state the rows report: the live engine's. A seam so a test can set it.
-    static var engineState: @MainActor () -> FlowEngineState = { FlowEngineManager.shared.state }
+    static var engineState: @MainActor () -> FlowEngineState = { PerAppSwitch.shared.servingState }
 
-    /// The teams of the processes that own the live tunnels, as the extension last confirmed
-    /// them. A seam so a test can set them.
-    static var declinedTeams: @MainActor () -> [String] = { FlowEngineManager.shared.confirmed?.declinedTeams ?? [] }
+    /// The teams of the processes that own the live tunnels, as the active method's policy
+    /// declines them. A seam so a test can set them.
+    static var declinedTeams: @MainActor () -> [String] = { PerAppSwitch.shared.declinedTeams }
 
-    /// An entry as a reply carries it, with whether the extension turns it down.
+    /// An entry as a reply carries it, with whether per-app routing turns it down.
     private static func control(_ app: BypassApp, config: RouteManager.Config) -> ControlApp {
-        ControlApp(app, engine: engineState(), listIsLive: BypassAppServing.listIsLive(config),
-                   turnedDown: BypassApps.isTurnedDown(app, declinedTeams: declinedTeams()))
+        var running: Bool?
+        var routedAddresses: Int?
+        if config.flowEngine.method == .routes {
+            let ruleID = app.id.uuidString
+            if let ruleCount = PerAppSwitch.shared.routesStatus()?.rules?.first(where: { $0.ruleId == ruleID }) {
+                running = ruleCount.running
+                routedAddresses = ruleCount.addresses
+            } else {
+                routedAddresses = PerAppSwitch.shared.routedCount(ruleID: ruleID)
+            }
+        }
+        return ControlApp(app, engine: engineState(), listIsLive: BypassAppServing.listIsLive(config),
+                          turnedDown: BypassApps.isTurnedDown(app, declinedTeams: declinedTeams()),
+                          running: running, routedAddresses: routedAddresses)
     }
 
     private static func appList() -> ControlResponse {
