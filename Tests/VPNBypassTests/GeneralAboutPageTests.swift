@@ -336,6 +336,14 @@ final class GeneralAboutViewTests: XCTestCase {
         }
     }
 
+    /// The Network Extension store and every process path are read by the caller, off the main
+    /// actor (`ProxyCoexistence.read` blocks), never inside `current`, which runs on it.
+    func testTheLiveStateTakesTheOtherExtensionsFromItsCaller() {
+        XCTAssertNil(Diagnostics.current(rm).otherExtensions, "nothing read on the main actor")
+        let lulu = CoexistingExtension(kind: .contentFilter, name: "LuLu", enabled: true)
+        XCTAssertEqual(Diagnostics.current(rm, otherExtensions: [lulu]).otherExtensions, [lulu])
+    }
+
     /// The bundle built from the live state names nothing the user typed.
     func testReportAProblemCarriesNoNamesFromTheRealState() {
         var config = rm.config

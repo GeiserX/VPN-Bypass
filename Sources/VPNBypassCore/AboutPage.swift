@@ -214,8 +214,9 @@ enum Diagnostics {
         return Set(names)
     }
 
+    /// `otherExtensions` is `ProxyCoexistence.read()`, read by the caller off the main actor.
     @MainActor
-    static func current(_ rm: RouteManager) -> Input {
+    static func current(_ rm: RouteManager, otherExtensions: [CoexistingExtension]? = nil) -> Input {
         let config = rm.config
         // Names removed since launch too: a warning about a deleted service still names it.
         let names = Array(names(in: config).union(rm.namesSeenThisSession))
@@ -252,7 +253,7 @@ enum Diagnostics {
             globalProxy: config.proxyConfig.enabled,
             lookups: config.dnsLookupsEnabled,
             perApp: FlowEngineManager.shared.status(),
-            otherExtensions: ProxyCoexistence.read()?.extensions,
+            otherExtensions: otherExtensions,
             recent: recent,
             names: names
         )
@@ -332,9 +333,13 @@ struct AboutTab: View {
     }
 
     private func reportProblem() {
-        let text = Diagnostics.bundle(Diagnostics.current(RouteManager.shared))
-        NSPasteboard.general.clearContents()
-        reportCopied = NSPasteboard.general.setString(text, forType: .string)
-        NSWorkspace.shared.open(Diagnostics.issueURL(version: AboutPage.appVersion, bundle: text))
+        Task { @MainActor in
+            // The store and every process path are read off the main actor (`ProxyCoexistence.read`).
+            let others = await Task.detached { ProxyCoexistence.read()?.extensions }.value
+            let text = Diagnostics.bundle(Diagnostics.current(RouteManager.shared, otherExtensions: others))
+            NSPasteboard.general.clearContents()
+            reportCopied = NSPasteboard.general.setString(text, forType: .string)
+            NSWorkspace.shared.open(Diagnostics.issueURL(version: AboutPage.appVersion, bundle: text))
+        }
     }
 }
