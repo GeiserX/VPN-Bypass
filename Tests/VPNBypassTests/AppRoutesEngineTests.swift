@@ -640,6 +640,17 @@ final class AppRoutesEngineTests: XCTestCase {
 
     // MARK: - Suspension, helper, states
 
+    func testOnceRemoveAllRoutesStartsNothingMoreIsLearned() async {
+        await activate()
+        engine.suspendForRemoveAll()
+        connections = [conn("151.101.1.1")]
+        await engine.tickForTests()
+        XCTAssertTrue(helper.adds.isEmpty)
+        await engine.syncForTests()
+        XCTAssertEqual(engine.state, .waitingForRoutes)
+        XCTAssertTrue(helper.adds.isEmpty)
+    }
+
     func testAfterRemoveAllRoutesItWaitsForTheNextApply() async {
         await learnOne()
         await engine.routesCleared()

@@ -245,4 +245,23 @@ final class AppRoutesRouteManagerTests: XCTestCase {
         XCTAssertNil(fake.ours["2.2.2.2"])
         XCTAssertTrue(rm.activeRoutes.isEmpty)
     }
+
+    func testRemoveAllRoutesSuspendsTheRoutesMethodBeforeItsFirstAwait() async {
+        let fake = FakeAppRoutesHelper()
+        rm.appRoutes.helper = fake
+        var suspendedAtFirstBatch: Bool?
+        rm.removeRoutesBatchOverrideForTests = { [rm] dests in
+            if suspendedAtFirstBatch == nil { suspendedAtFirstBatch = rm.appRoutes.suspended }
+            return (dests.count, 0, [], nil)
+        }
+        rm.activeRoutes = [route("0.0.0.0/1", "bypass-all"), route("1.1.1.1", "example.com")]
+        await rm.removeAllRoutes()
+        XCTAssertEqual(suspendedAtFirstBatch, true)
+    }
+
+    func testAVPNDropLeavesPerAppRoutesToTheEngine() {
+        let routes = [route("1.1.1.1", "example.com", gateway: "10.8.0.1"), route("2.2.2.2", appSource, gateway: "192.168.9.1")]
+        XCTAssertEqual(RouteManager.vpnBoundDestinations(activeRoutes: routes, localGateway: nil, catchAlls: []), ["1.1.1.1"],
+                       "never the generic batch for an app: route, whatever its gateway")
+    }
 }

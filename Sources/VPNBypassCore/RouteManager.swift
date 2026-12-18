@@ -2518,6 +2518,9 @@ final class RouteManager: ObservableObject {
         catchAlls: Set<String>
     ) -> [String] {
         activeRoutes.compactMap { route in
+            // The Routes method's routes are its own to remove, through the guarded delete: the
+            // engine takes them out when it sees the VPN go (design C.5).
+            if AppRouteSource.isAppRoute(route.source) { return nil }
             // Destination alone is not ownership: a user's Bypass range may spell exactly
             // "0.0.0.0/2". Only OUR catch-alls (matched by their recorded source) are stale
             // by fiat; the user's route is judged by its gateway like everything else.
@@ -3125,6 +3128,9 @@ final class RouteManager: ObservableObject {
     ///   across a quit, a pause, a mode switch's rebuild and a VPN drop (HostsBlocklist.swift).
     func removeAllRoutes(keepingBlocked: Bool = false, releasingBlocklist: Bool = false) async {
         routeEpoch &+= 1
+        // Before the first await: the Routes method learns nothing more while this runs, so no
+        // per-app route lands after its guarded release below.
+        appRoutes.suspendForRemoveAll()
         // Sweep the union of what the model tracks AND what was pushed to the kernel but
         // never committed (pendingKernelAdds) — the latter is invisible to the model by
         // design of the epoch guard, and was the strand mechanism on 2026-08-07. A block is

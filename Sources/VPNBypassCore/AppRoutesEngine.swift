@@ -226,6 +226,14 @@ final class AppRoutesEngine: ObservableObject {
     /// Remove All Routes, Pause, a mode or profile switch or quit: every route this method holds
     /// leaves through the guarded delete before `removeAllRoutes` clears the books, which never
     /// sends an `app:` route to the generic batch. A failed removal keeps its entry and is retried.
+    func suspendForRemoveAll() {
+        // Synchronous, so removeAllRoutes calls it before its first await. Until the next apply
+        // nothing is learned, and an add in flight comes back stale and is taken out.
+        suspended = true
+        leaveActive()
+    }
+
+    /// The guarded release itself (see above).
     func releaseForRemoveAll() async {
         await teardown()
     }
