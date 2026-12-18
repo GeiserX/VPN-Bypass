@@ -140,6 +140,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 // so per-app routing's first push carries this network's app list.
                 await RouteManager.shared.selectNetworkProfileBeforeStartupApply()
                 FlowEngineManager.shared.start(observing: RouteManager.shared)
+                RouteManager.shared.appRoutes.start(observing: RouteManager.shared)
                 // Proxy-route listeners are userspace and don't need the helper —
                 // start them regardless so multi-route works even if the helper is down.
                 await RouteManager.shared.reconcileProxyListeners()
@@ -156,6 +157,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             // startup apply put this network's profile in use, so its first push never carries
             // the app list of the profile saved last. The kernel engine does not depend on it.
             FlowEngineManager.shared.start(observing: RouteManager.shared)
+            // Per-app routing by the Routes method follows the same inputs.
+            RouteManager.shared.appRoutes.start(observing: RouteManager.shared)
 
             // Start the auto DNS refresh timer
             RouteManager.shared.startDNSRefreshTimer()

@@ -121,6 +121,20 @@ final class RuleBlockLifecycleTests: XCTestCase {
         XCTAssertEqual(rm.activeRoutes.filter { $0.destination == "198.51.100.9" }.count, 1)
     }
 
+    /// A per-app route (Routes method) on an address a Block rule names: the block replaces it,
+    /// as it replaces any route of ours, and a release takes the block out (issue #297).
+    func testABlockReplacesAPerAppRouteAndIsReleasedWithTheRest() async {
+        let app = RouteManager.ActiveRoute(destination: "198.51.100.9", gateway: "192.168.1.1",
+                                           source: AppRouteSource.source(for: UUID().uuidString), timestamp: Date())
+        rm.activeRoutes = [app]
+        await rm.applyRuleBlocks([block("198.51.100.9", "198.51.100.9")])
+        XCTAssertEqual(kernel.blocks, ["198.51.100.9"], "the block is not skipped as already routed")
+        XCTAssertEqual(rm.ruleBlocks.map(\.destination), ["198.51.100.9"])
+        await rm.releaseRuleBlocks(reason: "a test")
+        XCTAssertTrue(kernel.blocks.isEmpty, "the per-app entry does not make the block look replaced")
+        XCTAssertTrue(rm.ruleBlocks.isEmpty)
+    }
+
     func testARuleMovedFromDirectToBlockIsBlockedNotRemovedByTheCleanup() async {
         await rm.applyAllRoutes()
         XCTAssertTrue(kernel.base.installed.contains("198.51.100.77"))

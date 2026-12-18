@@ -54,8 +54,9 @@ extension RouteManager {
 
         // An address a rule routes now was a block a moment ago: the install replaced the block
         // (RouteKernel.installStep), so its record goes and the kernel is left alone. Removing it
-        // by destination would take the new route.
-        let routedNow = Set(activeRoutes.map(\.destination))
+        // by destination would take the new route. A per-app route is not one of these: a block
+        // replaces it (it is ours), and the per-app guard then drops its entry.
+        let routedNow = Set(activeRoutes.filter { !AppRouteSource.isAppRoute($0.source) }.map(\.destination))
         let stale = have.subtracting(wanted.keys)
         ruleBlocks.removeAll { stale.contains($0.destination) && routedNow.contains($0.destination) }
         let toRelease = stale.subtracting(routedNow).sorted()
@@ -86,6 +87,9 @@ extension RouteManager {
                 await releaseRuleBlocks(reason: "the batch finished after a teardown")
                 return
             }
+            // A block put in where a per-app route was: the engine's guard refuses the address
+            // now, and its pass drops the entry (the guarded delete leaves the block alone).
+            if !blocked.isEmpty { appRoutes.requestSync() }
             if failed.isEmpty {
                 log(.success, "Block: \(blocked.count) address(es) blocked")
             } else {
@@ -106,8 +110,9 @@ extension RouteManager {
     func releaseRuleBlocks(reason: String) async {
         ruleBlockEpoch &+= 1
         guard !ruleBlocks.isEmpty else { return }
-        // A block an install replaced is a route, and was removed with the routes.
-        let routedNow = Set(activeRoutes.map(\.destination))
+        // A block an install replaced is a route, and was removed with the routes. A per-app
+        // route never replaces a block (its guard refuses a blocked address).
+        let routedNow = Set(activeRoutes.filter { !AppRouteSource.isAppRoute($0.source) }.map(\.destination))
         ruleBlocks.removeAll { routedNow.contains($0.destination) }
         guard !ruleBlocks.isEmpty else { return }
         let destinations = Array(Set(ruleBlocks.map(\.destination))).sorted()

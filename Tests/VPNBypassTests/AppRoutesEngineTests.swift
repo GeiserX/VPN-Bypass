@@ -1,0 +1,992 @@
+// AppRoutesEngineTests.swift
+// The Routes method of per-app routing (issue #297, design B, C, E and L): what it learns, what
+// its guard refuses, how routes expire, every teardown, the race with a teardown in the middle of
+// an add, adoption and cleanup of the last run's routes, and the state machine. Driven by hand
+// through the engine's seams, with a fake helper that keeps its own routing table.
+
+import Darwin
+import XCTest
+@testable import VPNBypassCore
+import VPNBypassPolicy
+
+/// A helper with an in-memory table: our host routes (address -> gateway) and other programs'
+/// host routes, judged as `RouteKernel.appRouteInstallStep` does.
+@MainActor
+final class FakeAppRoutesHelper: AppRoutesHelper {
+    var supportsAppRoutes = true
+    var isReadyForAppRoutes = true
+    var ours: [String: String] = [:]
+    var others: [String: String] = [:]
+    var adds: [[String]] = []
+    var removes: [(ips: [String], gateway: String)] = []
+    var answerAdds = true
+    var answerRemoves = true
+    /// Our routes whose delete fails: kept, and still ours in the table.
+    var stuck: Set<String> = []
+    /// Runs inside the add, before the answer (a teardown racing the call).
+    var duringAdd: (@MainActor () async -> Void)?
+
+    func addAppRoutes(_ ips: [String], gateway: String, guard g: WildcardSafetyGuard) async -> AppRoutesInstallReply? {
+        adds.append(ips)
+        var installed: [String] = []
+        var refused: [String: String] = [:]
+        for ip in ips {
+            if let r = g.refusal(for: ip) {
+                refused[ip] = r.rawValue
+            } else if others[ip] != nil {
+                refused[ip] = "routedOtherwise"
+            } else if let gw = ours[ip] {
+                if gw == gateway { installed.append(ip) } else { refused[ip] = "routedOtherwise" }
+            } else {
+                ours[ip] = gateway
+                installed.append(ip)
+            }
+        }
+        if let duringAdd { await duringAdd() }
+        return answerAdds ? AppRoutesInstallReply(installed: installed, refused: refused) : nil
+    }
+
+    func removeAppRoutes(_ ips: [String], gateway: String) async -> AppRoutesRemoveReply? {
+        removes.append((ips, gateway))
+        guard answerRemoves else { return nil }
+        var removed: [String] = []
+        var kept: [String] = []
+        for ip in ips {
+            if others[ip] != nil || (ours[ip] != nil && ours[ip] != gateway) || stuck.contains(ip) {
+                kept.append(ip)
+            } else {
+                ours[ip] = nil
+                removed.append(ip)
+            }
+        }
+        return AppRoutesRemoveReply(removed: removed, kept: kept)
+    }
+
+    var removedIPs: [String] { removes.flatMap(\.ips) }
+
+    var table: [RouteKernel.KernelRoute] {
+        ours.map { ip, gw in
+            RouteKernel.KernelRoute(destination: WildcardIPv4.parse(ip)!, prefix: nil, gatewayAddress: WildcardIPv4.parse(gw),
+                                    gatewayInterfaceIndex: nil, flags: Int32(RTF_UP | RTF_STATIC | RTF_HOST | RTF_GATEWAY | RTF_PROTO1))
+        } + others.map { ip, gw in
+            RouteKernel.KernelRoute(destination: WildcardIPv4.parse(ip)!, prefix: nil, gatewayAddress: WildcardIPv4.parse(gw),
+                                    gatewayInterfaceIndex: nil, flags: Int32(RTF_UP | RTF_STATIC | RTF_HOST | RTF_GATEWAY))
+        }
+    }
+}
+
+@MainActor
+final class AppRoutesEngineTests: XCTestCase {
+    private let rm = RouteManager.shared
+    private var saved: (config: Config, routes: [RouteManager.ActiveRoute], vpn: Bool, gw: String?, vpnGW: String?,
+                        kill: VPNKillSwitch?, pending: Set<String>, pendingApp: [String: String])!
+    private var helper: FakeAppRoutesHelper!
+    private var engine: AppRoutesEngine!
+    private var ledgerURL: URL!
+
+    private var processes: [AppSocketSweep.ProcessRow] = []
+    private var connections: [AppSocketSweep.Connection] = []
+    private var identities: [String: AppProcessIdentities.Identity] = [:]
+    private var peers: Set<String>? = []
+    private var scutil: [ScutilDNS.Resolver] = []
+    private var tunnelTeams: [String] = []
+    private var clock = Date(timeIntervalSince1970: 2_000_000_000)
+    private var tableReadable = true
+    private var reconnecting = false
+    private var netstatRuns = 0
+
+    private let gw = "192.168.1.254"
+    private let iinaID = UUID()
+    private let vlcID = UUID()
+    private let me: uid_t = 501
+    private let iinaPath = "/Applications/IINA.app/Contents/MacOS/IINA"
+    private let vlcPath = "/Applications/VLC.app/Contents/MacOS/VLC"
+
+    override func setUp() async throws {
+        saved = (rm.config, rm.activeRoutes, rm.isVPNConnected, rm.localGateway, rm.vpnGateway, rm.vpnKillSwitch,
+                 rm.pendingKernelAdds, rm.pendingAppKernelAdds)
+        rm.setPauseStateForTests(nil)
+        var c = Config()
+        c.routingMode = .bypass
+        c.bypassApps = [BypassApp(id: iinaID, pattern: "com.colliderli.iina", name: "IINA"),
+                        BypassApp(id: vlcID, pattern: "org.videolan.vlc", name: "VLC")]
+        c.flowEngine.method = .routes
+        c.flowEngine.routesEnabled = true
+        c.fallbackDNS = ["1.1.1.1", "https://dns.example/dns-query"]
+        rm.config = c
+        rm.activeRoutes = []
+        rm.isVPNConnected = true
+        rm.localGateway = gw
+        rm.vpnGateway = "185.10.10.10"
+        rm.vpnKillSwitch = nil
+        rm.pendingKernelAdds = []
+        rm.pendingAppKernelAdds = [:]
+
+        processes = [.init(pid: 100, start: 1, uid: me, path: iinaPath)]
+        identities = [iinaPath: .init(signingID: "com.colliderli.iina", team: "67CQ77V27R"),
+                      vlcPath: .init(signingID: "org.videolan.vlc", team: "75GAHG3SZQ")]
+        connections = []
+        peers = []
+        scutil = [ScutilDNS.Resolver(domain: nil, nameservers: ["9.9.9.9", "10.8.0.1"], interface: "utun4")]
+        tunnelTeams = []
+        clock = Date(timeIntervalSince1970: 2_000_000_000)
+        tableReadable = true
+        reconnecting = false
+        netstatRuns = 0
+        ledgerURL = FileManager.default.temporaryDirectory.appendingPathComponent("app-routes-\(UUID().uuidString).json")
+        helper = FakeAppRoutesHelper()
+        engine = makeEngine()
+    }
+
+    override func tearDown() async throws {
+        rm.config = saved.config
+        rm.activeRoutes = saved.routes
+        rm.isVPNConnected = saved.vpn
+        rm.localGateway = saved.gw
+        rm.vpnGateway = saved.vpnGW
+        rm.vpnKillSwitch = saved.kill
+        rm.pendingKernelAdds = saved.pending
+        rm.pendingAppKernelAdds = saved.pendingApp
+        rm.setPauseStateForTests(nil)
+        try? FileManager.default.removeItem(at: ledgerURL)
+    }
+
+    private func makeEngine() -> AppRoutesEngine {
+        let e = AppRoutesEngine(manager: rm, ledgerURL: ledgerURL, helper: helper)
+        e.timersEnabled = false
+        e.ownUID = me
+        e.scan = { [unowned self] in self.processes }
+        e.sockets = { [unowned self] pids, _ in
+            (self.connections.filter { pids.contains($0.pid) }, [])
+        }
+        e.physicalAddresses = { _ in [] }
+        e.identity = { [unowned self] path in self.identities[path] ?? .unreadableIdentity }
+        e.openPeers = { [unowned self] in
+            self.netstatRuns += 1
+            return self.peers
+        }
+        e.reconnectPending = { [unowned self] in self.reconnecting }
+        e.kernelTable = { [unowned self] in self.tableReadable ? self.helper.table : nil }
+        e.now = { [unowned self] in self.clock }
+        e.resolvers = { [unowned self] in self.scutil }
+        e.policyInput = { [unowned self] in
+            FlowPolicyCompiler.Input(config: self.rm.config, paused: self.rm.isPaused,
+                                     killSwitchActive: self.rm.vpnKillSwitch != nil,
+                                     physicalInterface: "en0", tunnelOwnerTeams: self.tunnelTeams)
+        }
+        return e
+    }
+
+    private func conn(_ ip: String, pid: pid_t = 100, state: Int32 = 4, direct: Bool = false) -> AppSocketSweep.Connection {
+        .init(pid: pid, proto: .tcp(state: state), remote: ip, ipv6: false, unaddressed: false, direct: direct)
+    }
+
+    /// Applied, synced, scanned: active with the processes matched.
+    private func activate() async {
+        engine.routesApplied()
+        await engine.syncForTests()
+        await engine.scanForTests()
+    }
+
+    private func appRoutes() -> [RouteManager.ActiveRoute] {
+        rm.activeRoutes.filter { AppRouteSource.isAppRoute($0.source) }
+    }
+
+    private func source(_ id: UUID) -> String { AppRouteSource.source(for: id.uuidString) }
+
+    // MARK: - Learning
+
+    func testAListedAppsServerIsRoutedThroughTheGuardedAdd() async {
+        await activate()
+        XCTAssertEqual(engine.state, .active)
+        connections = [conn("151.101.1.1")]
+        await engine.tickForTests()
+        XCTAssertEqual(helper.adds, [["151.101.1.1"]])
+        XCTAssertEqual(appRoutes().map(\.destination), ["151.101.1.1"])
+        XCTAssertEqual(appRoutes().first?.gateway, gw)
+        XCTAssertEqual(appRoutes().first?.source, source(iinaID))
+        XCTAssertNotNil(engine.ledger.seen[iinaID.uuidString]?["151.101.1.1"])
+        XCTAssertTrue(rm.pendingAppKernelAdds.isEmpty, "tracked, so no longer pending")
+        XCTAssertFalse(rm.pendingKernelAdds.contains("151.101.1.1"), "never in the unguarded sweep set (L1)")
+        XCTAssertEqual(engine.status.addresses, 1)
+        XCTAssertEqual(engine.status.runningApps, 1)
+        XCTAssertEqual(engine.status.viaVPN, 1, "the connection that taught it went through the tunnel")
+        XCTAssertEqual(engine.routedCount(ruleID: iinaID.uuidString), 1)
+        XCTAssertEqual(engine.entries().map(\.address), ["151.101.1.1"])
+
+        // Seen again: no second add.
+        await engine.tickForTests()
+        XCTAssertEqual(helper.adds.count, 1)
+    }
+
+    func testClosedListenersTimeWaitIPv6AndNoAddressAreNeverRouted() async {
+        await activate()
+        connections = [conn("151.101.1.2", state: 6),   // FIN_WAIT_1: in use, never learned
+                       .init(pid: 100, proto: .tcp(state: 4), remote: nil, ipv6: true, unaddressed: false, direct: false),
+                       .init(pid: 100, proto: .tcp(state: 4), remote: nil, ipv6: false, unaddressed: true, direct: false)]
+        await engine.tickForTests()
+        XCTAssertTrue(helper.adds.isEmpty)
+        XCTAssertEqual(engine.status.ipv6, 1)
+        XCTAssertEqual(engine.status.unaddressed, 1)
+    }
+
+    func testEveryGuardRefusalKeepsTheAddressInTheVPN() async {
+        var c = rm.config
+        c.inverseDomains = [DomainEntry(domain: "52.0.0.0/8", isCIDR: true)]
+        rm.config = c
+        rm.activeRoutes = [RouteManager.ActiveRoute(destination: "34.1.1.1", gateway: "10.8.0.1", source: "corp.example", timestamp: clock)]
+        await activate()
+        connections = [
+            conn("10.1.2.3"),        // private
+            conn("198.18.0.5"),      // a proxy's fake address
+            conn("185.10.10.10"),    // the VPN server
+            conn("9.9.9.9"),         // a DNS server in scutil --dns
+            conn("1.1.1.1"),         // Fallback DNS
+            conn("52.4.4.4"),        // inside a VPN Only range
+            conn("34.1.1.1"),        // routed into the tunnel by a user route
+        ]
+        await engine.tickForTests()
+        XCTAssertTrue(helper.adds.isEmpty, "nothing reached the helper")
+        XCTAssertTrue(appRoutes().isEmpty)
+        let refused = engine.status.refused ?? [:]
+        XCTAssertEqual(refused["notPublic"], 2)
+        XCTAssertEqual(refused["excludedHost"], 4, "VPN server, scutil DNS, fallback DNS, a plain address routed into a tunnel (L4)")
+        XCTAssertEqual(refused["insideExcludedRange"], 1)
+    }
+
+    func testTheGuardTakesCustomRulesThatAreNotDirect() {
+        var c = Config()
+        c.schemaVersion = 2
+        c.routingMode = .custom
+        let vpn = Route(name: "VPN", egress: .vpnDefault)
+        let direct = Route(name: "Direct", egress: .direct)
+        c.routes = [vpn, direct]
+        c.rules = [Rule(matchType: .ip, pattern: "44.2.2.2", routeId: vpn.id, order: 0),
+                   Rule(matchType: .cidr, pattern: "45.0.0.0/16", routeId: vpn.id, order: 1),
+                   Rule(matchType: .ip, pattern: "46.6.6.6", routeId: direct.id, order: 2)]
+        let g = AppRoutesGuard.safetyGuard(config: c, localGateway: gw, vpnGateway: "iface:utun4", detectedDNS: "192.168.1.1",
+                                           resolvers: [], activeRoutes: [])
+        XCTAssertEqual(g.refusal(for: "44.2.2.2"), .excludedHost, "a plain address rule goes to the hosts (L4)")
+        XCTAssertEqual(g.refusal(for: "45.0.9.9"), .insideExcludedRange)
+        XCTAssertNil(g.refusal(for: "46.6.6.6"), "a Direct rule's address is not excluded")
+        XCTAssertNil(g.refusal(for: "8.8.4.4"))
+    }
+
+    func testAnAddressRoutedForAnythingElseIsLeftAlone() async {
+        rm.activeRoutes = [RouteManager.ActiveRoute(destination: "151.101.1.1", gateway: gw, source: "example.com", timestamp: clock)]
+        rm.pendingKernelAdds = ["151.101.1.9"]
+        await activate()
+        connections = [conn("151.101.1.1"), conn("151.101.1.9")]
+        await engine.tickForTests()
+        XCTAssertTrue(helper.adds.isEmpty)
+        XCTAssertTrue(appRoutes().isEmpty)
+        XCTAssertEqual(engine.status.refused?["alreadyRouted"], 2)
+    }
+
+    func testTheLimiterAndTheCapBoundWhatIsLearned() async {
+        await activate()
+        // 120 new addresses a minute per rule.
+        connections = (0..<200).map { conn("151.\(100 + $0 / 250).\($0 % 250).1") }
+        for _ in 0..<5 { await engine.tickForTests() }
+        XCTAssertEqual(appRoutes().count, WildcardLearnLimiter.maxNewPerMinute)
+        XCTAssertGreaterThan(engine.status.refused?["limit"] ?? 0, 0)
+        XCTAssertTrue(helper.adds.allSatisfy { $0.count <= AppRoutesEngine.maxPerCall })
+
+        // The engine-wide cap.
+        connections = (0..<1200).map { conn("152.\($0 / 250).\($0 % 250).1") }
+        for _ in 0..<60 {
+            clock = clock.addingTimeInterval(61)
+            peers = Set(connections.compactMap(\.remote))
+            await engine.tickForTests()
+        }
+        XCTAssertEqual(Set(appRoutes().map(\.destination)).count, AppRoutesEngine.maxRoutes)
+    }
+
+    // MARK: - Matching
+
+    func testAVPNRuleBeforeTheDirectRuleRoutesNothing() async {
+        var c = Config()
+        c.schemaVersion = 2
+        c.routingMode = .custom
+        c.flowEngine = rm.config.flowEngine
+        let vpn = Route(name: "VPN", egress: .vpnDefault)
+        let direct = Route(name: "Direct", egress: .direct)
+        c.routes = [vpn, direct]
+        c.rules = [Rule(matchType: .process, pattern: "com.colliderli", routeId: vpn.id, order: 0),
+                   Rule(matchType: .process, pattern: "com.colliderli.iina", routeId: direct.id, order: 1)]
+        rm.config = c
+        await activate()
+        XCTAssertEqual(engine.state, .active)
+        XCTAssertTrue(engine.matched.isEmpty, "the first match is the VPN rule")
+        connections = [conn("151.101.1.1")]
+        await engine.tickForTests()
+        XCTAssertTrue(helper.adds.isEmpty)
+    }
+
+    func testDeclinedProcessesAreNeverMatched() {
+        let policy = FlowPolicyCompiler.compile(.init(mode: .bypass, bypassApps: [
+            .init(id: "a", pattern: "com.example.App"), .init(id: "b", pattern: "com.apple.mDNSResponder"),
+            .init(id: "c", pattern: "com.geiserx.vpn-bypass"), .init(id: "d", pattern: "curl"),
+        ], tunnelOwnerTeams: ["LIVETEAM01"]), generation: 0)
+        typealias Id = AppProcessIdentities.Identity
+        XCTAssertEqual(AppRoutesEngine.match(Id(signingID: "com.example.App", team: "AAAAAAAAAA"), path: "/x/App", policy: policy), "a")
+        XCTAssertNil(AppRoutesEngine.match(Id(signingID: "com.example.App", team: "NXELXU5YLW"), path: "/x/App", policy: policy),
+                     "a protected team (Proxifier)")
+        XCTAssertNil(AppRoutesEngine.match(Id(signingID: "com.example.App", team: "LIVETEAM01"), path: "/x/App", policy: policy),
+                     "a live tunnel owner's team")
+        XCTAssertNil(AppRoutesEngine.match(Id(signingID: "com.apple.mDNSResponder", team: nil), path: "/usr/sbin/mDNSResponder", policy: policy))
+        XCTAssertNil(AppRoutesEngine.match(Id(signingID: "com.geiserx.vpn-bypass", team: nil), path: "/x/VPN Bypass", policy: policy))
+        XCTAssertNil(AppRoutesEngine.match(.unreadableIdentity, path: "/x/App", policy: policy), "an unreadable signature (L9)")
+        XCTAssertEqual(AppRoutesEngine.match(Id(signingID: nil, team: nil), path: "/usr/bin/curl", policy: policy), "d",
+                       "an unsigned binary by its executable name")
+    }
+
+    func testAnotherUsersProcessIsUnreadableAndItsSocketsAreNeverRead() async {
+        processes = [.init(pid: 200, start: 1, uid: 0, path: iinaPath)]
+        var askedFor: [[pid_t]] = []
+        engine.sockets = { pids, _ in askedFor.append(pids); return ([], []) }
+        await activate()
+        await engine.tickForTests()
+        XCTAssertTrue(askedFor.isEmpty)
+        XCTAssertEqual(engine.status.unreadable, 1)
+        XCTAssertEqual(engine.status.rules?.first { $0.ruleId == iinaID.uuidString }?.unreadable, true)
+    }
+
+    // MARK: - Expiry
+
+    private func learnOne(_ ip: String = "151.101.1.1") async {
+        await activate()
+        connections = [conn(ip)]
+        await engine.tickForTests()
+        XCTAssertEqual(appRoutes().count, 1)
+        connections = []
+    }
+
+    func testAnIdleRouteWithNoOpenConnectionGoesAfterTenMinutes() async {
+        await learnOne()
+        clock = clock.addingTimeInterval(AppRoutesEngine.idleTTL - 1)
+        await engine.maintenanceForTests()
+        XCTAssertEqual(appRoutes().count, 1)
+        clock = clock.addingTimeInterval(2)
+        await engine.maintenanceForTests()
+        XCTAssertTrue(appRoutes().isEmpty)
+        XCTAssertEqual(helper.removedIPs, ["151.101.1.1"])
+        XCTAssertNil(helper.ours["151.101.1.1"])
+        XCTAssertNil(engine.ledger.seen[iinaID.uuidString]?["151.101.1.1"])
+    }
+
+    func testAnOpenConnectionKeepsItUntilTheUnownedCap() async {
+        await learnOne()
+        peers = ["151.101.1.1"]
+        clock = clock.addingTimeInterval(AppRoutesEngine.idleTTL + 60)
+        await engine.maintenanceForTests()
+        XCTAssertEqual(appRoutes().count, 1, "someone is still connected")
+        clock = clock.addingTimeInterval(AppRoutesEngine.unownedCap)
+        await engine.maintenanceForTests()
+        XCTAssertTrue(appRoutes().isEmpty, "no listed app used it for an hour")
+    }
+
+    func testWithoutTheConnectionListOnlyTheCapExpires() async {
+        await learnOne()
+        peers = nil
+        clock = clock.addingTimeInterval(AppRoutesEngine.idleTTL + 60)
+        await engine.maintenanceForTests()
+        XCTAssertEqual(appRoutes().count, 1)
+        clock = clock.addingTimeInterval(AppRoutesEngine.unownedCap)
+        await engine.maintenanceForTests()
+        XCTAssertTrue(appRoutes().isEmpty)
+    }
+
+    func testUseByTheListedAppKeepsItAlive() async {
+        await learnOne()
+        connections = [conn("151.101.1.1", state: 7)]   // still in use, not learning
+        for _ in 0..<8 {
+            clock = clock.addingTimeInterval(500)
+            await engine.tickForTests()
+            await engine.maintenanceForTests()
+        }
+        XCTAssertEqual(appRoutes().count, 1)
+    }
+
+    func testARouteThatLeftTheKernelIsForgottenWithoutADelete() async {
+        await learnOne()
+        helper.ours = [:]
+        await engine.maintenanceForTests()
+        XCTAssertTrue(appRoutes().isEmpty)
+        XCTAssertTrue(helper.removes.isEmpty)
+    }
+
+    // MARK: - Direct path
+
+    func testAFailedDirectPathRemovesTheRouteAndBacksOff() async {
+        await learnOne()
+        connections = [conn("151.101.1.1", state: 2, direct: true)]
+        for _ in 0..<3 {
+            clock = clock.addingTimeInterval(5)
+            await engine.tickForTests()
+        }
+        XCTAssertEqual(appRoutes().count, 1, "the window has not passed")
+        clock = clock.addingTimeInterval(10)
+        await engine.tickForTests()
+        XCTAssertTrue(appRoutes().isEmpty)
+        XCTAssertEqual(engine.status.directFailed, 1)
+        // Seen again within the backoff: refused, nothing added.
+        helper.adds = []
+        connections = [conn("151.101.1.1")]
+        await engine.tickForTests()
+        XCTAssertTrue(helper.adds.isEmpty)
+        XCTAssertEqual(engine.status.refused?["backoff"], 1)
+    }
+
+    func testAWorkingDirectPathKeepsTheRoute() async {
+        await learnOne()
+        connections = [conn("151.101.1.1", state: 2, direct: true), conn("151.101.1.1", state: 4, direct: true)]
+        for _ in 0..<5 {
+            clock = clock.addingTimeInterval(5)
+            await engine.tickForTests()
+        }
+        XCTAssertEqual(appRoutes().count, 1)
+    }
+
+    // MARK: - Teardown
+
+    private func assertTornDown(_ expected: AppRoutesState, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(engine.state, expected, file: file, line: line)
+        XCTAssertTrue(appRoutes().isEmpty, file: file, line: line)
+        XCTAssertNil(helper.ours["151.101.1.1"], "the kernel route went", file: file, line: line)
+        XCTAssertTrue(engine.matched.isEmpty, file: file, line: line)
+    }
+
+    func testVPNDownTearsDown() async {
+        await learnOne()
+        rm.isVPNConnected = false
+        await engine.syncForTests()
+        assertTornDown(.waitingForVPN)
+    }
+
+    func testAGatewayChangeTearsDownThroughTheOldGateway() async {
+        await learnOne()
+        rm.localGateway = "192.168.1.1"
+        await engine.syncForTests()
+        XCTAssertEqual(engine.state, .active)
+        XCTAssertTrue(appRoutes().isEmpty)
+        XCTAssertEqual(helper.removes.first?.gateway, gw)
+        XCTAssertNil(helper.ours["151.101.1.1"])
+    }
+
+    func testAKillSwitchTearsDown() async {
+        await learnOne()
+        rm.vpnKillSwitch = VPNKillSwitch(name: "Proton", includeAllNetworks: true, enforceRoutes: false, excludeLocalNetworks: false)
+        await engine.syncForTests()
+        assertTornDown(.paused(.killSwitch))
+    }
+
+    func testVPNOnlyTearsDown() async {
+        await learnOne()
+        rm.config.routingMode = .vpnOnly
+        await engine.syncForTests()
+        assertTornDown(.paused(.vpnOnly))
+    }
+
+    func testTheSwitchOffTearsDownAndClearsTheLedger() async {
+        await learnOne()
+        rm.config.flowEngine = rm.config.flowEngine.switched(false)
+        await engine.syncForTests()
+        assertTornDown(.off)
+        XCTAssertTrue(engine.ledger.seen.isEmpty)
+    }
+
+    func testAMethodChangeTearsDown() async {
+        await learnOne()
+        rm.config.flowEngine = rm.config.flowEngine.with(method: .systemExtension)
+        await engine.syncForTests()
+        assertTornDown(.off)
+    }
+
+    func testNoNetworkTearsDown() async {
+        await learnOne()
+        rm.localGateway = nil
+        await engine.syncForTests()
+        assertTornDown(.noNetwork)
+    }
+
+    func testAFailedRemovalKeepsTheEntry() async {
+        await learnOne()
+        helper.answerRemoves = false
+        rm.isVPNConnected = false
+        await engine.syncForTests()
+        XCTAssertEqual(appRoutes().count, 1, "still in the kernel, so still tracked")
+        helper.answerRemoves = true
+        await engine.syncForTests()
+        XCTAssertTrue(appRoutes().isEmpty)
+    }
+
+    func testARuleTurnedOffLosesItsRoutesAndASharedAddressStaysInTheKernel() async {
+        processes = [.init(pid: 100, start: 1, uid: me, path: iinaPath), .init(pid: 101, start: 1, uid: me, path: vlcPath)]
+        await activate()
+        connections = [conn("151.101.1.1", pid: 100)]
+        await engine.tickForTests()
+        connections = [conn("151.101.1.1", pid: 101)]
+        await engine.tickForTests()
+        XCTAssertEqual(Set(appRoutes().map(\.source)), [source(iinaID), source(vlcID)])
+        XCTAssertEqual(helper.adds.count, 1, "the second rule shares the route in the books only")
+
+        rm.config.bypassApps[1].enabled = false
+        await engine.syncForTests()
+        XCTAssertEqual(appRoutes().map(\.source), [source(iinaID)])
+        XCTAssertTrue(helper.removes.isEmpty, "IINA still holds the address")
+        XCTAssertEqual(helper.ours["151.101.1.1"], gw)
+
+        rm.config.bypassApps[0].enabled = false
+        await engine.syncForTests()
+        XCTAssertEqual(engine.state, .noApps(.allOff))
+        XCTAssertTrue(appRoutes().isEmpty)
+        XCTAssertNil(helper.ours["151.101.1.1"])
+    }
+
+    func testAListedRouteAtTheSameAddressKeepsTheKernelRoute() async {
+        await learnOne()
+        rm.activeRoutes.append(RouteManager.ActiveRoute(destination: "151.101.1.1", gateway: gw, source: "cdn.example", timestamp: clock))
+        rm.isVPNConnected = false
+        await engine.syncForTests()
+        XCTAssertTrue(appRoutes().isEmpty)
+        XCTAssertTrue(helper.removes.isEmpty)
+        XCTAssertEqual(rm.activeRoutes.map(\.source), ["cdn.example"])
+    }
+
+    func testAnAddressTheNewGuardRefusesGoesNow() async {
+        await learnOne("34.1.1.1")
+        rm.activeRoutes.append(RouteManager.ActiveRoute(destination: "34.0.0.0/8", gateway: "10.8.0.1", source: "corp", timestamp: clock))
+        await engine.syncForTests()
+        XCTAssertFalse(appRoutes().contains { $0.destination == "34.1.1.1" })
+        XCTAssertNil(helper.ours["34.1.1.1"])
+    }
+
+    // MARK: - Races (L1, L2)
+
+    func testATeardownDuringTheAddRemovesWhatItInstalled() async {
+        await activate()
+        connections = [conn("151.101.1.1")]
+        var pendingDuringAdd: [String: String] = [:]
+        var unguardedDuringAdd: Set<String> = []
+        helper.duringAdd = { [unowned self] in
+            pendingDuringAdd = self.rm.pendingAppKernelAdds
+            unguardedDuringAdd = self.rm.pendingKernelAdds
+            self.rm.isVPNConnected = false
+            await self.engine.syncForTests()
+        }
+        await engine.tickForTests()
+        XCTAssertEqual(pendingDuringAdd, ["151.101.1.1": gw])
+        XCTAssertFalse(unguardedDuringAdd.contains("151.101.1.1"), "never in the set the unguarded delete sweeps")
+        XCTAssertEqual(engine.state, .waitingForVPN)
+        XCTAssertTrue(appRoutes().isEmpty)
+        XCTAssertNil(helper.ours["151.101.1.1"], "the stray went through the guarded delete")
+        // The teardown's pending sweep and the stale answer's stray removal: both guarded deletes.
+        XCTAssertEqual(Set(helper.removedIPs), ["151.101.1.1"])
+        XCTAssertTrue(rm.pendingAppKernelAdds.isEmpty)
+    }
+
+    func testRemoveAllRoutesDuringTheAddRemovesWhatItInstalled() async {
+        await activate()
+        connections = [conn("151.101.1.1")]
+        helper.duringAdd = { [unowned self] in await self.engine.routesCleared() }
+        await engine.tickForTests()
+        XCTAssertTrue(appRoutes().isEmpty)
+        XCTAssertNil(helper.ours["151.101.1.1"])
+        await engine.syncForTests()
+        XCTAssertEqual(engine.state, .waitingForRoutes)
+    }
+
+    func testAnAddWithNoAnswerIsTakenOutAgain() async {
+        await activate()
+        connections = [conn("151.101.1.1")]
+        helper.answerAdds = false
+        await engine.tickForTests()
+        XCTAssertTrue(appRoutes().isEmpty)
+        XCTAssertNil(helper.ours["151.101.1.1"])
+        XCTAssertTrue(rm.pendingAppKernelAdds.isEmpty)
+    }
+
+    func testAnAddWithNoAnswerAndNoRemovalStaysPendingForTheGuardedSweep() async {
+        await activate()
+        connections = [conn("151.101.1.1")]
+        helper.answerAdds = false
+        helper.answerRemoves = false
+        await engine.tickForTests()
+        XCTAssertEqual(rm.pendingAppKernelAdds, ["151.101.1.1": gw])
+        XCTAssertFalse(rm.pendingKernelAdds.contains("151.101.1.1"))
+    }
+
+    func testABusyRouteOperationSkipsTheTick() async {
+        await activate()
+        connections = [conn("151.101.1.1")]
+        XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
+        await engine.tickForTests()
+        rm.releaseRouteOperationForTests()
+        XCTAssertTrue(helper.adds.isEmpty)
+        await engine.tickForTests()
+        XCTAssertEqual(helper.adds.count, 1)
+    }
+
+    func testTheHelperRefusingAnotherProgramsRouteLeavesIt() async {
+        helper.others["151.101.1.1"] = "192.168.1.254"
+        await activate()
+        connections = [conn("151.101.1.1")]
+        await engine.tickForTests()
+        XCTAssertTrue(appRoutes().isEmpty)
+        XCTAssertEqual(helper.others["151.101.1.1"], "192.168.1.254")
+        XCTAssertEqual(engine.status.refused?["routedOtherwise"], 1)
+    }
+
+    // MARK: - Suspension, helper, states
+
+    func testAfterRemoveAllRoutesItWaitsForTheNextApply() async {
+        await learnOne()
+        await engine.routesCleared()
+        await engine.syncForTests()
+        XCTAssertEqual(engine.state, .waitingForRoutes)
+        engine.routesApplied()
+        await engine.syncForTests()
+        XCTAssertEqual(engine.state, .active)
+    }
+
+    func testBeforeTheFirstApplyItWaitsForRoutes() async {
+        await engine.syncForTests()
+        XCTAssertEqual(engine.state, .waitingForRoutes)
+    }
+
+    func testAnOlderHelperWaitsAndNeverAdds() async {
+        helper.supportsAppRoutes = false
+        await activate()
+        XCTAssertEqual(engine.state, .waitingForHelper)
+        connections = [conn("151.101.1.1")]
+        await engine.tickForTests()
+        XCTAssertTrue(helper.adds.isEmpty)
+        helper.supportsAppRoutes = true
+        helper.isReadyForAppRoutes = false
+        await engine.syncForTests()
+        XCTAssertEqual(engine.state, .waitingForHelper)
+    }
+
+    func testTheStateOrder() async {
+        engine.routesApplied()
+        rm.config.flowEngine = rm.config.flowEngine.switched(false)
+        await engine.syncForTests()
+        XCTAssertEqual(engine.state, .off)
+        rm.config.flowEngine = rm.config.flowEngine.switched(true)
+
+        helper.isReadyForAppRoutes = false
+        rm.isVPNConnected = false
+        await engine.syncForTests()
+        XCTAssertEqual(engine.state, .waitingForHelper, "the helper comes before everything else")
+        helper.isReadyForAppRoutes = true
+
+        rm.setPauseStateForTests(PauseState(length: .minutes(15), since: clock, mode: .bypass))
+        rm.vpnKillSwitch = VPNKillSwitch(name: nil, includeAllNetworks: true, enforceRoutes: false, excludeLocalNetworks: false)
+        await engine.syncForTests()
+        XCTAssertEqual(engine.state, .paused(.pause), "Pause before the kill switch")
+        rm.setPauseStateForTests(nil)
+        await engine.syncForTests()
+        XCTAssertEqual(engine.state, .paused(.killSwitch))
+        rm.vpnKillSwitch = nil
+
+        await engine.syncForTests()
+        XCTAssertEqual(engine.state, .waitingForVPN)
+        rm.isVPNConnected = true
+        rm.localGateway = nil
+        await engine.syncForTests()
+        XCTAssertEqual(engine.state, .noNetwork)
+        rm.localGateway = gw
+
+        rm.config.bypassApps = []
+        await engine.syncForTests()
+        XCTAssertEqual(engine.state, .noApps(.emptyList))
+    }
+
+    func testCustomWithNoDirectRuleIsNoApps() async {
+        var c = Config()
+        c.schemaVersion = 2
+        c.routingMode = .custom
+        c.flowEngine = rm.config.flowEngine
+        let vpn = Route(name: "VPN", egress: .vpnDefault)
+        c.routes = [vpn]
+        c.rules = [Rule(matchType: .process, pattern: "com.colliderli.iina", routeId: vpn.id, order: 0)]
+        rm.config = c
+        engine.routesApplied()
+        await engine.syncForTests()
+        XCTAssertEqual(engine.state, .noApps(.noDirectRule))
+    }
+
+    func testServingStates() {
+        XCTAssertEqual(AppRoutesState.off.servingState, .off)
+        XCTAssertEqual(AppRoutesState.waitingForHelper.servingState, .starting)
+        XCTAssertEqual(AppRoutesState.noNetwork.servingState, .starting)
+        XCTAssertEqual(AppRoutesState.waitingForRoutes.servingState, .starting)
+        XCTAssertEqual(AppRoutesState.waitingForVPN.servingState, .active)
+        XCTAssertEqual(AppRoutesState.noApps(.allOff).servingState, .active)
+        XCTAssertEqual(AppRoutesState.active.servingState, .active)
+        XCTAssertEqual(AppRoutesState.paused(.killSwitch).servingState, .paused(.killSwitch))
+    }
+
+    // MARK: - Ledger: launch adoption and cleanup
+
+    private func seedLedger(_ entries: [(rule: String, ip: String, seen: Date)]) throws {
+        var ledger = WildcardLedger()
+        for e in entries { ledger.record(e.ip, suffix: e.rule, at: e.seen) }
+        try ledger.save(to: ledgerURL)
+        engine = makeEngine()
+    }
+
+    func testTheLastRunsRouteThroughTheCurrentGatewayIsAdopted() async throws {
+        helper.ours = ["151.101.1.1": gw, "151.101.1.2": "192.168.1.1"]
+        try seedLedger([(iinaID.uuidString, "151.101.1.1", clock), (iinaID.uuidString, "151.101.1.2", clock)])
+        await activate()
+        XCTAssertEqual(appRoutes().map(\.destination), ["151.101.1.1"])
+        // The other gateway's is cleaned up by the guarded delete through its own gateway.
+        for _ in 0..<20 where helper.ours["151.101.1.2"] != nil { await Task.yield() }
+        XCTAssertNil(helper.ours["151.101.1.2"])
+        XCTAssertEqual(helper.removes.first?.gateway, "192.168.1.1")
+        XCTAssertTrue(engine.launchLedgerHandled)
+    }
+
+    func testTheLastRunsRoutesAreCleanedUpWhenRoutesIsOff() async throws {
+        helper.ours = ["151.101.1.1": gw]
+        try seedLedger([(iinaID.uuidString, "151.101.1.1", clock)])
+        rm.config.flowEngine = rm.config.flowEngine.switched(false)
+        engine.routesApplied()
+        await engine.syncForTests()
+        for _ in 0..<20 where helper.ours["151.101.1.1"] != nil { await Task.yield() }
+        XCTAssertNil(helper.ours["151.101.1.1"])
+        XCTAssertTrue(engine.ledger.seen.isEmpty)
+    }
+
+    func testCleanupLeavesAnAddressAListedRouteHolds() async throws {
+        helper.ours = ["151.101.1.1": "192.168.1.1"]
+        rm.activeRoutes = [RouteManager.ActiveRoute(destination: "151.101.1.1", gateway: gw, source: "cdn.example", timestamp: clock)]
+        try seedLedger([(iinaID.uuidString, "151.101.1.1", clock)])
+        await activate()
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertTrue(helper.removes.isEmpty)
+    }
+
+    func testTooOldOrUnknownRulesAreNotAdopted() async throws {
+        helper.ours = ["151.101.1.1": gw, "151.101.1.3": gw]
+        try seedLedger([(iinaID.uuidString, "151.101.1.1", clock.addingTimeInterval(-AppRoutesEngine.unownedCap - 10)),
+                        (UUID().uuidString, "151.101.1.3", clock)])
+        await activate()
+        XCTAssertTrue(appRoutes().isEmpty)
+        for _ in 0..<20 where !helper.ours.isEmpty { await Task.yield() }
+        XCTAssertTrue(helper.ours.isEmpty)
+    }
+
+    func testTheStartupSweepKeepsOnlyWantedRecentLedgerAddresses() throws {
+        try seedLedger([(iinaID.uuidString, "151.101.1.1", clock),
+                        (iinaID.uuidString, "151.101.1.2", clock.addingTimeInterval(-AppRoutesEngine.unownedCap - 10)),
+                        (UUID().uuidString, "151.101.1.3", clock)])
+        XCTAssertEqual(engine.ledgerDestinations(config: rm.config), ["151.101.1.1"])
+        var off = rm.config
+        off.flowEngine = off.flowEngine.switched(false)
+        XCTAssertEqual(engine.ledgerDestinations(config: off), [])
+    }
+
+    func testTheLedgerIsSavedOwnerOnly() async throws {
+        await learnOne()
+        engine.saveLedgerForTests()
+        let mode = try FileManager.default.attributesOfItem(atPath: ledgerURL.path)[.posixPermissions] as? Int
+        XCTAssertEqual(mode, 0o600)
+        XCTAssertNotNil(WildcardLedger.load(from: ledgerURL).seen[iinaID.uuidString]?["151.101.1.1"])
+    }
+
+    // MARK: - Fix round: pending adds, launch cleanup, re-checks, retries
+
+    func testATeardownSweepsAnAddWhoseAnswerAndRemovalBothFailed() async {
+        await activate()
+        connections = [conn("151.101.1.1")]
+        helper.answerAdds = false
+        helper.answerRemoves = false
+        await engine.tickForTests()
+        XCTAssertEqual(rm.pendingAppKernelAdds, ["151.101.1.1": gw])
+        rm.isVPNConnected = false
+        await engine.syncForTests()
+        XCTAssertEqual(rm.pendingAppKernelAdds, ["151.101.1.1": gw], "still unanswered: kept for the next try")
+        XCTAssertTrue(engine.retryScheduled)
+        helper.answerRemoves = true
+        await engine.syncForTests()
+        XCTAssertTrue(rm.pendingAppKernelAdds.isEmpty)
+        XCTAssertNil(helper.ours["151.101.1.1"], "taken out on the switch-off path, not only by Remove All Routes")
+    }
+
+    func testMaintenanceSweepsAStalePendingAddSoTheAddressIsLearnedAgain() async {
+        await activate()
+        connections = [conn("151.101.1.1")]
+        helper.answerAdds = false
+        helper.answerRemoves = false
+        await engine.tickForTests()
+        helper.answerAdds = true
+        helper.answerRemoves = true
+        helper.adds = []
+        await engine.tickForTests()
+        XCTAssertTrue(helper.adds.isEmpty, "pending: refused as already routed")
+        await engine.maintenanceForTests()
+        XCTAssertTrue(rm.pendingAppKernelAdds.isEmpty)
+        clock = clock.addingTimeInterval(60)
+        await engine.tickForTests()
+        XCTAssertEqual(helper.adds, [["151.101.1.1"]], "learned again after the sweep")
+    }
+
+    func testThePendingSweepKeepsAnAddressWhoseDeleteFailed() async {
+        await activate()
+        connections = [conn("151.101.1.1")]
+        helper.answerAdds = false
+        helper.answerRemoves = false
+        await engine.tickForTests()
+        helper.answerRemoves = true
+        helper.stuck = ["151.101.1.1"]
+        rm.isVPNConnected = false
+        await engine.syncForTests()
+        XCTAssertEqual(rm.pendingAppKernelAdds, ["151.101.1.1": gw], "kept and still ours: tracking is not lost")
+        helper.stuck = []
+        await engine.syncForTests()
+        XCTAssertTrue(rm.pendingAppKernelAdds.isEmpty)
+    }
+
+    func testLaunchCleanupWaitsForTheHelperAndKeepsTheLedgerUntilTheRouteIsGone() async throws {
+        helper.ours = ["151.101.1.1": gw]
+        try seedLedger([(iinaID.uuidString, "151.101.1.1", clock)])
+        rm.config.flowEngine = rm.config.flowEngine.switched(false)
+        helper.isReadyForAppRoutes = false
+        engine.routesApplied()
+        await engine.syncForTests()
+        XCTAssertEqual(engine.state, .off)
+        XCTAssertTrue(helper.removes.isEmpty, "no removal without a ready helper")
+        XCTAssertFalse(engine.launchLedgerHandled)
+        XCTAssertNotNil(WildcardLedger.load(from: ledgerURL).seen[iinaID.uuidString]?["151.101.1.1"], "the file keeps it")
+
+        helper.isReadyForAppRoutes = true
+        helper.answerRemoves = false
+        await engine.syncForTests()
+        XCTAssertEqual(helper.removes.count, 1)
+        XCTAssertFalse(engine.launchLedgerHandled)
+        XCTAssertTrue(engine.retryScheduled)
+        XCTAssertNotNil(engine.ledger.seen[iinaID.uuidString]?["151.101.1.1"], "no answer: kept for the retry")
+
+        helper.answerRemoves = true
+        helper.stuck = ["151.101.1.1"]
+        await engine.syncForTests()
+        XCTAssertFalse(engine.launchLedgerHandled, "kept and still ours")
+        XCTAssertNotNil(engine.ledger.seen[iinaID.uuidString]?["151.101.1.1"])
+
+        helper.stuck = []
+        await engine.syncForTests()
+        XCTAssertTrue(engine.launchLedgerHandled)
+        XCTAssertNil(helper.ours["151.101.1.1"])
+        XCTAssertTrue(engine.ledger.seen.isEmpty)
+        XCTAssertTrue(WildcardLedger.load(from: ledgerURL).seen.isEmpty)
+    }
+
+    func testRoutesTurnedOffDuringThePolicyReadStandsOff() async {
+        await learnOne()
+        engine.policyInput = { [unowned self] in
+            self.rm.config.flowEngine = self.rm.config.flowEngine.switched(false)
+            return FlowPolicyCompiler.Input(config: self.rm.config, paused: false, killSwitchActive: false,
+                                            physicalInterface: "en0", tunnelOwnerTeams: [])
+        }
+        await engine.syncForTests()
+        assertTornDown(.off)
+    }
+
+    func testAKillSwitchDuringThePassNeverGoesActive() async {
+        engine.routesApplied()
+        var once = true
+        engine.resolvers = { [unowned self] in
+            if once {
+                once = false
+                self.rm.vpnKillSwitch = VPNKillSwitch(name: nil, includeAllNetworks: true, enforceRoutes: false, excludeLocalNetworks: false)
+            }
+            return self.scutil
+        }
+        await engine.syncForTests()
+        for _ in 0..<50 where engine.state != .paused(.killSwitch) { await Task.yield() }
+        XCTAssertEqual(engine.state, .paused(.killSwitch))
+        XCTAssertNotEqual(engine.state, .active)
+    }
+
+    func testRoutesTurnedOffDuringThePassNeverGoesActive() async {
+        engine.routesApplied()
+        var once = true
+        engine.resolvers = { [unowned self] in
+            if once {
+                once = false
+                self.rm.config.flowEngine = self.rm.config.flowEngine.switched(false)
+            }
+            return self.scutil
+        }
+        await engine.syncForTests()
+        for _ in 0..<50 where engine.state != .off { await Task.yield() }
+        XCTAssertEqual(engine.state, .off)
+    }
+
+    func testAPendingReconnectApplyWaitsForRoutes() async {
+        await learnOne()
+        reconnecting = true
+        await engine.syncForTests()
+        assertTornDown(.waitingForRoutes)
+        reconnecting = false
+        await engine.syncForTests()
+        XCTAssertEqual(engine.state, .active)
+    }
+
+    func testADroppedRuleWhoseRemovalFailsKeepsItsLedgerEntryAndRetries() async {
+        await learnOne()
+        helper.answerRemoves = false
+        rm.config.bypassApps[0].enabled = false
+        rm.config.bypassApps[1].enabled = true
+        await engine.syncForTests()
+        XCTAssertEqual(appRoutes().map(\.destination), ["151.101.1.1"], "still in the kernel, still tracked")
+        XCTAssertNotNil(engine.ledger.seen[iinaID.uuidString]?["151.101.1.1"], "the ledger keeps it for a crash")
+        XCTAssertTrue(engine.retryScheduled)
+        helper.answerRemoves = true
+        await engine.syncForTests()
+        XCTAssertTrue(appRoutes().isEmpty)
+        XCTAssertNil(engine.ledger.seen[iinaID.uuidString]?["151.101.1.1"])
+    }
+
+    func testARefusedRouteWhoseRemovalFailsRetries() async {
+        await learnOne("34.1.1.1")
+        helper.answerRemoves = false
+        rm.activeRoutes.append(RouteManager.ActiveRoute(destination: "34.0.0.0/8", gateway: "10.8.0.1", source: "corp", timestamp: clock))
+        await engine.syncForTests()
+        XCTAssertTrue(appRoutes().contains { $0.destination == "34.1.1.1" })
+        XCTAssertTrue(engine.retryScheduled)
+        helper.answerRemoves = true
+        await engine.syncForTests()
+        XCTAssertFalse(appRoutes().contains { $0.destination == "34.1.1.1" })
+    }
+
+    func testAFailedDirectPathWhoseRemovalFailsIsRemovedOnTheRetry() async {
+        await learnOne()
+        helper.answerRemoves = false
+        connections = [conn("151.101.1.1", state: 2, direct: true)]
+        for _ in 0..<5 {
+            clock = clock.addingTimeInterval(5)
+            await engine.tickForTests()
+        }
+        XCTAssertEqual(appRoutes().count, 1)
+        XCTAssertTrue(engine.retryScheduled)
+        helper.answerRemoves = true
+        connections = []
+        await engine.syncForTests()
+        XCTAssertTrue(appRoutes().isEmpty, "the backed-off route goes on the retry's pass")
+        XCTAssertNil(helper.ours["151.101.1.1"])
+    }
+
+    func testMaintenanceRunsNoNetstatWithNothingHeld() async {
+        await activate()
+        await engine.maintenanceForTests()
+        XCTAssertEqual(netstatRuns, 0)
+        connections = [conn("151.101.1.1")]
+        await engine.tickForTests()
+        await engine.maintenanceForTests()
+        XCTAssertEqual(netstatRuns, 1)
+    }
+}

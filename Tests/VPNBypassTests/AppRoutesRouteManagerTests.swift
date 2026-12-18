@@ -1,0 +1,186 @@
+// AppRoutesRouteManagerTests.swift
+// RouteManager's apply paths leave the Routes method's `app:<uuid>` routes alone, as they leave
+// learned wildcard routes alone, and its per-app writes stay on the guarded helper calls
+// (issue #297, design C.6 and L1).
+
+import XCTest
+@testable import VPNBypassCore
+
+@MainActor
+final class AppRoutesRouteManagerTests: XCTestCase {
+    private let rm = RouteManager.shared
+    private var saved: (config: Config, routes: [RouteManager.ActiveRoute], pending: Set<String>, pendingApp: [String: String],
+                        helper: AppRoutesHelper, gw: String?)!
+    private let gw = "192.168.1.254"
+    private let ruleID = UUID().uuidString
+    private var appSource: String { AppRouteSource.source(for: ruleID) }
+
+    override func setUp() async throws {
+        saved = (rm.config, rm.activeRoutes, rm.pendingKernelAdds, rm.pendingAppKernelAdds, rm.appRoutes.helper, rm.localGateway)
+        var c = Config()
+        c.manageHostsFile = false
+        rm.config = c
+        rm.localGateway = gw
+        rm.pendingKernelAdds = []
+        rm.pendingAppKernelAdds = [:]
+        rm.setPauseStateForTests(nil)
+    }
+
+    override func tearDown() async throws {
+        rm.config = saved.config
+        rm.activeRoutes = saved.routes
+        rm.pendingKernelAdds = saved.pending
+        rm.pendingAppKernelAdds = saved.pendingApp
+        rm.appRoutes.helper = saved.helper
+        rm.localGateway = saved.gw
+        rm.removeRoutesBatchOverrideForTests = nil
+        rm.addBlockRoutesBatchOverrideForTests = nil
+        rm.updateHostsFileOverrideForTests = nil
+        rm.setPauseStateForTests(nil)
+    }
+
+    private func route(_ dest: String, _ source: String, gateway: String? = nil) -> RouteManager.ActiveRoute {
+        RouteManager.ActiveRoute(destination: dest, gateway: gateway ?? gw, source: source, timestamp: Date())
+    }
+
+    func testAnAppSourceNeedsAUUID() {
+        XCTAssertFalse(AppRouteSource.isAppRoute("app:x"))
+        XCTAssertFalse(AppRouteSource.isAppRoute("app:"))
+        XCTAssertFalse(AppRouteSource.isAppRoute("example.com"))
+        XCTAssertTrue(AppRouteSource.isAppRoute(appSource))
+        XCTAssertEqual(AppRouteSource.ruleID(of: appSource), ruleID)
+        XCTAssertFalse(RouteManager.isLearnedRoute(route("1.2.3.4", "app:x")), "a service named app:x stays a listed route")
+    }
+
+    func testLearnedRoutesAreWildcardAndAppRoutes() {
+        XCTAssertTrue(RouteManager.isLearnedRoute(route("1.2.3.4", appSource)))
+        XCTAssertTrue(RouteManager.isLearnedRoute(route("1.2.3.4", "*.example.com")))
+        XCTAssertFalse(RouteManager.isLearnedRoute(route("1.2.3.4", "example.com")))
+        rm.activeRoutes = [route("1.1.1.1", "example.com"), route("2.2.2.2", appSource), route("3.3.3.3", "*.cdn.example")]
+        XCTAssertEqual(rm.listedRoutes.map(\.destination), ["1.1.1.1"])
+    }
+
+    func testReconcileNeverPutsBackAPerAppRoute() {
+        let gateways = RouteManager.restorableGateways([route("2.2.2.2", appSource), route("1.1.1.1", "example.com"),
+                                                        route("3.3.3.3", appSource), route("3.3.3.3", "other.example")])
+        XCTAssertEqual(gateways, ["1.1.1.1": gw, "3.3.3.3": gw], "an address a listed entry shares is still restored for it")
+    }
+
+    func testVPNOnlyBlocksLeavePerAppRoutesAlone() async {
+        var c = rm.config
+        c.routingMode = .vpnOnly
+        c.blockListedWhenVPNDown = true
+        rm.config = c
+        var blocked: [String] = []
+        rm.addBlockRoutesBatchOverrideForTests = { dests in
+            blocked = dests
+            return (dests.count, 0, [], nil)
+        }
+        rm.activeRoutes = [route("1.1.1.1", "example.com", gateway: "10.8.0.1"), route("2.2.2.2", appSource)]
+        await rm.blockListedAddresses()
+        XCTAssertEqual(blocked, ["1.1.1.1"])
+        XCTAssertTrue(rm.activeRoutes.contains { $0.source == appSource })
+        rm.blockedRoutes = []
+    }
+
+    func testTheHostsFileOrphanScanSkipsPerAppRoutes() async {
+        var c = rm.config
+        c.manageHostsFile = true
+        c.domains = []
+        c.services = []
+        rm.config = c
+        rm.activeRoutes = [route("151.101.1.1", appSource)]
+        rm.setDNSCacheForTests([appSource: "151.101.1.1"])
+        rm.setDNSDiskCacheForTests([appSource: ["151.101.1.1"]])
+        var written: [(domain: String, ip: String)] = []
+        rm.updateHostsFileOverrideForTests = { entries in
+            written = entries
+            return (true, nil)
+        }
+        _ = await rm.updateHostsFileForTests()
+        XCTAssertFalse(written.contains { $0.domain == appSource })
+        rm.setDNSCacheForTests([:])
+        rm.setDNSDiskCacheForTests([:])
+    }
+
+    // MARK: - The guarded add and its pending set (L1)
+
+    func testTheTrackedAddKeepsItsOwnPendingSet() async {
+        let fake = FakeAppRoutesHelper()
+        fake.others["151.101.1.2"] = gw
+        var duringAdd: [String: String] = [:]
+        fake.duringAdd = { [unowned self] in duringAdd = self.rm.pendingAppKernelAdds }
+        let reply = await rm.addAppRoutesTracked(["151.101.1.1", "151.101.1.2"], gateway: gw, guard: WildcardSafetyGuard(), via: fake)
+        XCTAssertEqual(duringAdd, ["151.101.1.1": gw, "151.101.1.2": gw])
+        XCTAssertTrue(rm.pendingKernelAdds.isEmpty, "never in the set the unguarded delete sweeps")
+        XCTAssertEqual(reply?.installed, ["151.101.1.1"])
+        XCTAssertEqual(rm.pendingAppKernelAdds, ["151.101.1.1": gw], "the refused one left; the installed one waits for its caller")
+    }
+
+    func testTheTrackedAddRefusesWhilePaused() async {
+        let fake = FakeAppRoutesHelper()
+        rm.setPauseStateForTests(PauseState(length: .untilResume, since: Date(), mode: .bypass))
+        let reply = await rm.addAppRoutesTracked(["151.101.1.1"], gateway: gw, guard: WildcardSafetyGuard(), via: fake)
+        XCTAssertNil(reply)
+        XCTAssertTrue(fake.adds.isEmpty)
+        XCTAssertTrue(rm.pendingAppKernelAdds.isEmpty)
+    }
+
+    func testRemoveAllRoutesSweepsPendingPerAppAddsOnlyThroughTheGuardedDelete() async {
+        let fake = FakeAppRoutesHelper()
+        fake.ours = ["151.101.1.9": gw]
+        fake.others = ["185.10.10.10": gw]   // a VPN client's server pin the add was refused on
+        rm.appRoutes.helper = fake
+        var unguarded: [String] = []
+        rm.removeRoutesBatchOverrideForTests = { dests in
+            unguarded += dests
+            return (dests.count, 0, [], nil)
+        }
+        rm.activeRoutes = [route("1.1.1.1", "example.com"), route("2.2.2.2", appSource)]
+        rm.pendingAppKernelAdds = ["151.101.1.9": gw, "185.10.10.10": gw]
+        await rm.removeAllRoutes()
+        XCTAssertEqual(Set(unguarded), ["1.1.1.1", "2.2.2.2"], "tracked routes go the usual way (K-R7)")
+        XCTAssertFalse(unguarded.contains("185.10.10.10"), "another program's route is never swept unguarded")
+        XCTAssertEqual(Set(fake.removedIPs), ["151.101.1.9", "185.10.10.10"])
+        XCTAssertNil(fake.ours["151.101.1.9"])
+        XCTAssertEqual(fake.others["185.10.10.10"], gw, "the guarded delete kept the other program's route")
+        XCTAssertTrue(rm.pendingAppKernelAdds.isEmpty)
+        XCTAssertTrue(rm.activeRoutes.isEmpty)
+    }
+
+    func testThePendingSweepLeavesAnAddressAnotherEntryHolds() async {
+        let fake = FakeAppRoutesHelper()
+        rm.appRoutes.helper = fake
+        rm.activeRoutes = [route("151.101.1.9", "example.com")]
+        rm.pendingAppKernelAdds = ["151.101.1.9": gw]
+        await rm.sweepPendingAppKernelAdds()
+        XCTAssertTrue(fake.removes.isEmpty)
+        XCTAssertTrue(rm.pendingAppKernelAdds.isEmpty)
+    }
+
+    func testAKeptAddressStillOursInTheKernelStaysPending() async {
+        let fake = FakeAppRoutesHelper()
+        fake.ours = ["151.101.1.9": gw]
+        fake.stuck = ["151.101.1.9"]
+        let savedTable = rm.appRoutes.kernelTable
+        defer { rm.appRoutes.kernelTable = savedTable }
+        rm.appRoutes.kernelTable = { fake.table }
+        rm.appRoutes.helper = fake
+        rm.pendingAppKernelAdds = ["151.101.1.9": gw]
+        await rm.sweepPendingAppKernelAdds()
+        XCTAssertEqual(rm.pendingAppKernelAdds, ["151.101.1.9": gw], "a failed delete keeps the tracking")
+        fake.stuck = []
+        await rm.sweepPendingAppKernelAdds()
+        XCTAssertTrue(rm.pendingAppKernelAdds.isEmpty)
+        XCTAssertNil(fake.ours["151.101.1.9"])
+    }
+
+    func testANoAnswerKeepsThePendingAddForTheNextSweep() async {
+        let fake = FakeAppRoutesHelper()
+        fake.answerRemoves = false
+        rm.appRoutes.helper = fake
+        rm.pendingAppKernelAdds = ["151.101.1.9": gw]
+        await rm.sweepPendingAppKernelAdds()
+        XCTAssertEqual(rm.pendingAppKernelAdds, ["151.101.1.9": gw])
+    }
+}
