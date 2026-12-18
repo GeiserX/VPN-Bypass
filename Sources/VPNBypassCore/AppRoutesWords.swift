@@ -83,11 +83,11 @@ extension AppRoutesState {
 enum AppRoutesWords {
     /// Explanation shown under the Routes method in Settings > General > Per-app routing.
     static func explanation(in bundle: Bundle = .main) -> String {
-        String(localized: "VPN Bypass watches the connections of the apps on your Apps list and sends the servers they reach around the VPN. Good to know: a connection that was already open stays in the VPN until the app reconnects. Any other app that reaches those same servers also skips the VPN. IPv6 connections keep their normal route. Apps run by another user or by the system are not seen. Connections that another proxy app sends to a proxy server keep that path; set the app to Direct there. A route goes 10 minutes after the apps stop using it, and at once when you turn this off.", bundle: bundle)
+        String(localized: "VPN Bypass watches the connections of the apps on your Apps list and sends the servers they reach around the VPN. Good to know: the first connection to a new server goes through the VPN, and if it is still open when its route is added it may stall until the app reconnects. Any other app that reaches those same servers also skips the VPN. IPv6 connections keep their normal route. Apps run by another user or by the system are not seen. Connections that another proxy app sends to a proxy server keep that path; set the app to Direct there. A route goes about 10 minutes after the apps stop using it (up to an hour while another app keeps a connection to that server open), and at once when you turn this off.", bundle: bundle)
     }
 
     static func offNote(in bundle: Bundle = .main) -> String {
-        String(localized: "Turning it off removes these routes at once. Connections already open finish where they are.", bundle: bundle)
+        String(localized: "Turning it off removes these routes at once. A connection that is still open to one of these servers may stall until the app reconnects.", bundle: bundle)
     }
 
     static func pauseNote(in bundle: Bundle = .main) -> String {
@@ -118,7 +118,7 @@ enum AppRoutesWords {
     /// Detail text on an Apps page row while the Routes method is serving.
     static func appRowDetail(count: AppRoutesRuleCount?, in bundle: Bundle = .main) -> String {
         if count?.unreadable == true {
-            return String(localized: "Runs as another user, so Routes can't see its connections", bundle: bundle)
+            return String(localized: "Routes can't read its connections (it may run as another user)", bundle: bundle)
         }
         guard let count, count.running else {
             return String(localized: "Not running", bundle: bundle)
