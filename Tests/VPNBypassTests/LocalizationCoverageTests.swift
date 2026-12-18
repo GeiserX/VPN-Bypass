@@ -192,4 +192,19 @@ final class LocalizationCoverageTests: XCTestCase {
                        "Ce que vous avez listé (2 services) passera par le VPN jusqu'à ce que vous actualisiez les routes.")
         XCTAssertEqual(String(format: text("%@ · %@ — not connected", fr), "Cisco", "utun4"), "Cisco · utun4 — non connecté")
     }
+
+    func testPerAppRoutesMethodStringsAreTranslated() throws {
+        let keys = ["Method", "System extension", "Routes", "Use Routes Instead", "Per-app routing method"]
+        // "Routes" is the genuine French and Dutch word.
+        let cognates: [String: Set<String>] = ["Routes": ["fr", "nl"]]
+        for language in AppLanguage.translationCodes {
+            let bundle = try lproj(language)
+            for key in keys {
+                let value = bundle.localizedString(forKey: key, value: "__MISSING__", table: nil)
+                XCTAssertNotEqual(value, "__MISSING__", "\(language) is missing \"\(key)\"")
+                if cognates[key]?.contains(language) == true { continue }
+                XCTAssertNotEqual(value, key, "\(language) leaves \"\(key)\" in English")
+            }
+        }
+    }
 }

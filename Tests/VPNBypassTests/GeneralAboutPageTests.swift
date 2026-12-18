@@ -311,6 +311,53 @@ final class GeneralAboutViewTests: XCTestCase {
         XCTAssertTrue(texts.contains("Open System Settings to allow per-app routing"), "\(texts.sorted())")
     }
 
+    /// The Method picker is named for VoiceOver, Routes shows its own notes, and the blocked
+    /// state offers Use Routes Instead.
+    func testGeneralShowsMethodPickerRoutesNotesAndUseRoutesInstead() {
+        setMode(.bypass)
+        let engine = FlowEngineManager.shared
+        defer { engine.showForScreenshots(nil) }
+
+        var texts = texts(on: .general)
+        XCTAssertTrue(texts.contains("Method"), "\(texts.sorted())")
+        XCTAssertTrue(texts.contains("Per-app routing method"), "\(texts.sorted())")
+
+        var config = rm.config
+        config.flowEngine.method = .routes
+        rm.config = config
+        texts = self.texts(on: .general)
+        XCTAssertTrue(texts.contains(AppRoutesWords.explanation()), "\(texts.sorted())")
+        XCTAssertFalse(texts.contains(PerAppRouting.approvals()), "Routes must not show extension approval notes")
+    }
+
+    /// Diagnostics includes the Routes method line, apps count, profile count, and redacts dotless
+    /// bypassApps names ("vlc") and profile names.
+    func testDiagnosticsIncludesRoutesLinesAndRedactsAppsAndProfiles() {
+        var config = rm.config
+        config.bypassApps = [BypassApp(pattern: "vlc", name: "VLC", enabled: true)]
+        let office = NetworkIdentity(gateway: "192.0.2.1", routerMAC: "02:00:00:00:00:01", kind: .ethernet)
+        config.profiles = [NetworkProfile(id: UUID(), name: "SecretOffice", networks: [office],
+                                          settings: ProfileSettings(capturing: config))]
+        config.activeProfileId = config.profiles.first?.id
+        rm.config = config
+        rm.recentLogs = [RouteManager.LogEntry(timestamp: Date(), level: .warning,
+                                               message: "Profile SecretOffice switched; vlc could not be read")]
+        var input = Diagnostics.current(rm)
+        input.perApp = FlowEngineStatus(
+            routes: AppRoutesStatus(state: "active", addresses: 14, runningApps: 2,
+                                    refused: ["notPublic": 3, "routedOtherwise": 1],
+                                    ipv6: 5, unaddressed: 0, viaVPN: 2, unreadable: 0, directFailed: 0),
+            enabled: true, appRules: 2, extensionInstalled: false
+        )
+        let text = Diagnostics.bundle(input)
+        XCTAssertTrue(text.contains("apps 1 listed, 1 on"), text)
+        XCTAssertTrue(text.contains("method routes; switch on; app rules 2; extension installed no"), text)
+        XCTAssertTrue(text.contains("Routes method: 14 addresses for 2 running apps; via VPN 2; IPv6 5"), text)
+        XCTAssertTrue(text.contains("Profiles: 1, one in use"), text)
+        XCTAssertFalse(text.contains("SecretOffice"), "profile name leaked:\n\(text)")
+        XCTAssertFalse(text.contains("vlc"), "dotless app pattern leaked:\n\(text)")
+    }
+
     /// Network profiles: this network, Other networks and each profile with its state, and
     /// every button named for VoiceOver.
     func testGeneralShowsNetworkProfiles() {

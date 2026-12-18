@@ -1075,6 +1075,74 @@ final class ProcessRuleServingTests: XCTestCase {
         XCTAssertTrue(CommandRouter.isMutating("engine.on"))
         XCTAssertTrue(CommandRouter.isMutating("engine.off"))
         XCTAssertTrue(CommandRouter.isMutating("engine.remove"))
+        XCTAssertTrue(CommandRouter.isMutating("engine.method"))
+        XCTAssertFalse(CommandRouter.isMutating("engine.routes"))
+    }
+
+    @MainActor
+    func testControlSurfaceEngineMethodRoutesAndAnyway() {
+        let saved = RouteManager.shared.config
+        defer { RouteManager.shared.config = saved }
+
+        let bad = ControlSurface.engine("engine.method", args: ["method": "warp"])
+        XCTAssertEqual(bad?.ok, false)
+        XCTAssertEqual(bad?.error?.code, "invalid_args")
+
+        let toRoutes = ControlSurface.engine("engine.method", args: ["method": "routes"])
+        XCTAssertEqual(toRoutes?.ok, true)
+        XCTAssertEqual(RouteManager.shared.config.flowEngine.method, .routes)
+
+        let anywayOnRoutes = ControlSurface.engine("engine.on", args: ["anyway": "yes"])
+        XCTAssertEqual(anywayOnRoutes?.ok, false)
+        XCTAssertEqual(anywayOnRoutes?.error?.code, "invalid_args")
+        XCTAssertTrue(anywayOnRoutes?.error?.message.contains("system extension") == true)
+
+        let routesOn = ControlSurface.engine("engine.on")
+        XCTAssertEqual(routesOn?.ok, true)
+        XCTAssertTrue(RouteManager.shared.config.flowEngine.isOn)
+
+        let routesList = ControlSurface.engine("engine.routes")
+        XCTAssertEqual(routesList?.ok, true)
+        XCTAssertNotNil(routesList?.result?.appRoutes)
+
+        let routesOff = ControlSurface.engine("engine.off")
+        XCTAssertEqual(routesOff?.ok, true)
+        XCTAssertTrue(routesOff?.result?.message?.contains("routes were removed") == true)
+
+        let toExt = ControlSurface.engine("engine.method", args: ["method": "systemExtension"])
+        XCTAssertEqual(toExt?.ok, true)
+        XCTAssertEqual(RouteManager.shared.config.flowEngine.method, .systemExtension)
+    }
+
+    func testFlowEngineStatusTextLinesAndLegacyDecode() throws {
+        let status = FlowEngineStatus(
+            routes: AppRoutesStatus(state: "active", addresses: 14, runningApps: 2,
+                                    refused: ["notPublic": 3, "routedOtherwise": 1],
+                                    ipv6: 5, unaddressed: 0, viaVPN: 2, unreadable: 0),
+            enabled: true, appRules: 2, extensionInstalled: false
+        )
+        let lines = status.textLines
+        XCTAssertEqual(lines[0], "per-app routing: active  method: routes  switch: on  app rules: 2")
+        XCTAssertEqual(lines[1], "  routes: 14 addresses for 2 running apps; via VPN 2; ipv6 5; no address 0; unreadable 0; refused notPublic 3, routedOtherwise 1")
+        XCTAssertEqual(lines[2], "  routes are per address: any app that reaches these addresses skips the VPN too")
+
+        let zeroApps = FlowEngineStatus(
+            routes: AppRoutesStatus(state: "noApps", reason: "allOff", addresses: 0, runningApps: 0),
+            enabled: true, appRules: 0, extensionInstalled: false
+        )
+        XCTAssertTrue(zeroApps.textLines.contains("  no app to route: allOff"), "\(zeroApps.textLines)")
+
+        // Older vpnb decoder without the 6.7.0 fields still decodes the status JSON cleanly.
+        struct LegacyStatus: Decodable {
+            let enabled: Bool
+            let state: String
+            let reason: String?
+        }
+        let data = try JSONEncoder().encode(zeroApps)
+        let decoded = try JSONDecoder().decode(LegacyStatus.self, from: data)
+        XCTAssertTrue(decoded.enabled)
+        XCTAssertEqual(decoded.state, "noApps")
+        XCTAssertEqual(decoded.reason, "allOff")
     }
 
     func testTheNewLinesAreTranslated() throws {
