@@ -267,6 +267,9 @@ public struct FlowEngineStatus: Codable, Equatable, Sendable {
     public var method: String? = nil
     /// The compiled Direct matchers (listed apps and process rules that skip the VPN).
     public var appRules: Int? = nil
+    /// Why no app is routed when `appRules` is 0: emptyList, allOff or noDirectRule.
+    /// Omitted when some app is, in VPN Only mode, and by builds before 6.7.0.
+    public var noAppsCause: String? = nil
     /// The extension may still be installed, though the Routes method does not use it.
     public var extensionInstalled: Bool? = nil
     /// The Routes method's counts; omitted under the system extension method.
@@ -280,6 +283,7 @@ public struct FlowEngineStatus: Codable, Equatable, Sendable {
         self.reason = routes.reason
         self.method = PerAppMethod.routes.rawValue
         self.appRules = appRules
+        if routes.state == AppRoutesState.noApps(.allOff).code { self.noAppsCause = routes.reason }
         self.extensionInstalled = extensionInstalled
         self.routes = routes
     }
@@ -342,9 +346,8 @@ public struct FlowEngineStatus: Codable, Equatable, Sendable {
             out.append(routeLine)
             out.append("  routes are per address: any app that reaches these addresses skips the VPN too")
         }
-        if appRules == 0, enabled {
-            let cause = reason ?? "none"
-            out.append("  no app to route: \(cause)")
+        if appRules == 0, enabled, let noAppsCause {
+            out.append("  no app to route: \(noAppsCause)")
         }
         if shutdownUnconfirmed == true {
             out.append("  shutdown unconfirmed. The existing configuration or session may still be active. Retrying.")

@@ -1139,6 +1139,13 @@ final class ProcessRuleServingTests: XCTestCase {
         )
         XCTAssertTrue(zeroApps.textLines.contains("  no app to route: allOff"), "\(zeroApps.textLines)")
 
+        // Under the system extension the reason is the extension's, never a no-app cause.
+        var ext = FlowEngineStatus(enabled: true, state: .awaitingExtensionApproval)
+        ext.appRules = 0
+        XCTAssertFalse(ext.textLines.contains { $0.hasPrefix("  no app to route") }, "\(ext.textLines)")
+        ext.noAppsCause = AppRoutesState.NoAppsCause.noDirectRule.rawValue
+        XCTAssertTrue(ext.textLines.contains("  no app to route: noDirectRule"), "\(ext.textLines)")
+
         // Older vpnb decoder without the 6.7.0 fields still decodes the status JSON cleanly.
         struct LegacyStatus: Decodable {
             let enabled: Bool

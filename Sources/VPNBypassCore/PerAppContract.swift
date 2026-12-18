@@ -238,16 +238,18 @@ final class PerAppSwitch: ObservableObject {
 
     /// The `status` and `engine.status` field, for the chosen method.
     func status() -> FlowEngineStatus {
+        var s: FlowEngineStatus
         switch method {
         case .routes:
-            return FlowEngineStatus(routes: manager.appRoutes.status, enabled: isOn, appRules: appRules,
-                                    extensionInstalled: FlowEngineManager.shared.mayBeInstalled)
+            s = FlowEngineStatus(routes: manager.appRoutes.status, enabled: isOn, appRules: appRules,
+                                 extensionInstalled: FlowEngineManager.shared.mayBeInstalled)
         case .systemExtension:
-            var s = FlowEngineManager.shared.status()
+            s = FlowEngineManager.shared.status()
             s.method = PerAppMethod.systemExtension.rawValue
             s.appRules = appRules
-            return s
         }
+        s.noAppsCause = noAppsCause?.rawValue
+        return s
     }
 
     /// The Routes engine's counts under the Routes method; nil under the system extension.
