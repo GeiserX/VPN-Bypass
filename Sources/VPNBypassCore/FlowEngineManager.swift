@@ -652,6 +652,10 @@ final class FlowEngineManager: ObservableObject {
             egressRouteStamp = nil
         }
         if let stamp = egressRouteStamp { policy.egressRoutes = [stamp.interface: stamp.stamp] }
+        // Never claim a connection another app's app or DNS proxy makes itself (issue #297).
+        if let teams = coexistence?.declinedTeams, !teams.isEmpty {
+            policy.declinedTeams = Array(Set(policy.declinedTeams + teams)).sorted()
+        }
         if !force, let confirmed, confirmed.matchers == policy.matchers, confirmed.declinedTeams == policy.declinedTeams,
            confirmed.egressRoutes == policy.egressRoutes {
             state = Self.state(after: input)

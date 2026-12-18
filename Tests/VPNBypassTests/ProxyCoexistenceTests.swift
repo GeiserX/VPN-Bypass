@@ -308,6 +308,7 @@ final class CoexistenceGuardTests: XCTestCase {
         XCTAssertEqual(allowed, [proxifierProvider])
         XCTAssertEqual(engine.coexistenceVerdict, .allowed)
         XCTAssertEqual(engine.status().coexistence, "allowed")
+        XCTAssertEqual(system.sent.last?.declinedTeams, ["NXELXU5YLW"], "Proxifier's own connections are never claimed")
 
         // A crash restarts the session; the guard looks again, and a proxy nobody allowed holds it.
         found = ProxyCoexistenceReport(extensions: [proxifier, adguard])
@@ -349,5 +350,6 @@ final class CoexistenceGuardTests: XCTestCase {
         engine.setEnabled(true)
         await until("active") { engine.state == .active }
         XCTAssertEqual(engine.status().coexistence, nil)
+        XCTAssertEqual(system.sent.last?.declinedTeams, ["PXPZ95SK77"], "an enabled app proxy's team is declined even when idle")
     }
 }

@@ -215,7 +215,10 @@ public enum FlowDecider {
     /// site and never installed; the others come from the vendor's published MDM system-extension
     /// docs, since their installers sit behind a customer login. A VPN missing here is still
     /// declined while it owns a live tunnel: the app adds that owner's team to
-    /// `FlowPolicy.declinedTeams`.
+    /// `FlowPolicy.declinedTeams`. Other transparent proxies count too: claiming the connections a
+    /// proxy makes for the apps it carries would chain the two proxies on every one of them
+    /// (issue #297). Another vendor's app proxy or DNS proxy found in the Mac's Network Extension
+    /// configurations is declined the same way, through `declinedTeams` (`ProxyCoexistence`).
     public static let protectedTeams: Set<String> = [
         "PXPZ95SK77", // Palo Alto Networks (GlobalProtect): codesign 2026-11-04
         "W5364U7YZB", // Tailscale: codesign 2026-11-04
@@ -231,6 +234,8 @@ public enum FlowDecider {
         "5357M5NW9W", // Private Internet Access: codesign 2026-11-04
         "DE8Y96K9QP", // Cisco (Secure Client, AnyConnect): vendor docs
         "PCBCQZJ7S7", // Zscaler: vendor docs
+        "NXELXU5YLW", // Initex (Proxifier v3, a transparent proxy): `systemextensionsctl list` line
+                      // "NXELXU5YLW com.initex.proxifier.v3.macos.ProxifierExtension", mac-monitor#31
     ]
 
     /// The verdict on one flow, in the order of design 3.4. The matching runs before the team
