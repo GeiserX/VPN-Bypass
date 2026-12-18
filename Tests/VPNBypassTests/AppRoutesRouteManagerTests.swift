@@ -217,4 +217,32 @@ final class AppRoutesRouteManagerTests: XCTestCase {
         XCTAssertTrue(fake.removes.isEmpty, "the per-app entry needs no delete of its own")
         XCTAssertTrue(rm.activeRoutes.isEmpty)
     }
+
+    func testRemoveAllRoutesTakesPerAppRoutesAfterTheCatchAllsAndBeforeTheRest() async {
+        let fake = FakeAppRoutesHelper()
+        fake.ours = ["2.2.2.2": gw]
+        rm.appRoutes.helper = fake
+        var order: [String] = []
+        rm.removeRoutesBatchOverrideForTests = { dests in
+            order.append(dests.contains("0.0.0.0/1") ? "catchAlls" : "rest(\(fake.ours["2.2.2.2"] == nil ? "app gone" : "app still there"))")
+            return (dests.count, 0, [], nil)
+        }
+        rm.activeRoutes = [route("0.0.0.0/1", "bypass-all"), route("1.1.1.1", "example.com"), route("2.2.2.2", appSource)]
+        await rm.removeAllRoutes()
+        XCTAssertEqual(order, ["catchAlls", "rest(app gone)"], "a capped quit reaches the per-app routes before the long batch")
+        XCTAssertTrue(rm.activeRoutes.isEmpty)
+    }
+
+    func testRemoveAllRoutesWithOnlyPerAppRoutesStillRemovesThem() async {
+        let fake = FakeAppRoutesHelper()
+        fake.ours = ["2.2.2.2": gw]
+        rm.appRoutes.helper = fake
+        var unguarded: [String] = []
+        rm.removeRoutesBatchOverrideForTests = { dests in unguarded += dests; return (dests.count, 0, [], nil) }
+        rm.activeRoutes = [route("2.2.2.2", appSource)]
+        await rm.removeAllRoutes()
+        XCTAssertTrue(unguarded.isEmpty)
+        XCTAssertNil(fake.ours["2.2.2.2"])
+        XCTAssertTrue(rm.activeRoutes.isEmpty)
+    }
 }

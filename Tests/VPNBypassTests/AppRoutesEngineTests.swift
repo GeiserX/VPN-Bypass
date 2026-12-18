@@ -316,7 +316,7 @@ final class AppRoutesEngineTests: XCTestCase {
                    Rule(matchType: .process, pattern: "com.colliderli.iina", routeId: direct.id, order: 1)]
         rm.config = c
         await activate()
-        XCTAssertEqual(engine.state, .active)
+        XCTAssertEqual(engine.state, .noApps(.noDirectRule), "the VPN rule covers the Direct one entirely")
         XCTAssertTrue(engine.matched.isEmpty, "the first match is the VPN rule")
         connections = [conn("151.101.1.1")]
         await engine.tickForTests()
@@ -792,6 +792,45 @@ final class AppRoutesEngineTests: XCTestCase {
         for _ in 0..<20 where helper.ours["151.101.1.1"] != nil { await Task.yield() }
         XCTAssertNil(helper.ours["151.101.1.1"])
         XCTAssertTrue(engine.ledger.seen.isEmpty)
+    }
+
+    func testTheLastRunsRoutesAreCleanedUpAtLaunchWithNoVPNBeforeAnyApply() async throws {
+        helper.ours = ["151.101.1.1": gw]
+        try seedLedger([(iinaID.uuidString, "151.101.1.1", clock)])
+        rm.isVPNConnected = false
+        // No routesApplied(): a launch with no VPN applies nothing.
+        await engine.syncForTests()
+        XCTAssertEqual(engine.state, .waitingForVPN)
+        XCTAssertNil(helper.ours["151.101.1.1"], "the guarded delete took the leftover")
+        XCTAssertTrue(engine.ledger.seen.isEmpty)
+    }
+
+    func testBeforeTheFirstApplyWithTheVPNUpTheLastRunsRoutesWaitToBeAdopted() async throws {
+        helper.ours = ["151.101.1.1": gw]
+        try seedLedger([(iinaID.uuidString, "151.101.1.1", clock)])
+        await engine.syncForTests()
+        XCTAssertEqual(engine.state, .waitingForRoutes)
+        XCTAssertEqual(helper.ours["151.101.1.1"], gw, "kept for the apply's pass")
+        await activate()
+        XCTAssertEqual(appRoutes().map(\.destination), ["151.101.1.1"])
+    }
+
+    func testAShadowedOnlyDirectRuleIsNoApps() async {
+        var c = Config()
+        c.schemaVersion = 2
+        c.routingMode = .custom
+        c.flowEngine = rm.config.flowEngine
+        let direct = Route(name: "Direct", egress: .direct)
+        let vpn = Route(name: "VPN", egress: .vpnDefault)
+        c.routes = [direct, vpn]
+        c.rules = [Rule(matchType: .process, pattern: "com.colliderli", routeId: vpn.id, order: 0),
+                   Rule(matchType: .process, pattern: "com.colliderli.iina", routeId: direct.id, order: 1)]
+        rm.config = c
+        engine.routesApplied()
+        await engine.syncForTests()
+        XCTAssertEqual(engine.state, .noApps(.noDirectRule))
+        XCTAssertEqual(PerAppSwitch.appRules(config: c), 0)
+        XCTAssertEqual(PerAppSwitch.noAppsCause(config: c), .noDirectRule)
     }
 
     func testCleanupLeavesAnAddressAListedRouteHolds() async throws {

@@ -246,7 +246,7 @@ final class AppRoutesEngine: ObservableObject {
         guard config.flowEngine.wantsRoutes else { return [] }
         let input = FlowPolicyCompiler.Input(config: config, paused: false, killSwitchActive: false,
                                              physicalInterface: nil, tunnelOwnerTeams: [])
-        let direct = Set(Self.directMatchers(FlowPolicyCompiler.compile(input, generation: 0)).map(\.ruleID))
+        let direct = Set(Self.reachableDirectMatchers(FlowPolicyCompiler.compile(input, generation: 0)).map(\.ruleID))
         let now = now()
         var result = Set<String>()
         for (rule, ips) in ledger.seen where direct.contains(rule) {
@@ -321,7 +321,9 @@ final class AppRoutesEngine: ObservableObject {
             await teardown()
         }
 
-        let direct = Self.directMatchers(compiled)
+        // Only the Direct rules some process can still match first: one an earlier rule covers
+        // entirely routes nothing.
+        let direct = Self.reachableDirectMatchers(compiled)
         guard !direct.isEmpty else {
             await stand(.noApps(Self.noAppsCause(config: config, mode: input.mode)))
             return
@@ -329,7 +331,7 @@ final class AppRoutesEngine: ObservableObject {
 
         // Rules that are no longer Direct (an app removed or turned off, a Custom change, another
         // profile), or that an earlier rule now wins for every process: their routes go now.
-        let directIDs = Set(Self.reachableDirectMatchers(compiled).map(\.ruleID))
+        let directIDs = Set(direct.map(\.ruleID))
         let dropped = heldRoutes().filter { !directIDs.contains(AppRouteSource.ruleID(of: $0.source) ?? "") }
         if !dropped.isEmpty {
             engineEpoch &+= 1
@@ -383,8 +385,10 @@ final class AppRoutesEngine: ObservableObject {
         leaveActive()
         setState(next)
         await teardown()
-        // Routes off, rule gone, VPN down: the previous run's leftovers are cleaned up all the same.
-        await handleLaunchLedgerIfNeeded(wanted: [], gateway: nil)
+        // Routes off, rule gone, VPN down: the previous run's leftovers are cleaned up all the same,
+        // also before the first apply. Only while waiting for that apply are they kept: with the
+        // VPN up and Routes on, the apply's pass may adopt them.
+        await handleLaunchLedgerIfNeeded(wanted: [], gateway: nil, evenSuspended: next != .waitingForRoutes)
         publishStatus()
     }
 
@@ -582,8 +586,8 @@ final class AppRoutesEngine: ObservableObject {
     /// the guarded delete when nothing else holds it. A ledger entry goes only once its route is
     /// confirmed gone, so a crash or a helper that cannot answer leaves it for the next try:
     /// cleanup waits for a ready helper, and any failure leaves the flag down and retries.
-    private func handleLaunchLedgerIfNeeded(wanted: Set<String>, gateway: String?) async {
-        guard !launchLedgerHandled, !suspended else { return }
+    private func handleLaunchLedgerIfNeeded(wanted: Set<String>, gateway: String?, evenSuspended: Bool = false) async {
+        guard !launchLedgerHandled, !suspended || evenSuspended else { return }
         guard !ledger.seen.isEmpty else {
             launchLedgerHandled = true
             return

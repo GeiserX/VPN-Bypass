@@ -3139,6 +3139,7 @@ final class RouteManager: ObservableObject {
         let routedFor = activeRoutes.map { (destination: $0.destination, source: $0.source) }
         /// Each failed address with its own batch's reason, for Status > Problems.
         var removeFailures: [RouteFailure] = []
+        var appReleased = false
         if !destinations.isEmpty {
             if HelperManager.shared.isHelperInstalled || removeRoutesBatchOverrideForTests != nil {
                 // Remove the catch-all routes (the bypass-all set, or a custom 0.0.0.0/0)
@@ -3153,6 +3154,13 @@ final class RouteManager: ObservableObject {
                     removeFailures += RouteFailure.batch(.notRemoved, failed: Set(r.failedDestinations),
                                                          sources: routedFor, error: r.error)
                 }
+                // The Routes method's routes, through the guarded delete only (design C.5), never
+                // the generic batch, which deletes by destination whatever route is there. After
+                // the catch-alls, so a time-capped quit spends its first write on them, and before
+                // the rest, which can be long. An address a listed entry shares is left to that
+                // batch. A removal that fails keeps its entry, and the engine tries it again.
+                await appRoutes.releaseForRemoveAll()
+                appReleased = true
                 if !rest.isEmpty {
                     let result = await removeRoutesBatchVia(rest)
                     failedDests.formUnion(result.failedDestinations)
@@ -3181,11 +3189,8 @@ final class RouteManager: ObservableObject {
                                                     error: String(localized: "the helper is not running"))
             }
         }
-        // The Routes method's routes, through the guarded delete only (design C.5): never the
-        // batch above, which deletes by destination whatever route is there. After the
-        // catch-alls, so a time-capped quit spends its first write on them. A removal that
-        // fails keeps its entry, and the engine tries it again.
-        await appRoutes.releaseForRemoveAll()
+        // With no other route to remove (or no helper for them), the Routes method's go here.
+        if !appReleased { await appRoutes.releaseForRemoveAll() }
 
         // After the catch-alls: a time-capped quit must spend its first write on them.
         if !keepingBlocked {

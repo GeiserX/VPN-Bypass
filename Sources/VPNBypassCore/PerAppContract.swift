@@ -198,12 +198,12 @@ final class PerAppSwitch: ObservableObject {
     }
 
     static func appRules(config: Config) -> Int {
-        AppRoutesEngine.directMatchers(compiled(config).policy).count
+        AppRoutesEngine.reachableDirectMatchers(compiled(config).policy).count
     }
 
     static func noAppsCause(config: Config) -> AppRoutesState.NoAppsCause? {
         let c = compiled(config)
-        guard c.mode != .vpnOnly, AppRoutesEngine.directMatchers(c.policy).isEmpty else { return nil }
+        guard c.mode != .vpnOnly, AppRoutesEngine.reachableDirectMatchers(c.policy).isEmpty else { return nil }
         return AppRoutesEngine.noAppsCause(config: config, mode: c.mode)
     }
 

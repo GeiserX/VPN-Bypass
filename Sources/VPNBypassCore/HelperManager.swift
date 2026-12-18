@@ -91,6 +91,8 @@ final class HelperManager: ObservableObject {
                 // A helper that was not ready at launch (a first run, a repair from Status) gets
                 // the blocklist now, VPN or not; with nothing new to send this makes no call.
                 RouteManager.shared.requestBlockedHostsSync()
+                // The Routes method waits for a ready helper to add or clean up anything.
+                RouteManager.shared.appRoutes.helperRestarted()
             }
         }
         return ready
