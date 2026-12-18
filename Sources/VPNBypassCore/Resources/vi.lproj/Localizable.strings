@@ -1304,3 +1304,8 @@
 "Add List…" = "Thêm danh sách…";
 "Block the names of a hosts-format list" = "Chặn các tên miền trong danh sách định dạng hosts";
 "It also unblocks the names your lists block, until routes are applied again." = "Thao tác này cũng bỏ chặn các tên miền do danh sách của bạn chặn cho đến khi các tuyến được áp dụng lại.";
+"Another app's transparent proxy is active. macOS can stall every connection when two run together, so per-app routing has not started." = "Proxy trong suốt của một ứng dụng khác đang hoạt động. macOS có thể làm treo mọi kết nối khi hai proxy chạy cùng lúc, nên định tuyến theo ứng dụng chưa khởi động.";
+"Another app's transparent proxy is active (%@). macOS can stall every connection when two run together, so per-app routing has not started." = "Proxy trong suốt của một ứng dụng khác đang hoạt động (%@). macOS có thể làm treo mọi kết nối khi hai proxy chạy cùng lúc, nên định tuyến theo ứng dụng chưa khởi động.";
+"Running beside %@ because you chose Turn On Anyway." = "Đang chạy cùng %@ vì bạn đã chọn Vẫn bật.";
+"Turn On Anyway" = "Vẫn bật";
+"Stop Allowing" = "Ngừng cho phép";

@@ -1304,3 +1304,8 @@
 "Add List…" = "Voeg lijst toe…";
 "Block the names of a hosts-format list" = "Blokkeer de namen uit een lijst in hosts-indeling";
 "It also unblocks the names your lists block, until routes are applied again." = "Dit deblokkeert ook de namen die je lijsten blokkeren, totdat routes opnieuw worden toegepast.";
+"Another app's transparent proxy is active. macOS can stall every connection when two run together, so per-app routing has not started." = "De transparante proxy van een andere app is actief. macOS kan elke verbinding laten vastlopen als er twee tegelijk draaien, dus routering per app is niet gestart.";
+"Another app's transparent proxy is active (%@). macOS can stall every connection when two run together, so per-app routing has not started." = "De transparante proxy van een andere app is actief (%@). macOS kan elke verbinding laten vastlopen als er twee tegelijk draaien, dus routering per app is niet gestart.";
+"Running beside %@ because you chose Turn On Anyway." = "Draait naast %@ omdat je Toch inschakelen hebt gekozen.";
+"Turn On Anyway" = "Toch inschakelen";
+"Stop Allowing" = "Niet meer toestaan";

@@ -94,8 +94,12 @@ func printUsage() {
                                                  tunnel settles)
       engine.status                             Per-app routing: its switch, state, policy
                                                  generation and per-rule counts
-      engine.on                                 Turn per-app routing on (macOS then asks to allow
+      engine.on [anyway=yes]                    Turn per-app routing on (macOS then asks to allow
                                                  the extension and its proxy configuration)
+                                                 It waits while another app's transparent
+                                                 proxy runs (two can stall every connection);
+                                                 anyway=yes starts it beside the ones running now.
+                                                 engine.off takes that back
       engine.off                                Turn per-app routing off: every app follows the
                                                  routes again. If it was on, its extension is
                                                  removed (macOS asks for an administrator

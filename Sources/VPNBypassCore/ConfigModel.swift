@@ -101,12 +101,19 @@ struct ProxyConfig: Codable, Equatable {
 /// The Per-app routing switch as config.json keeps it.
 struct FlowEngineSetting: Codable, Equatable {
     var enabled: Bool = false
+    /// The other apps' transparent proxies Turn On Anyway allowed (their provider bundle ids,
+    /// `CoexistingExtension.acceptanceKey`). Emptied when per-app routing is turned off by hand.
+    var allowedProxies: [String] = []
 
-    init(enabled: Bool = false) { self.enabled = enabled }
+    init(enabled: Bool = false, allowedProxies: [String] = []) {
+        self.enabled = enabled
+        self.allowedProxies = allowedProxies
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        allowedProxies = try c.decodeIfPresent([String].self, forKey: .allowedProxies) ?? []
     }
 }
 

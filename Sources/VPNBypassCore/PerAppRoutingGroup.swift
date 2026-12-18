@@ -60,6 +60,20 @@ enum PerAppRouting {
         String(localized: "An update of the extension is waiting for approval in System Settings.", bundle: bundle)
     }
 
+    /// The line under the switch: the state's, with the other proxies' names while the guard
+    /// holds it (`ProxyCoexistence`).
+    static func stateLine(_ state: FlowEngineState, coexistence: ProxyCoexistenceReport?, in bundle: Bundle = .main) -> String {
+        if state == .blocked(.otherTransparentProxy), let names = coexistence?.activeNames, !names.isEmpty {
+            return FlowEngineState.otherProxyLine(names: names, in: bundle)
+        }
+        return state.line(in: bundle)
+    }
+
+    /// While it runs beside another transparent proxy because the user chose Turn On Anyway.
+    static func allowedNote(names: String, in bundle: Bundle = .main) -> String {
+        String(localized: "Running beside \(names) because you chose Turn On Anyway.", bundle: bundle)
+    }
+
     /// The switch can be used in every state but unavailable.
     static func switchEnabled(_ state: FlowEngineState) -> Bool {
         if case .unavailable = state { return false }
@@ -80,7 +94,8 @@ struct PerAppRoutingGroup: View {
 
     var body: some View {
         GroupSection(GeneralPage.Group.perAppRouting.title()) {
-            GeneralRow(String(localized: "Use per-app routing"), detail: engine.state.line(), detailLines: nil) {
+            GeneralRow(String(localized: "Use per-app routing"),
+                       detail: PerAppRouting.stateLine(engine.state, coexistence: engine.coexistence), detailLines: nil) {
                 Toggle(String(localized: "Use per-app routing"), isOn: Binding(
                     get: { routeManager.config.flowEngine.enabled },
                     set: { engine.setEnabled($0) }
@@ -108,6 +123,19 @@ struct PerAppRoutingGroup: View {
                 }
                 if !routeManager.config.flowEngine.enabled, let removal = engine.removal {
                     note(removal.line())
+                }
+                if engine.state == .blocked(.otherTransparentProxy) {
+                    Button(String(localized: "Turn On Anyway")) {
+                        engine.turnOnAnyway()
+                    }
+                    .controlSize(.small)
+                } else if routeManager.config.flowEngine.enabled, engine.coexistenceVerdict == .allowed,
+                          let names = engine.coexistence?.activeNames {
+                    note(PerAppRouting.allowedNote(names: names))
+                    Button(String(localized: "Stop Allowing")) {
+                        engine.withdrawAllowance()
+                    }
+                    .controlSize(.small)
                 }
                 if engine.state.waitsInSystemSettings {
                     Button(String(localized: "Open System Settings")) {

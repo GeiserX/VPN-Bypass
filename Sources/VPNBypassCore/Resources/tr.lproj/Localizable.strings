@@ -1304,3 +1304,8 @@
 "Add List…" = "Liste Ekle…";
 "Block the names of a hosts-format list" = "hosts biçimindeki bir listenin adlarını engelle";
 "It also unblocks the names your lists block, until routes are applied again." = "Rotalar yeniden uygulanana kadar listelerinizin engellediği adların engelini de kaldırır.";
+"Another app's transparent proxy is active. macOS can stall every connection when two run together, so per-app routing has not started." = "Başka bir uygulamanın saydam proxy'si etkin. İkisi birlikte çalıştığında macOS tüm bağlantıları durdurabilir, bu yüzden uygulama bazlı yönlendirme başlatılmadı.";
+"Another app's transparent proxy is active (%@). macOS can stall every connection when two run together, so per-app routing has not started." = "Başka bir uygulamanın saydam proxy'si etkin (%@). İkisi birlikte çalıştığında macOS tüm bağlantıları durdurabilir, bu yüzden uygulama bazlı yönlendirme başlatılmadı.";
+"Running beside %@ because you chose Turn On Anyway." = "Yine de Aç'ı seçtiğiniz için %@ ile birlikte çalışıyor.";
+"Turn On Anyway" = "Yine de Aç";
+"Stop Allowing" = "İzin Vermeyi Durdur";

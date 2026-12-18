@@ -1304,3 +1304,8 @@
 "Add List…" = "सूची जोड़ें…";
 "Block the names of a hosts-format list" = "hosts-फ़ॉर्मैट सूची के नाम ब्लॉक करें";
 "It also unblocks the names your lists block, until routes are applied again." = "जब तक रूट फिर से लागू नहीं किए जाते, यह आपकी सूचियों द्वारा ब्लॉक किए गए नामों को भी अनब्लॉक कर देता है।";
+"Another app's transparent proxy is active. macOS can stall every connection when two run together, so per-app routing has not started." = "किसी अन्य ऐप का ट्रांसपेरेंट प्रॉक्सी सक्रिय है। दो एक साथ चलने पर macOS हर कनेक्शन को रोक सकता है, इसलिए प्रति-ऐप रूटिंग शुरू नहीं हुई।";
+"Another app's transparent proxy is active (%@). macOS can stall every connection when two run together, so per-app routing has not started." = "किसी अन्य ऐप का ट्रांसपेरेंट प्रॉक्सी सक्रिय है (%@)। दो एक साथ चलने पर macOS हर कनेक्शन को रोक सकता है, इसलिए प्रति-ऐप रूटिंग शुरू नहीं हुई।";
+"Running beside %@ because you chose Turn On Anyway." = "%@ के साथ चल रहा है क्योंकि आपने फिर भी चालू करें चुना।";
+"Turn On Anyway" = "फिर भी चालू करें";
+"Stop Allowing" = "अनुमति देना बंद करें";

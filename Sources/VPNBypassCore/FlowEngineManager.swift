@@ -21,6 +21,9 @@
 //   the old way. A turn-off the app makes by itself (a second failure, a declined
 //   configuration, a config.json switched off) only disables the configuration, so no password
 //   prompt appears unasked; Remove Extension takes what is left.
+// - Another app's transparent proxy running (Proxifier, issue #297) stops every start, before the
+//   activation request and before each session start, until the user chooses Turn On Anyway for
+//   that set of proxies (`ProxyCoexistence`); it is looked at again every 30 s and on every change.
 
 import Combine
 import Foundation
@@ -86,6 +89,19 @@ final class FlowEngineManager: ObservableObject {
     var retryWait: (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }
     /// The app's version, to tell an extension whose update waits.
     var appVersion: String? = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+    /// Reads the other apps' Network Extensions (`ProxyCoexistence.read`) for the guard; nil runs
+    /// no guard (the live test driver, and tests that are not about it).
+    var readCoexistence: (@MainActor () async -> ProxyCoexistenceReport?)?
+    /// The proxies Turn On Anyway allowed (acceptance keys), and how to change them (config.json).
+    var allowedProxies: @MainActor () -> [String] = { [] }
+    var saveAllowedProxies: @MainActor ([String]) -> Void = { _ in }
+
+    /// What the guard found at its last look; nil before it looked or when it could not read.
+    @Published private(set) var coexistence: ProxyCoexistenceReport?
+    /// The next look of the guard allows what it finds (Turn On Anyway, `engine.on anyway=yes`).
+    private var allowNextFound = false
+    /// The names the guard last logged as blocking, so its 30 s looks do not log every time.
+    private var blockedNamesLogged: String?
 
     /// The user wants it running and this manager is acting on that.
     private(set) var wantsOn = false
@@ -165,9 +181,20 @@ final class FlowEngineManager: ObservableObject {
     /// the extension too.
     func setEnabled(_ on: Bool) {
         if on { failures.removeAll() }
+        // Off by hand also takes back Turn On Anyway: the next turn-on asks again.
+        if !on, !allowedProxies().isEmpty { saveAllowedProxies([]) }
         if isEnabled() != on { saveEnabled(on) }
         guard on || !wantsOn else {
-            turnOff(teardown: .remove)
+            // Held by the guard before anything of it was ever installed: nothing to remove, and
+            // no password prompt for it.
+            let nothingInstalled = state == .blocked(.otherTransparentProxy) && !mayBeInstalled && !wasActivated()
+            turnOff(teardown: nothingInstalled ? .none : .remove)
+            return
+        }
+        // On by hand while the guard holds it: look again now (after Turn On Anyway, or once the
+        // other proxy was quit).
+        if on, wantsOn, state == .blocked(.otherTransparentProxy) {
+            turnOn()
             return
         }
         // On by hand while on but failed: start over, so turning it on never does nothing. A
@@ -178,6 +205,27 @@ final class FlowEngineManager: ObservableObject {
             return
         }
         followSwitch()
+    }
+
+    /// Turn On Anyway (the General page) and `vpnb engine.on anyway=yes`: allows the other apps'
+    /// transparent proxies running now, and turns per-app routing on. Only a look of the guard
+    /// that follows takes the flag, so it never allows a proxy that appears later.
+    func turnOnAnyway() {
+        guard case .supported = system.support else { return }
+        if !wantsOn || state == .blocked(.otherTransparentProxy) { allowNextFound = true }
+        setEnabled(true)
+    }
+
+    /// Stop Allowing (the General page): forgets Turn On Anyway, so while another transparent
+    /// proxy runs per-app routing stops again and waits.
+    func withdrawAllowance() {
+        saveAllowedProxies([])
+        if wantsOn { turnOn() }
+    }
+
+    /// The guard's verdict on what it last found.
+    var coexistenceVerdict: CoexistenceGuard {
+        ProxyCoexistence.verdict(coexistence, accepted: allowedProxies())
     }
 
     /// Remove Extension and `vpnb engine.remove`: turns per-app routing off if it is on, removes
@@ -204,6 +252,10 @@ final class FlowEngineManager: ObservableObject {
     /// or the network.
     func inputsChanged() {
         followSwitch()
+        if wantsOn, state == .blocked(.otherTransparentProxy) {
+            turnOn()
+            return
+        }
         if wantsOn, established {
             requestPush(force: false)
         } else {
@@ -245,19 +297,63 @@ final class FlowEngineManager: ObservableObject {
         networkUpsAtStart = networkUps
         let a = attempt
         beginActivity()
-        state = .starting
+        // A look of the guard again keeps its line until it decides, so it does not flicker.
+        if state != .blocked(.otherTransparentProxy) { state = .starting }
         removal = nil
         // A removal still waiting for its password would take away what this turn-on installs:
-        // the activation request is filed once it ended.
-        if removalsInFlight > 0, let teardown = pendingTeardown {
-            Task { [weak self] in
-                await teardown.value
-                guard let self, self.attempt == a else { return }
-                self.fileActivation(a)
-            }
-        } else {
+        // the activation request is filed once it ended, and only once the guard allows it.
+        let teardown = removalsInFlight > 0 ? pendingTeardown : nil
+        guard teardown != nil || readCoexistence != nil else {
             fileActivation(a)
+            return
         }
+        Task { [weak self] in
+            await teardown?.value
+            guard let self, self.attempt == a, await self.coexistenceAllows(a) else { return }
+            self.fileActivation(a)
+        }
+    }
+
+    /// The guard (`ProxyCoexistence`): false when another app's transparent proxy runs and Turn
+    /// On Anyway was not chosen for it. Then nothing starts, a session already up is stopped, and
+    /// it looks again in 30 s. True without a guard, or when nothing could be read.
+    private func coexistenceAllows(_ a: Int) async -> Bool {
+        guard let read = readCoexistence else { return true }
+        let report = await read()
+        guard attempt == a else { return false }
+        coexistence = report
+        let allowNow = allowNextFound
+        allowNextFound = false
+        if allowNow, let report, !report.activeProxies.isEmpty {
+            let keys = report.activeProxies.map(\.acceptanceKey)
+            saveAllowedProxies(Array(Set(allowedProxies() + keys)).sorted())
+            log(.warning, "Per-app routing: turned on anyway beside another app's transparent proxy (\(report.activeNames))")
+        }
+        guard ProxyCoexistence.verdict(report, accepted: allowedProxies()) == .blocked, let report else {
+            blockedNamesLogged = nil
+            if state == .blocked(.otherTransparentProxy) { state = .starting }
+            return true
+        }
+        if established || system.session == .connected {
+            established = false
+            heartbeatTask?.cancel()
+            heartbeatTask = nil
+            stoppingOnPurpose = true
+            system.stopSession()
+            Task { await syncEgressRoute(claims: false, interface: nil) }
+        }
+        if blockedNamesLogged != report.activeNames {
+            blockedNamesLogged = report.activeNames
+            log(.warning, "Per-app routing: not started, because another app's transparent proxy is active (\(report.activeNames)); two on one Mac can stall every connection. Turn On Anyway starts it")
+        }
+        state = .blocked(.otherTransparentProxy)
+        let wait = heartbeatWait
+        Task { [weak self] in
+            await wait(Self.heartbeatSeconds)
+            guard let self, self.attempt == a, self.wantsOn, self.state == .blocked(.otherTransparentProxy) else { return }
+            self.turnOn()
+        }
+        return false
     }
 
     private func retryStart(because why: String? = nil) {
@@ -480,6 +576,9 @@ final class FlowEngineManager: ObservableObject {
     }
 
     private func startSession(_ a: Int) async {
+        // The guard again at every start: a restart after a crash, a retry, a launch with the
+        // session left running.
+        guard await coexistenceAllows(a) else { return }
         if state != .failed(.stoppedRestarting) { state = .starting }
         established = false
         stoppingOnPurpose = false
@@ -764,7 +863,8 @@ final class FlowEngineManager: ObservableObject {
     /// The `status` and `engine.status` field.
     func status() -> FlowEngineStatus {
         FlowEngineStatus(enabled: isEnabled(), state: state, reply: reply, appVersion: appVersion, removal: removal,
-                         retry: startRetry)
+                         retry: startRetry, coexistence: coexistenceVerdict,
+                         otherProxies: Array(Set(coexistence?.activeProxies.map(\.name) ?? [])).sorted())
     }
 
     /// An extension of another version than the app answers: its update waits for approval.

@@ -26,6 +26,9 @@ public enum FlowEngineState: Equatable, Sendable {
         case notInApplications
         /// macOS finishes the activation after a restart.
         case needsRestart
+        /// Another app's transparent proxy is active (`ProxyCoexistence`): two on one Mac can stall
+        /// every connection (issue #297). It waits for Turn On Anyway, or for that proxy to stop.
+        case otherTransparentProxy
     }
 
     public enum Paused: String, Codable, Sendable {
@@ -128,6 +131,8 @@ public enum FlowEngineState: Equatable, Sendable {
             return String(localized: "Blocked: macOS runs it only when VPN Bypass is in the Applications folder.", bundle: bundle)
         case .blocked(.needsRestart):
             return String(localized: "macOS finishes turning it on after you restart the Mac.", bundle: bundle)
+        case .blocked(.otherTransparentProxy):
+            return String(localized: "Another app's transparent proxy is active. macOS can stall every connection when two run together, so per-app routing has not started.", bundle: bundle)
         case .starting:
             return String(localized: "Starting…", bundle: bundle)
         case .active:
@@ -151,6 +156,11 @@ public enum FlowEngineState: Equatable, Sendable {
         case .failed(.configurationDeclined):
             return String(localized: "The proxy configuration was not allowed, so per-app routing is off. Nothing else changed.", bundle: bundle)
         }
+    }
+
+    /// The blocked line with the proxies' names (`ProxyCoexistenceReport.activeNames`).
+    static func otherProxyLine(names: String, in bundle: Bundle = .main) -> String {
+        String(localized: "Another app's transparent proxy is active (\(names)). macOS can stall every connection when two run together, so per-app routing has not started.", bundle: bundle)
     }
 
     /// States where System Settings holds the next step.
@@ -236,12 +246,23 @@ public struct FlowEngineStatus: Codable, Equatable, Sendable {
     public var removal: String? = nil
     /// `FlowEngineStartRetry` code: when a failed start is tried again; omitted otherwise.
     public var retry: String? = nil
+    /// Other apps' transparent proxies running now (`ProxyCoexistence`), by app name; omitted when
+    /// none. Product names of what is installed, never an app the user listed.
+    public var otherProxies: [String]? = nil
+    /// `CoexistenceGuard` code while another transparent proxy runs: `blocked` (it waits for
+    /// `engine.on anyway=yes`) or `allowed` (Turn On Anyway was chosen for these); omitted otherwise.
+    public var coexistence: String? = nil
 
     public init(enabled: Bool, state: FlowEngineState, reply: FlowEngineReplySummary? = nil, appVersion: String? = nil,
-                removal: FlowEngineRemoval? = nil, retry: FlowEngineStartRetry? = nil) {
+                removal: FlowEngineRemoval? = nil, retry: FlowEngineStartRetry? = nil,
+                coexistence: CoexistenceGuard = .clear, otherProxies: [String] = []) {
         self.enabled = enabled
         self.removal = removal?.rawValue
         self.retry = retry?.rawValue
+        if coexistence != .clear {
+            self.coexistence = coexistence.rawValue
+            self.otherProxies = otherProxies.isEmpty ? nil : otherProxies
+        }
         self.state = state.code
         self.reason = state.reasonCode
         // Also with no reply: a replacement waiting for approval has none.
@@ -273,6 +294,12 @@ public struct FlowEngineStatus: Codable, Equatable, Sendable {
         case nil: break
         }
         var out = [line]
+        if let coexistence {
+            let names = (otherProxies ?? []).joined(separator: ", ")
+            out.append(coexistence == CoexistenceGuard.blocked.rawValue
+                ? "  another app's transparent proxy runs (\(names)): not started, since two can stall every connection. vpnb engine.on anyway=yes starts it anyway"
+                : "  running beside another app's transparent proxy (\(names)), allowed with turn on anyway")
+        }
         for r in rules ?? [] {
             out.append("  rule \(r.ruleId): \(r.claimed) around the VPN, \(r.bound) bound to an interface (not served)")
         }

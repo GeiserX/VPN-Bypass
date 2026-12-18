@@ -1,0 +1,353 @@
+// ProxyCoexistenceTests.swift
+// Issue #297: with Proxifier's transparent proxy running, turning per-app routing on stopped all
+// traffic. These cover reading the other apps' app proxies, DNS proxies and content filters from
+// the Network Extension configuration archive, telling which run, and the guard's verdict; and
+// the guard in FlowEngineManager: it holds per-app routing, Turn On Anyway starts it, a new proxy
+// asks again, Stop Allowing and turning it off take the choice back.
+//
+// The fixtures are keyed archives shaped like /Library/Preferences/com.apple.networkextension.plist
+// (read on two Macs on 2026-12-18): NEConfiguration with Application and ApplicationName, an NEVPN
+// with TunnelType and Enabled whose NETunnelProviderProtocol carries NEProviderBundleIdentifier and
+// DesignatedRequirement, an NEContentFilter with Enabled. Names are made up except Proxifier's,
+// whose provider and team come from its `systemextensionsctl list` line.
+
+import XCTest
+@testable import VPNBypassCore
+import VPNBypassPolicy
+
+@objc(VPNBypassTestsCoexistenceProtocol)
+private final class FixtureProviderProtocol: NSObject, NSCoding {
+    let provider: String
+    let team: String
+    let quoted: Bool
+    init(provider: String, team: String, quoted: Bool = true) { self.provider = provider; self.team = team; self.quoted = quoted }
+    required init?(coder: NSCoder) { nil }
+    func encode(with coder: NSCoder) {
+        coder.encode(provider, forKey: "PluginType")
+        coder.encode(provider, forKey: "NEProviderBundleIdentifier")
+        let ou = quoted ? "\"\(team)\"" : team
+        coder.encode("identifier \"\(provider)\" and anchor apple generic and certificate leaf[subject.OU] = \(ou)",
+                     forKey: "DesignatedRequirement")
+        coder.encode(4, forKey: "Type")
+    }
+}
+
+@objc(VPNBypassTestsCoexistenceVPN)
+private final class FixtureNEVPN: NSObject, NSCoding {
+    let tunnelType: Int
+    let enabled: Bool
+    let proto: FixtureProviderProtocol
+    init(tunnelType: Int, enabled: Bool, proto: FixtureProviderProtocol) {
+        self.tunnelType = tunnelType; self.enabled = enabled; self.proto = proto
+    }
+    required init?(coder: NSCoder) { nil }
+    func encode(with coder: NSCoder) {
+        coder.encode(tunnelType, forKey: "TunnelType")
+        coder.encode(false, forKey: "OnDemandEnabled")
+        coder.encode(enabled, forKey: "Enabled")
+        coder.encode(proto, forKey: "Protocol")
+    }
+}
+
+@objc(VPNBypassTestsCoexistenceSection)
+private final class FixtureSection: NSObject, NSCoding {
+    let enabled: Bool
+    let proto: FixtureProviderProtocol?
+    init(enabled: Bool, proto: FixtureProviderProtocol? = nil) { self.enabled = enabled; self.proto = proto }
+    required init?(coder: NSCoder) { nil }
+    func encode(with coder: NSCoder) {
+        coder.encode(enabled, forKey: "Enabled")
+        coder.encode(proto, forKey: "Protocol")
+    }
+}
+
+@objc(VPNBypassTestsCoexistenceFilter)
+private final class FixtureContentFilter: NSObject, NSCoding {
+    let enabled: Bool
+    init(enabled: Bool) { self.enabled = enabled }
+    required init?(coder: NSCoder) { nil }
+    func encode(with coder: NSCoder) { coder.encode(enabled, forKey: "Enabled") }
+}
+
+@objc(VPNBypassTestsCoexistenceConfiguration)
+private final class FixtureNEConfiguration: NSObject, NSCoding {
+    let name: String
+    let application: String?
+    let applicationName: String?
+    let vpn: FixtureNEVPN?
+    let dnsProxy: FixtureSection?
+    let filter: FixtureContentFilter?
+    init(name: String, application: String?, applicationName: String?, vpn: FixtureNEVPN? = nil,
+         dnsProxy: FixtureSection? = nil, filter: FixtureContentFilter? = nil) {
+        self.name = name; self.application = application; self.applicationName = applicationName
+        self.vpn = vpn; self.dnsProxy = dnsProxy; self.filter = filter
+    }
+    required init?(coder: NSCoder) { nil }
+    func encode(with coder: NSCoder) {
+        coder.encode(name, forKey: "Name")
+        coder.encode(NSUUID(), forKey: "Identifier")
+        coder.encode(application, forKey: "Application")
+        coder.encode(applicationName, forKey: "ApplicationName")
+        coder.encode(1, forKey: "Grade")
+        coder.encode(vpn, forKey: "VPN")
+        coder.encode(dnsProxy, forKey: "DNSProxy")
+        coder.encode(filter, forKey: "ContentFilter")
+    }
+}
+
+private func coexistenceArchive(_ entries: [(String, FixtureNEConfiguration)]) -> Data {
+    let archiver = NSKeyedArchiver(requiringSecureCoding: false)
+    archiver.setClassName("NEConfiguration", for: FixtureNEConfiguration.self)
+    archiver.setClassName("NEVPN", for: FixtureNEVPN.self)
+    archiver.setClassName("NETunnelProviderProtocol", for: FixtureProviderProtocol.self)
+    archiver.setClassName("NEDNSProxy", for: FixtureSection.self)
+    archiver.setClassName("NEContentFilter", for: FixtureContentFilter.self)
+    archiver.encode(1, forKey: "Version")
+    archiver.encode(42, forKey: "Generation")
+    for (id, config) in entries { archiver.encode(config, forKey: id) }
+    archiver.finishEncoding()
+    return archiver.encodedData
+}
+
+private let proxifierProvider = "com.initex.proxifier.v3.macos.ProxifierExtension"
+
+private func appProxy(_ name: String, app: String, provider: String, team: String, enabled: Bool = true,
+                      tunnelType: Int = 2, quoted: Bool = true) -> FixtureNEConfiguration {
+    FixtureNEConfiguration(name: name + " configuration", application: app, applicationName: name,
+                           vpn: FixtureNEVPN(tunnelType: tunnelType, enabled: enabled,
+                                             proto: FixtureProviderProtocol(provider: provider, team: team, quoted: quoted)))
+}
+
+/// A Mac like the reporter's and the maintainer's together: Proxifier, VPN Bypass itself, a
+/// split-tunnel VPN that is also an app proxy (GlobalProtect's shape), a packet tunnel, a DNS
+/// proxy and two content filters.
+private func sampleArchive() -> Data {
+    coexistenceArchive([
+        ("11111111-0000-0000-0000-000000000001", appProxy("Proxifier", app: "com.initex.proxifier.v3.macos",
+                                                           provider: proxifierProvider, team: "NXELXU5YLW")),
+        ("11111111-0000-0000-0000-000000000002", appProxy("VPN Bypass", app: "com.geiserx.vpn-bypass",
+                                                           provider: "com.geiserx.vpn-bypass.proxy", team: "624WUVM8B4")),
+        ("11111111-0000-0000-0000-000000000003", appProxy("Made-up Split VPN", app: "test.madeup.split",
+                                                           provider: "test.madeup.split.extension", team: "SPLIT00001",
+                                                           quoted: false)),
+        ("11111111-0000-0000-0000-000000000004", appProxy("Made-up Tunnel", app: "test.madeup.tunnel",
+                                                           provider: "test.madeup.tunnel.extension", team: "TUNNEL0001",
+                                                           tunnelType: 1)),
+        ("11111111-0000-0000-0000-000000000005", FixtureNEConfiguration(
+            name: "dns", application: "test.madeup.dns", applicationName: "Made-up DNS",
+            dnsProxy: FixtureSection(enabled: true, proto: FixtureProviderProtocol(provider: "test.madeup.dns.extension",
+                                                                                   team: "DNSDNS0001")))),
+        ("11111111-0000-0000-0000-000000000006", FixtureNEConfiguration(
+            name: "filter", application: "test.madeup.filter", applicationName: nil, filter: FixtureContentFilter(enabled: true))),
+        ("11111111-0000-0000-0000-000000000007", FixtureNEConfiguration(
+            name: "off filter", application: "test.madeup.offfilter", applicationName: "Off Filter",
+            filter: FixtureContentFilter(enabled: false))),
+    ])
+}
+
+final class ProxyCoexistenceTests: XCTestCase {
+
+    // MARK: - The archive
+
+    func testReadsOtherAppsProxiesAndFiltersAndLeavesOutOurs() throws {
+        let configurations = try XCTUnwrap(ProxyCoexistence.configurations(from: sampleArchive()))
+        let report = ProxyCoexistence.report(configurations, runningProviders: [proxifierProvider])
+        XCTAssertEqual(report.extensions, [
+            CoexistingExtension(kind: .appProxy, name: "Proxifier", application: "com.initex.proxifier.v3.macos",
+                                provider: proxifierProvider, team: "NXELXU5YLW", enabled: true, running: true),
+            CoexistingExtension(kind: .appProxy, name: "Made-up Split VPN", application: "test.madeup.split",
+                                provider: "test.madeup.split.extension", team: "SPLIT00001", enabled: true, running: false),
+            CoexistingExtension(kind: .dnsProxy, name: "Made-up DNS", application: "test.madeup.dns",
+                                provider: "test.madeup.dns.extension", team: "DNSDNS0001", enabled: true, running: false),
+            CoexistingExtension(kind: .contentFilter, name: "test.madeup.filter", application: "test.madeup.filter",
+                                enabled: true),
+            CoexistingExtension(kind: .contentFilter, name: "Off Filter", application: "test.madeup.offfilter",
+                                enabled: false),
+        ], "VPN Bypass's own entry and the packet tunnel are not listed; a filter with no app name shows its bundle id")
+        XCTAssertEqual(report.activeProxies.map(\.name), ["Proxifier"], "enabled and running app proxies only")
+        XCTAssertEqual(report.declinedTeams, ["DNSDNS0001", "NXELXU5YLW", "SPLIT00001"],
+                       "every enabled app or DNS proxy's team, running or not; never a filter's")
+    }
+
+    func testDataThatIsNotAnArchiveReadsAsNothing() {
+        XCTAssertNil(ProxyCoexistence.configurations(from: Data("not a plist".utf8)))
+        XCTAssertEqual(ProxyCoexistence.verdict(nil, accepted: []), .clear, "unreadable is the old behaviour")
+    }
+
+    func testTheTeamComesFromTheDesignatedRequirementQuotedOrNot() {
+        XCTAssertEqual(ProxyCoexistence.team(fromRequirement: #"identifier "x" and certificate leaf[subject.OU] = "624WUVM8B4""#), "624WUVM8B4")
+        XCTAssertEqual(ProxyCoexistence.team(fromRequirement: "anchor apple generic and certificate leaf[subject.OU] = PXPZ95SK77)"), "PXPZ95SK77")
+        XCTAssertNil(ProxyCoexistence.team(fromRequirement: "anchor apple"))
+        XCTAssertNil(ProxyCoexistence.team(fromRequirement: nil))
+    }
+
+    func testAProviderRunsWhenItsSystemExtensionOrNamedExecutableRuns() {
+        let paths = [
+            "/Library/SystemExtensions/0A1B/\(proxifierProvider).systemextension/Contents/MacOS/\(proxifierProvider)",
+            "/Library/SystemExtensions/0C2D/test.other.systemextension/Contents/MacOS/netext",
+            "/usr/local/bin/test.named.provider",
+            "/Applications/Made-up.app/Contents/MacOS/test.madeup.split.extension.helper",
+        ]
+        let candidates: Set = [proxifierProvider, "test.other", "test.named.provider", "test.madeup.split.extension"]
+        XCTAssertEqual(ProxyCoexistence.runningProviders(paths: paths, candidates: candidates),
+                       [proxifierProvider, "test.other", "test.named.provider"],
+                       "a path that only contains the id inside another name does not count")
+    }
+
+    // MARK: - The verdict
+
+    func testOnlyARunningAppProxyOfAnotherAppHoldsPerAppRouting() {
+        let filter = CoexistingExtension(kind: .contentFilter, name: "Microsoft Defender", enabled: true)
+        let dns = CoexistingExtension(kind: .dnsProxy, name: "Made-up DNS", provider: "d", enabled: true, running: true)
+        let idle = CoexistingExtension(kind: .appProxy, name: "GlobalProtect", provider: "g", enabled: true, running: false)
+        let off = CoexistingExtension(kind: .appProxy, name: "Off", provider: "o", enabled: false, running: true)
+        XCTAssertEqual(ProxyCoexistence.verdict(ProxyCoexistenceReport(extensions: [filter, dns, idle, off]), accepted: []),
+                       .clear, "content filters, DNS proxies, and app proxies that are off or not running never hold it")
+        let proxifier = CoexistingExtension(kind: .appProxy, name: "Proxifier", provider: proxifierProvider,
+                                            enabled: true, running: true)
+        let report = ProxyCoexistenceReport(extensions: [filter, proxifier])
+        XCTAssertEqual(ProxyCoexistence.verdict(report, accepted: []), .blocked)
+        XCTAssertEqual(ProxyCoexistence.verdict(report, accepted: [proxifierProvider]), .allowed)
+        let adguard = CoexistingExtension(kind: .appProxy, name: "AdGuard", provider: "test.adguard",
+                                          enabled: true, running: true)
+        XCTAssertEqual(ProxyCoexistence.verdict(ProxyCoexistenceReport(extensions: [proxifier, adguard]),
+                                                accepted: [proxifierProvider]),
+                       .blocked, "allowing one proxy does not allow another that appears later")
+        XCTAssertEqual(ProxyCoexistenceReport(extensions: [proxifier, adguard]).activeNames, "AdGuard, Proxifier")
+    }
+
+    // MARK: - The words
+
+    func testTheLinesNameTheOtherProxyAndSayWhatToDo() {
+        let report = ProxyCoexistenceReport(extensions: [
+            CoexistingExtension(kind: .appProxy, name: "Proxifier", provider: proxifierProvider, enabled: true, running: true)])
+        let line = PerAppRouting.stateLine(.blocked(.otherTransparentProxy), coexistence: report)
+        XCTAssertTrue(line.contains("Proxifier"), line)
+        XCTAssertEqual(PerAppRouting.stateLine(.blocked(.otherTransparentProxy), coexistence: nil),
+                       FlowEngineState.blocked(.otherTransparentProxy).line())
+        XCTAssertEqual(FlowEngineState.blocked(.otherTransparentProxy).ruleReason, .perAppRoutingBlocked)
+        let status = FlowEngineStatus(enabled: true, state: .blocked(.otherTransparentProxy),
+                                      coexistence: .blocked, otherProxies: ["Proxifier"])
+        XCTAssertEqual(status.state, "blocked")
+        XCTAssertEqual(status.reason, "otherTransparentProxy")
+        XCTAssertEqual(status.coexistence, "blocked")
+        XCTAssertTrue(status.textLines.joined().contains("anyway=yes"), status.textLines.joined(separator: "\n"))
+        XCTAssertNil(FlowEngineStatus(enabled: true, state: .active, otherProxies: ["Proxifier"]).otherProxies,
+                     "nothing is said while no other proxy is in the way")
+    }
+}
+
+// MARK: - The guard in the manager
+
+@MainActor
+final class CoexistenceGuardTests: XCTestCase {
+    private var system: FakeFlowEngineSystem!
+    private var engine: FlowEngineManager!
+    private var enabled = false
+    private var allowed: [String] = []
+    private var found: ProxyCoexistenceReport?
+    private let ruleID = UUID()
+    private let directID = UUID()
+
+    private let proxifier = CoexistingExtension(kind: .appProxy, name: "Proxifier", application: "com.initex.proxifier.v3.macos",
+                                                provider: proxifierProvider, team: "NXELXU5YLW", enabled: true, running: true)
+    private let adguard = CoexistingExtension(kind: .appProxy, name: "AdGuard", provider: "test.adguard.extension",
+                                              team: "ADGUARD001", enabled: true, running: true)
+
+    override func setUp() async throws {
+        system = FakeFlowEngineSystem()
+        enabled = false
+        allowed = []
+        found = ProxyCoexistenceReport(extensions: [proxifier])
+        let e = FlowEngineManager(system: system)
+        let input = FlowPolicyCompiler.Input(
+            mode: .custom,
+            processRules: [.init(id: ruleID, pattern: "com.example.App", routeID: directID, order: 0)],
+            routes: [.init(id: directID, kind: .direct)],
+            physicalInterface: "en0")
+        e.inputs = { input }
+        e.isEnabled = { [unowned self] in self.enabled }
+        e.saveEnabled = { [unowned self] in self.enabled = $0 }
+        e.wasActivated = { false }
+        e.saveActivated = { _ in }
+        e.sleep = { _ in await Task.yield() }
+        e.heartbeatWait = { _ in try? await Task.sleep(nanoseconds: 3_600_000_000_000) }
+        e.retryWait = { _ in try? await Task.sleep(nanoseconds: 3_600_000_000_000) }
+        e.readCoexistence = { [unowned self] in self.found }
+        e.allowedProxies = { [unowned self] in self.allowed }
+        e.saveAllowedProxies = { [unowned self] in self.allowed = $0 }
+        e.appVersion = "6.6.0"
+        engine = e
+    }
+
+    private func until(_ what: String, _ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async {
+        for _ in 0..<400 where !condition() { try? await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertTrue(condition(), what, file: file, line: line)
+    }
+
+    func testAnotherTransparentProxyHoldsPerAppRoutingBeforeAnythingIsAsked() async {
+        engine.setEnabled(true)
+        await until("held by the guard") { engine.state == .blocked(.otherTransparentProxy) }
+        XCTAssertEqual(system.activationRequests + system.starts + system.sent.count, 0,
+                       "no activation request, no session, no policy")
+        XCTAssertTrue(enabled, "the switch stays on: it waits")
+        XCTAssertEqual(engine.status().coexistence, "blocked")
+        XCTAssertEqual(engine.status().otherProxies, ["Proxifier"])
+
+        // Turned off by hand before anything was installed: nothing to remove, no password prompt.
+        engine.setEnabled(false)
+        XCTAssertEqual(engine.state, .off)
+        XCTAssertEqual(system.deactivationRequests, 0)
+    }
+
+    func testTurnOnAnywayStartsItAndIsRememberedForThatProxyOnly() async {
+        engine.setEnabled(true)
+        await until("held") { engine.state == .blocked(.otherTransparentProxy) }
+        engine.turnOnAnyway()
+        await until("active beside Proxifier") { engine.state == .active }
+        XCTAssertEqual(allowed, [proxifierProvider])
+        XCTAssertEqual(engine.coexistenceVerdict, .allowed)
+        XCTAssertEqual(engine.status().coexistence, "allowed")
+
+        // A crash restarts the session; the guard looks again, and a proxy nobody allowed holds it.
+        found = ProxyCoexistenceReport(extensions: [proxifier, adguard])
+        system.crash()
+        await until("held again for AdGuard") { engine.state == .blocked(.otherTransparentProxy) }
+        XCTAssertNotEqual(system.session, .connected, "the session is not left running")
+        XCTAssertTrue(PerAppRouting.stateLine(engine.state, coexistence: engine.coexistence).contains("AdGuard"))
+    }
+
+    func testItStartsByItselfOnceTheOtherProxyStops() async {
+        engine.setEnabled(true)
+        await until("held") { engine.state == .blocked(.otherTransparentProxy) }
+        found = ProxyCoexistenceReport(extensions: [])
+        engine.inputsChanged()
+        await until("active once Proxifier is gone") { engine.state == .active }
+        XCTAssertEqual(allowed, [], "nothing was allowed")
+    }
+
+    func testStopAllowingAndTurningOffTakeTheChoiceBack() async {
+        engine.turnOnAnyway()
+        await until("active") { engine.state == .active }
+        XCTAssertEqual(allowed, [proxifierProvider], "engine.on anyway=yes allows what the first look finds")
+        engine.withdrawAllowance()
+        await until("held again") { engine.state == .blocked(.otherTransparentProxy) }
+        XCTAssertNotEqual(system.session, .connected, "Stop Allowing stops the running session")
+        XCTAssertEqual(allowed, [])
+
+        engine.turnOnAnyway()
+        await until("active again") { engine.state == .active }
+        engine.setEnabled(false)
+        XCTAssertEqual(allowed, [], "off by hand forgets Turn On Anyway")
+    }
+
+    func testWithNothingElseRunningTheGuardChangesNothing() async {
+        found = ProxyCoexistenceReport(extensions: [
+            CoexistingExtension(kind: .contentFilter, name: "Microsoft Defender", enabled: true),
+            CoexistingExtension(kind: .appProxy, name: "GlobalProtect", provider: "g", team: "PXPZ95SK77",
+                                enabled: true, running: false)])
+        engine.setEnabled(true)
+        await until("active") { engine.state == .active }
+        XCTAssertEqual(engine.status().coexistence, nil)
+    }
+}
