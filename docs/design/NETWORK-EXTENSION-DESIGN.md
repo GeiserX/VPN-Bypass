@@ -294,7 +294,9 @@ table, in this order (the spike's `FlowDecider.decide`):
    runs last, only for a flow that would otherwise be claimed, because it reads a code signature. The
    fixed list (Palo Alto `PXPZ95SK77`, Tailscale `W5364U7YZB` and the other VPN vendors, each team read
    with `codesign -dv` from the vendor's signed app where its installer is public) lives in the pure
-   `FlowDecider`; the policy adds the live tunnel owners' teams (3.3). The Apps list (`app.add`) and
+   `FlowDecider`, together with Proxifier's `NXELXU5YLW`, so a transparent proxy's own connections are
+   never claimed (issue #297); the policy adds the live tunnel owners' teams (3.3) and the teams of the
+   other proxies the coexistence guard found (3.7). The Apps list (`app.add`) and
    the app chooser refuse a declined team's app; a process rule for one (`rule.add`, the Rules page) is
    saved but serves nothing, since the extension declines its flows by team here.
 7. Otherwise claim it (return `true`) and re-emit (3.5).
@@ -321,6 +323,14 @@ do this and are the starting point.
 2. Call `flow.setMetadata(params)`. Only a connection created from those parameters afterwards carries
    the original app's metadata, so a later transparent proxy sees that app, not our extension
    (`NEAppProxyFlow.h`, `setMetadata:`).
+   We keep this after issue #297, where Proxifier ran beside us. The header says it "provides accurate
+   source app information to any subsequent NEAppProxyProvider instances that transparently proxy the
+   flow". Without it, a later proxy sees our extension, not the app. A catch-all proxy such as
+   Proxifier's default rule takes the connection either way, so removing the call would not stop the
+   overlap. It would only stop that proxy's per-app rules from matching the listed app. The live runs
+   (step gaps-12) relayed listed apps with the call in place, and our own extension never got a
+   re-emitted flow back. Two transparent proxies on one Mac are handled by the coexistence guard and
+   the safety net (3.7), not by hiding the app's identity.
 3. `nw_connection_create(endpoint, params)`. The Swift `NWConnection` API cannot carry the metadata.
 4. The endpoint is the flow's `remoteFlowEndpoint`. For a connect-by-name flow that is host:port: look
    the name up on the physical interface first (`DNSServiceGetAddrInfo` with its interface index, IPv4,
@@ -446,6 +456,26 @@ stall after a crash.
   would still stall it (R8). The UI copy says so. Only Turn off (`isEnabled = false`) removes that call.
   Pause and Resume show the new state only after the extension replies with the new policy generation;
   a Pause with no reply stops the session (3.3).
+- **Another app's transparent proxy (issue #297).** On macOS 27.2.1, with Proxifier running as a
+  catch-all transparent proxy, turning per-app routing on stalled every connection on the Mac. Apple
+  sets no order between two transparent proxies without MDM (R2), and the stall is in the kernel's
+  flow divert, so our code cannot fix it. Two safeguards make it safe and recoverable:
+  - *Coexistence guard* (`ProxyCoexistence`). Before each start, and every 30 s while it waits, the app
+    reads the Network Extension store (`/Library/Preferences/com.apple.networkextension.plist`) and the
+    running processes. If another app's transparent or app proxy is enabled and its provider runs, the
+    engine does not start (or stops) and shows `blocked` with the reason `otherTransparentProxy` and the
+    proxy's name. "Turn On Anyway" (or `vpnb engine.on anyway=yes`) remembers the proxies found at that
+    moment. A new one blocks again. Turning the switch off, or "Stop Allowing", withdraws it. The teams of
+    detected proxies, and Proxifier's team, are declined, so their own connections are never claimed
+    (3.4 step 6).
+  - *Safety net* (`PerAppSafetyNet`). While the session runs, the app tests a TCP connect to 1.1.1.1:443
+    and 8.8.8.8:443 every 20 s. The extension declines it as the app's own, so it takes the same path as
+    every app the user did not list. Failures count only with the network up and a baseline: a pass
+    with the session down in the last 10 minutes, or one since the session started. Three failures in
+    a row, at least 30 s apart from the first to the last, stop the session and test again. A pass then
+    turns per-app routing off and keeps it off (`failed`, `connectionsStalled`). A failure means the
+    network is down: the session starts again, and nothing is confirmed for 5 minutes, then 10, 20 and
+    30.
 
 ### 3.8 Logging and privacy
 
@@ -730,7 +760,7 @@ there):
 | L2 | Does a claimed flow leave on the physical interface? One rule, a test binary only | owner's Mac | spike: answered (B1) |
 | L3 | Does GlobalProtect react (HIP report, enforcer, re-route) to scoped egress? | owner's Mac | spike: nothing seen in two minutes (B4); the soak answers it |
 | L4 | Which signing id and `isBound` arrive for Safari, Chrome helpers, a URLSession app, curl, an unsigned Go binary; and for bound flows, which interface? Counters only | mini, then owner's Mac | partly: the reply counts bound flows per interface kind (step 5); on the mini only other software's flows arrived bound, all `physical`. Per-app on the owner's Mac |
-| L5 | With another transparent proxy enabled too: who sees flows first, and does `setMetadata` keep attribution? | owner's Mac | open |
+| L5 | With another transparent proxy enabled too: who sees flows first, and does `setMetadata` keep attribution? | owner's Mac | partly, by a report (issue #297, macOS 27.2.1, Proxifier as a catch-all): with both running, every connection on the Mac stalled. The engine no longer runs beside another app's running transparent proxy unless the user turns it on anyway, and the safety net turns it off when connections stall (3.7). The order and the attribution are still open |
 | L6 | Sleep and wake, Wi-Fi to Ethernet: new flows still claimed and leaving on the new interface | owner's Mac | open |
 | L7 | UDP: does an include rule for UDP break Chrome QUIC for flows we decline? (gates the UDP stage) | later | open |
 | L8 | `kill -9`: what happens to new and open flows, does the OS restart it, and does the watchdog do what 3.7 says? | mini | answered: 5.4 s stall, no OS restart (step 5); with the whole signed app (step gaps-12) the first kill was restarted once in 1 s, the second within 10 minutes turned the switch off, removed the scoped route, and Remove Extension then took the configuration and the extension away (`NE-ENGINE-LIVE-RESULTS.md`) |
@@ -751,7 +781,7 @@ Before L4 is answered, every live step uses one narrow rule: a test binary, neve
 | # | Risk | Hard or impossible |
 |---|---|---|
 | R1 | Starting the proxy closes flows | **Hard, mostly answered.** The spike saw only claimed flows close, on both Macs, the VPN client's untouched (2.1). Left: the OS's own starts at boot and login (L11). An update (L9) ends the session and leaves unclaimed flows alone (step 5). Fallback if they do harm: the per-session engine (3.7) |
-| R2 | Order between several transparent proxies is unspecified without MDM; another proxy running after ours may re-route our flows into the tunnel | **Impossible to control** from our side without MDM's `Order` (an OS rule). Mitigation: `setMetadata` so attribution survives; detect and report via L5 |
+| R2 | Order between several transparent proxies is unspecified without MDM; another proxy running after ours may re-route our flows into the tunnel | **Impossible to control** from our side without MDM's `Order` (an OS rule). Mitigation: `setMetadata` so attribution survives (3.5 step 2). Issue #297 showed that two of them can stall every connection on macOS 27.2.1, so the coexistence guard waits while another app's transparent proxy runs, and the safety net turns per-app routing off when connections stall while it runs (3.7) |
 | R3 | A VPN with `includeAllNetworks` or `enforceRoutes` | **Impossible** to escape: Apple says it supersedes scoping by apps, and `NETransparentProxyManager` cannot opt out. We stand down and say so (3.7) |
 | R4 | MDM sets `AllowUserOverrides=false` | **Impossible** on that Mac unless its admin allow-lists team 624WUVM8B4. Kernel engine stays |
 | R5 | Bad profile kills the whole app at launch | **Hard.** Seen in the spike (2.1). Release launch gate proven red (6.3), or the nested activator |
