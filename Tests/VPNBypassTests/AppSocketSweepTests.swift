@@ -168,12 +168,36 @@ final class AppSocketSweepTests: XCTestCase {
         XCTAssertTrue(missing.unreadable)
     }
 
-    func testTheIdentityIsCachedUnderPathModificationAndInode() async {
+    func testTheIdentityIsCachedUnderPathModificationAndInode() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ids-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("tool")
+        try Data("a".utf8).write(to: file)
         let counter = Counter()
         let identities = AppProcessIdentities(read: { _ in counter.bump(); return .init(signingID: "x", team: nil) })
-        _ = await identities.identity(path: "/usr/bin/true")
-        _ = await identities.identity(path: "/usr/bin/true")
-        XCTAssertEqual(counter.value, 1)
+        _ = await identities.identity(path: file.path)
+        _ = await identities.identity(path: file.path)
+        XCTAssertEqual(counter.value, 1, "same path, mtime and inode: cached")
+
+        // Touched: a new modification time, same inode.
+        let inode = try FileManager.default.attributesOfItem(atPath: file.path)[.systemFileNumber] as? Int
+        let fixed = Date(timeIntervalSince1970: 1_800_000_000)   // whole seconds: copied exactly below
+        try FileManager.default.setAttributes([.modificationDate: fixed], ofItemAtPath: file.path)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: file.path)[.systemFileNumber] as? Int, inode)
+        _ = await identities.identity(path: file.path)
+        XCTAssertEqual(counter.value, 2, "a new mtime is read again")
+
+        // Replaced: another inode at the same path, with the same modification time.
+        let other = dir.appendingPathComponent("tool.new")
+        try Data("b".utf8).write(to: other)
+        try FileManager.default.setAttributes([.modificationDate: fixed], ofItemAtPath: other.path)
+        _ = rename(other.path, file.path)
+        XCTAssertNotEqual(try FileManager.default.attributesOfItem(atPath: file.path)[.systemFileNumber] as? Int, inode)
+        _ = await identities.identity(path: file.path)
+        XCTAssertEqual(counter.value, 3, "a new inode is read again")
+        _ = await identities.identity(path: file.path)
+        XCTAssertEqual(counter.value, 3)
     }
 
     // MARK: - Live (S5)

@@ -158,6 +158,23 @@ final class AppRoutesRouteManagerTests: XCTestCase {
         XCTAssertTrue(rm.pendingAppKernelAdds.isEmpty)
     }
 
+    func testAKeptAddressStillOursInTheKernelStaysPending() async {
+        let fake = FakeAppRoutesHelper()
+        fake.ours = ["151.101.1.9": gw]
+        fake.stuck = ["151.101.1.9"]
+        let savedTable = rm.appRoutes.kernelTable
+        defer { rm.appRoutes.kernelTable = savedTable }
+        rm.appRoutes.kernelTable = { fake.table }
+        rm.appRoutes.helper = fake
+        rm.pendingAppKernelAdds = ["151.101.1.9": gw]
+        await rm.sweepPendingAppKernelAdds()
+        XCTAssertEqual(rm.pendingAppKernelAdds, ["151.101.1.9": gw], "a failed delete keeps the tracking")
+        fake.stuck = []
+        await rm.sweepPendingAppKernelAdds()
+        XCTAssertTrue(rm.pendingAppKernelAdds.isEmpty)
+        XCTAssertNil(fake.ours["151.101.1.9"])
+    }
+
     func testANoAnswerKeepsThePendingAddForTheNextSweep() async {
         let fake = FakeAppRoutesHelper()
         fake.answerRemoves = false

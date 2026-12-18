@@ -6343,20 +6343,23 @@ final class RouteManager: ObservableObject {
 
     /// Removes the per-app adds that never reached `activeRoutes` through the guarded delete, one
     /// call per gateway. An address another entry holds stays. An address the helper did not
-    /// answer for stays in the set for the next sweep.
-    func sweepPendingAppKernelAdds() async {
+    /// answer for, or kept while the kernel still shows our host route there (a failed delete),
+    /// stays in the set for the next sweep; a kept one that is no longer ours leaves it.
+    func sweepPendingAppKernelAdds(engine: AppRoutesEngine? = nil) async {
         guard !pendingAppKernelAdds.isEmpty else { return }
+        let engine = engine ?? appRoutes
         let tracked = Set(activeRoutes.map(\.destination)).union(pendingKernelAdds)
         let byGateway = Dictionary(grouping: pendingAppKernelAdds.filter { !tracked.contains($0.key) }, by: \.value)
         // Held by another entry: no longer ours to remove, and no longer pending.
         for (ip, _) in pendingAppKernelAdds where tracked.contains(ip) { pendingAppKernelAdds[ip] = nil }
-        let helper = appRoutes.helper
+        let helper = engine.helper
         for (gateway, entries) in byGateway {
             let ips = entries.map(\.key).sorted()
             for start in stride(from: 0, to: ips.count, by: AppRoutesEngine.maxPerCall) {
                 let chunk = Array(ips[start..<min(start + AppRoutesEngine.maxPerCall, ips.count)])
                 guard let reply = await helper.removeAppRoutes(chunk, gateway: gateway) else { continue }
-                for ip in reply.removed + reply.kept where pendingAppKernelAdds[ip] == gateway {
+                let stuck = engine.stillOurs(reply.kept, gateway: gateway)
+                for ip in reply.removed + reply.kept where !stuck.contains(ip) && pendingAppKernelAdds[ip] == gateway {
                     pendingAppKernelAdds[ip] = nil
                 }
                 if !reply.removed.isEmpty {

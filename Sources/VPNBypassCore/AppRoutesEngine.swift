@@ -72,7 +72,9 @@ final class AppRoutesEngine: ObservableObject {
     var resolvers: () async -> [ScutilDNS.Resolver]
     var policyInput: () async -> FlowPolicyCompiler.Input
     var ownUID: uid_t = getuid()
-    /// Off in tests: the passes are driven by hand.
+    /// An apply waits for the reconnect to settle (design L5).
+    var reconnectPending: () -> Bool
+    /// Off in tests: the passes (and retries) are driven by hand.
     var timersEnabled = true
 
     // MARK: State
@@ -154,6 +156,7 @@ final class AppRoutesEngine: ObservableObject {
             ScutilDNS.parse(await manager.runProcessAsync("/usr/sbin/scutil", arguments: ["--dns"], timeout: 3)?.output ?? "")
         }
         policyInput = { [unowned manager] in await manager.flowPolicyInput() }
+        reconnectPending = { [unowned manager] in manager.pendingReconnectApply != nil }
     }
 
     // MARK: - Triggers
@@ -286,7 +289,9 @@ final class AppRoutesEngine: ObservableObject {
             return
         }
         let input = await policyInput()
-        guard !manager.isShuttingDown, manager.config.flowEngine.wantsRoutes else { return }
+        guard !manager.isShuttingDown else { return }
+        // Turned off while the input was read: off now, not on the next change.
+        guard manager.config.flowEngine.wantsRoutes else { return await stand(.off) }
         let compiled = FlowPolicyCompiler.compile(input, generation: 0)
         policy = compiled
 
@@ -295,7 +300,7 @@ final class AppRoutesEngine: ObservableObject {
         if input.mode == .vpnOnly { return await stand(.paused(.vpnOnly)) }
         if !manager.isVPNConnected { return await stand(.waitingForVPN) }
         guard let gateway = manager.localGateway, !gateway.isEmpty else { return await stand(.noNetwork) }
-        if suspended || manager.pendingReconnectApply != nil { return await stand(.waitingForRoutes) }
+        if suspended || reconnectPending() { return await stand(.waitingForRoutes) }
 
         // The router changed: what is held points at the old one. Take it out through the old
         // gateway (ESRCH counts as removed) and learn again through the new one.
@@ -316,9 +321,13 @@ final class AppRoutesEngine: ObservableObject {
         let dropped = heldRoutes().filter { !directIDs.contains(AppRouteSource.ruleID(of: $0.source) ?? "") }
         if !dropped.isEmpty {
             engineEpoch &+= 1
-            await removeEntries(dropped)
+            if !(await removeEntries(dropped)).isEmpty { scheduleRetry() }
         }
-        if ledger.keep(only: directIDs.union(launchLedgerHandled ? [] : Set(ledger.seen.keys))) { ledgerDirty = true }
+        // A route whose removal failed is still in the kernel: its ledger entry stays with it, so
+        // a crash before the retry still finds it at the next launch.
+        let stillHeldRules = Set(heldRoutes().compactMap { AppRouteSource.ruleID(of: $0.source) })
+        let keptRules = directIDs.union(stillHeldRules).union(launchLedgerHandled ? [] : Set(ledger.seen.keys))
+        if ledger.keep(only: keptRules) { ledgerDirty = true }
         limiter.keep(only: Set(directIDs.map { AppRouteSource.source(for: $0) }))
         matched = matched.filter { directIDs.contains($0.value.ruleID) }
 
@@ -337,15 +346,20 @@ final class AppRoutesEngine: ObservableObject {
         let refused = heldRoutes().filter { safetyGuard.refusal(for: $0.destination) != nil }
         if !refused.isEmpty {
             manager.log(.info, "Per-app routing (Routes): \(Set(refused.map(\.destination)).count) route(s) taken out, the guard refuses them now")
-            await removeEntries(refused)
+            if !(await removeEntries(refused)).isEmpty { scheduleRetry() }
         }
+        // A direct-path failure whose removal failed: tried again here, on the retry's pass.
+        let now = now()
+        let backedOff = heldRoutes().filter { backoffUntil[$0.destination].map { $0 > now } ?? false }
+        if !backedOff.isEmpty, !(await removeEntries(backedOff)).isEmpty { scheduleRetry() }
+
+        await handleLaunchLedgerIfNeeded(wanted: directIDs, gateway: gateway)
 
         // A pass that waited may find another state now; the next pass decides.
-        guard manager.localGateway == gateway, manager.isVPNConnected, !manager.isPaused, !suspended else {
+        guard mayStayActive(gateway: gateway) else {
             requestSync()
             return
         }
-        handleLaunchLedgerIfNeeded(wanted: directIDs, gateway: gateway)
         setState(.active)
         startTimers()
         publishStatus()
@@ -358,8 +372,17 @@ final class AppRoutesEngine: ObservableObject {
         setState(next)
         await teardown()
         // Routes off, rule gone, VPN down: the previous run's leftovers are cleaned up all the same.
-        if !suspended { handleLaunchLedgerIfNeeded(wanted: [], gateway: nil) }
+        await handleLaunchLedgerIfNeeded(wanted: [], gateway: nil)
         publishStatus()
+    }
+
+    /// Everything `sync()` checked before its awaits still holds.
+    private func mayStayActive(gateway: String) -> Bool {
+        !manager.isShuttingDown && manager.config.flowEngine.wantsRoutes
+            && helper.isReadyForAppRoutes && helper.supportsAppRoutes
+            && manager.localGateway == gateway && manager.isVPNConnected && !manager.isPaused
+            && manager.vpnKillSwitch == nil && manager.config.routingMode != .vpnOnly
+            && !suspended && !reconnectPending()
     }
 
     private func setState(_ next: AppRoutesState) {
@@ -408,15 +431,30 @@ final class AppRoutesEngine: ObservableObject {
             manager.log(.info, "Per-app routing (Routes): \(Set(held.map(\.destination)).count - failed.count) route(s) removed"
                         + (failed.isEmpty ? "" : ", \(failed.count) kept until the helper can remove them"))
         }
+        // Adds whose answer never came, or whose stray removal failed: taken out with the rest.
+        if !(await sweepPendingAppAdds()) { scheduleRetry() }
         if launchLedgerHandled { forgetLedgerEntriesNotHeld(saveNow: true) }
     }
 
+    /// The guarded sweep of `pendingAppKernelAdds` (design L1). True when nothing is left.
+    @discardableResult
+    private func sweepPendingAppAdds() async -> Bool {
+        guard !manager.pendingAppKernelAdds.isEmpty else { return true }
+        await manager.sweepPendingAppKernelAdds(engine: self)
+        return manager.pendingAppKernelAdds.isEmpty
+    }
+
+    /// A retry pass is due (tests read it; with the timers off no pass is started).
+    private(set) var retryScheduled = false
+
     private func scheduleRetry() {
-        guard retryTask == nil else { return }
+        retryScheduled = true
+        guard timersEnabled, retryTask == nil else { return }
         retryTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(Self.teardownRetryDelay * 1_000_000_000))
             guard let self, !Task.isCancelled else { return }
             self.retryTask = nil
+            self.retryScheduled = false
             self.requestSync()
         }
     }
@@ -460,7 +498,7 @@ final class AppRoutesEngine: ObservableObject {
     /// Of the addresses the helper kept, those still our host route through `gateway`: the delete
     /// failed. The rest are not ours (any more), so their entries go without a delete. Unknown
     /// when the table cannot be read: all of them count as failed and are tried again.
-    private func stillOurs(_ kept: [String], gateway: String) -> Set<String> {
+    func stillOurs(_ kept: [String], gateway: String) -> Set<String> {
         guard !kept.isEmpty else { return [] }
         guard let table = kernelTable() else { return Set(kept) }
         let ours = Self.ourHostRoutes(table)
@@ -478,8 +516,9 @@ final class AppRoutesEngine: ObservableObject {
     }
 
     /// Addresses an add installed that nothing may keep: removed at once through the guarded
-    /// delete (design L2), unless another entry or an in-flight listed add holds them. One the
-    /// helper did not answer for stays in `pendingAppKernelAdds` for the next sweep.
+    /// delete (design L2), unless another entry or an in-flight listed add holds them. One whose
+    /// removal is not confirmed is (again) in `pendingAppKernelAdds` for the next sweep: a
+    /// teardown's sweep may have cleared it while the add was still out.
     private func removeStrays(_ ips: [String], gateway: String) async {
         let held = Set(manager.activeRoutes.map(\.destination)).union(manager.pendingKernelAdds)
         for ip in ips where held.contains(ip) && manager.pendingAppKernelAdds[ip] == gateway {
@@ -489,10 +528,17 @@ final class AppRoutesEngine: ObservableObject {
         guard !strays.isEmpty else { return }
         for start in stride(from: 0, to: strays.count, by: Self.maxPerCall) {
             let chunk = Array(strays[start..<min(start + Self.maxPerCall, strays.count)])
-            guard let reply = await helper.removeAppRoutes(chunk, gateway: gateway) else { continue }
+            guard let reply = await helper.removeAppRoutes(chunk, gateway: gateway) else {
+                for ip in chunk { manager.pendingAppKernelAdds[ip] = gateway }
+                continue
+            }
             let failed = stillOurs(reply.kept, gateway: gateway)
-            for ip in chunk where !failed.contains(ip) && manager.pendingAppKernelAdds[ip] == gateway {
-                manager.pendingAppKernelAdds[ip] = nil
+            for ip in chunk {
+                if failed.contains(ip) {
+                    manager.pendingAppKernelAdds[ip] = gateway
+                } else if manager.pendingAppKernelAdds[ip] == gateway {
+                    manager.pendingAppKernelAdds[ip] = nil
+                }
             }
         }
         manager.log(.info, "Per-app routing (Routes): \(strays.count) route(s) added while it stopped were taken out again")
@@ -503,25 +549,33 @@ final class AppRoutesEngine: ObservableObject {
     /// Once, at the first pass after an apply committed. A ledger address still in the kernel as
     /// our host route through the current gateway, for a rule still Direct, seen within the
     /// unowned cap and allowed by the guard, is tracked again. Any other one is removed through
-    /// the guarded delete when nothing else holds it, and forgotten.
-    private func handleLaunchLedgerIfNeeded(wanted: Set<String>, gateway: String?) {
+    /// the guarded delete when nothing else holds it. A ledger entry goes only once its route is
+    /// confirmed gone, so a crash or a helper that cannot answer leaves it for the next try:
+    /// cleanup waits for a ready helper, and any failure leaves the flag down and retries.
+    private func handleLaunchLedgerIfNeeded(wanted: Set<String>, gateway: String?) async {
         guard !launchLedgerHandled, !suspended else { return }
         guard !ledger.seen.isEmpty else {
             launchLedgerHandled = true
             return
         }
-        // A failed read leaves the flag down, so the next pass tries again.
-        guard let table = kernelTable() else { return }
-        launchLedgerHandled = true
+        // Without the helper nothing can be removed; its restart syncs again.
+        guard helper.isReadyForAppRoutes, helper.supportsAppRoutes else { return }
+        guard let table = kernelTable() else {
+            scheduleRetry()
+            return
+        }
         let ours = Self.ourHostRoutes(table)
         let now = now()
         var adopted = 0
-        var cleanup: [String: Set<String>] = [:]
+        // Gateway -> address -> the rules whose ledger entries wait for its removal.
+        var cleanup: [String: [String: Set<String>]] = [:]
         for (rule, ips) in ledger.seen {
             let source = AppRouteSource.source(for: rule)
             for (ip, seen) in ips {
                 guard let kernel = ours[ip], let kernelGateway = Self.gatewayString(kernel) else {
+                    // Not ours in the kernel: nothing to remove.
                     ledger.remove(ip, suffix: rule)
+                    ledgerDirty = true
                     continue
                 }
                 if wanted.contains(rule), kernelGateway == gateway, now.timeIntervalSince(seen) <= Self.unownedCap,
@@ -534,32 +588,48 @@ final class AppRoutesEngine: ObservableObject {
                     }
                     continue
                 }
-                ledger.remove(ip, suffix: rule)
-                cleanup[kernelGateway, default: []].insert(ip)
+                cleanup[kernelGateway, default: [:]][ip, default: []].insert(rule)
             }
         }
-        ledgerDirty = true
-        // After the apply commit: a listed route at the same address is in activeRoutes and stays.
-        let held = Set(manager.activeRoutes.map(\.destination)).union(manager.pendingKernelAdds)
-        let toRemove = cleanup.mapValues { $0.subtracting(held) }.filter { !$0.value.isEmpty }
-        if adopted > 0 { manager.log(.info, "Per-app routing (Routes): \(adopted) route(s) from the last run tracked again") }
-        saveLedger()
-        guard !toRemove.isEmpty else { return }
-        let helper = self.helper
-        let manager = self.manager
-        Task { @MainActor in
-            var removed = 0
-            for (gateway, ips) in toRemove.sorted(by: { $0.key < $1.key }) {
-                let list = ips.sorted()
-                for start in stride(from: 0, to: list.count, by: Self.maxPerCall) {
-                    let chunk = Array(list[start..<min(start + Self.maxPerCall, list.count)])
-                    // Held again meanwhile (a listed route at the same address): stays.
-                    let free = chunk.filter { ip in !manager.activeRoutes.contains { $0.destination == ip } }
-                    guard !free.isEmpty else { continue }
-                    removed += await helper.removeAppRoutes(free, gateway: gateway)?.removed.count ?? 0
+        if adopted > 0 {
+            ledgerDirty = true
+            manager.log(.info, "Per-app routing (Routes): \(adopted) route(s) from the last run tracked again")
+        }
+
+        var failed = false
+        var removed = 0
+        for (gw, byIP) in cleanup.sorted(by: { $0.key < $1.key }) {
+            let list = byIP.keys.sorted()
+            for start in stride(from: 0, to: list.count, by: Self.maxPerCall) {
+                let chunk = Array(list[start..<min(start + Self.maxPerCall, list.count)])
+                // After the apply commit a listed route (or a route adopted for another rule) at
+                // the same address is in activeRoutes: the kernel route is its now, and stays.
+                let held = Set(manager.activeRoutes.map(\.destination)).union(manager.pendingKernelAdds)
+                var confirmed = Set(chunk.filter { held.contains($0) })
+                let free = chunk.filter { !held.contains($0) }
+                if !free.isEmpty {
+                    if let reply = await helper.removeAppRoutes(free, gateway: gw) {
+                        let stuck = stillOurs(reply.kept, gateway: gw)
+                        removed += reply.removed.count
+                        confirmed.formUnion(free.filter { !stuck.contains($0) })
+                        if !stuck.isEmpty { failed = true }
+                    } else {
+                        failed = true
+                    }
                 }
+                for ip in confirmed {
+                    for rule in byIP[ip] ?? [] { ledger.remove(ip, suffix: rule) }
+                }
+                if !confirmed.isEmpty { ledgerDirty = true }
             }
-            manager.log(.info, "Per-app routing (Routes): \(removed) route(s) left by the last run removed")
+        }
+        if removed > 0 { manager.log(.info, "Per-app routing (Routes): \(removed) route(s) left by the last run removed") }
+        if ledgerDirty { saveLedger() }
+        if failed {
+            manager.log(.warning, "Per-app routing (Routes): some routes left by the last run could not be removed yet; trying again")
+            scheduleRetry()
+        } else {
+            launchLedgerHandled = true
         }
     }
 
@@ -736,7 +806,8 @@ final class AppRoutesEngine: ObservableObject {
         let failed = Set(failedIPs)
         for ip in failed { backoffUntil[ip] = now.addingTimeInterval(Self.backoff) }
         manager.log(.warning, "Per-app routing (Routes): the direct path failed for \(failed.count) server(s); they use the VPN again for 30 minutes")
-        await removeEntries(heldRoutes().filter { failed.contains($0.destination) })
+        // A failed removal is tried again by the retry's pass (sync removes a backed-off route).
+        if !(await removeEntries(heldRoutes().filter { failed.contains($0.destination) })).isEmpty { scheduleRetry() }
     }
 
     /// Guards the new remotes and adds the ones that pass, at most `maxPerCall` per tick.
@@ -863,9 +934,18 @@ final class AppRoutesEngine: ObservableObject {
         maintaining = true
         defer { maintaining = false }
         let epoch = engineEpoch
-        let peers = await openPeers()
+        // The connection list only serves the idle expiry: no netstat with nothing held.
+        let peers = heldRoutes().isEmpty ? nil : await openPeers()
         guard epoch == engineEpoch, state == .active else { return }
         let now = now()
+        // An add whose answer never came (or whose stray removal failed) stays in the pending
+        // set; it is swept here, never while an add is out (both hold the route-operation lock).
+        if !manager.pendingAppKernelAdds.isEmpty, manager.acquireRouteOperation() {
+            // What is left is tried again on the next maintenance, or by the next teardown.
+            await sweepPendingAppAdds()
+            manager.releaseRouteOperation()
+            guard epoch == engineEpoch, state == .active else { return }
+        }
         await checkDirectPaths(now: now)
         await expire(at: now, openPeers: peers)
         forgetVanished()
