@@ -544,6 +544,36 @@ final class HelperManager: ObservableObject {
     /// The running helper serves a wildcard from a DNS server on this Mac; an older one drops such a spec.
     var supportsLocalUpstream: Bool { runningHelperSupports(MethodSince.localUpstream) }
 
+    // MARK: - Per-app route calls (2.12.0)
+
+    func addAppRoutes(_ ips: [String], gateway: String, guard g: WildcardSafetyGuard) async -> AppRoutesInstallReply? {
+        guard isHelperInstalled, supportsAppRoutes, ips.count <= 64 else { return nil }
+        let connection = getOrCreateConnection()
+        return await withXPCDeadline(seconds: xpcTimeout, fallback: AppRoutesInstallReply?.none) { once in
+            guard let helper = connection.remoteObjectProxyWithErrorHandler({ _ in once.complete(nil) }) as? HelperProtocol else {
+                once.complete(nil)
+                return
+            }
+            helper.addAppRoutes(ips: ips, gateway: gateway, context: g.dictionary) { installed, refused in
+                once.complete(AppRoutesInstallReply(installed: installed, refused: refused))
+            }
+        }
+    }
+
+    func removeAppRoutes(_ ips: [String], gateway: String) async -> AppRoutesRemoveReply? {
+        guard isHelperInstalled, supportsAppRoutes, ips.count <= 64 else { return nil }
+        let connection = getOrCreateConnection()
+        return await withXPCDeadline(seconds: xpcTimeout, fallback: AppRoutesRemoveReply?.none) { once in
+            guard let helper = connection.remoteObjectProxyWithErrorHandler({ _ in once.complete(nil) }) as? HelperProtocol else {
+                once.complete(nil)
+                return
+            }
+            helper.removeAppRoutes(ips: ips, gateway: gateway) { removed, kept in
+                once.complete(AppRoutesRemoveReply(removed: removed, kept: kept))
+            }
+        }
+    }
+
     // MARK: - XPC Connection
 
     private func dropXPCConnection() {

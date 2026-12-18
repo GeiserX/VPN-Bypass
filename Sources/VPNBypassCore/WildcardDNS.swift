@@ -723,6 +723,17 @@ public struct WildcardLearnLimiter {
     }
 }
 
+/// Pure policy for the local-resolver forwarding path. A resolver that forwards back into
+/// the stub can otherwise create a tight recursion loop, so identical questions are capped.
+public enum LocalUpstreamGate {
+    public static let maxIdenticalInFlight = 4
+
+    public static func admit(name: String, type: UInt16, inFlight: [String: Int]) -> Bool {
+        let key = "\(name.lowercased()):\(type)"
+        return (inFlight[key] ?? 0) < maxIdenticalInFlight
+    }
+}
+
 // MARK: - Resolver files
 
 public enum WildcardResolverFile {
@@ -1008,6 +1019,9 @@ public struct WildcardSpec: Equatable, Sendable {
     /// upstream is asked, so `gateway`, `upstream` and `interface` may be empty; when they are not,
     /// they serve the excluded names, which an earlier rule sends elsewhere.
     public let block: Bool
+    /// Ask a DNS server bound to loopback through the normal routing table. This is used only
+    /// for a scoped physical resolver and never with a tunnel route or the bare Block form.
+    public let localUpstream: Bool
 
     /// At most this many exclusions cross to the helper.
     public static let maxExcluded = 64
@@ -1019,7 +1033,8 @@ public struct WildcardSpec: Equatable, Sendable {
     public static let maxSpecs = 12_000
 
     public init(suffix: String, gateway: String, upstream: [String], interface: String, intoTunnel: Bool = false,
-                excluded: [String] = [], delegated: [WildcardDelegation] = [], block: Bool = false) {
+                excluded: [String] = [], delegated: [WildcardDelegation] = [], block: Bool = false,
+                localUpstream: Bool = false) {
         self.block = block
         self.suffix = suffix
         self.gateway = gateway
@@ -1028,6 +1043,7 @@ public struct WildcardSpec: Equatable, Sendable {
         self.intoTunnel = intoTunnel
         self.excluded = excluded
         self.delegated = delegated
+        self.localUpstream = localUpstream
     }
 
     public var dictionary: [String: String] {
@@ -1040,6 +1056,7 @@ public struct WildcardSpec: Equatable, Sendable {
                 d["gateway"] = nil; d["upstream"] = nil; d["interface"] = nil
             }
         }
+        if localUpstream { d["local"] = "1" }
         if !excluded.isEmpty { d["excluded"] = excluded.joined(separator: ",") }
         if !delegated.isEmpty { d["delegated"] = delegated.map(\.encoded).joined(separator: ";") }
         return d
@@ -1065,6 +1082,7 @@ public struct WildcardSpec: Equatable, Sendable {
     public init?(dictionary d: [String: String]) {
         guard let suffix = d["suffix"], WildcardDomain.normalizedSuffix(suffix) == suffix else { return nil }
         let block = d["block"] == "1"
+        let localUpstream = d["local"] == "1"
         // A blackhole may carry no gateway, upstream or interface; one that carries any carries all.
         let bare = block && d["gateway"] == nil && d["upstream"] == nil && d["interface"] == nil
         let gateway: String, interface: String, upstream: [String]
@@ -1076,11 +1094,20 @@ public struct WildcardSpec: Equatable, Sendable {
             gateway = g
             interface = i
             upstream = (d["upstream"] ?? "").split(separator: ",").map(String.init)
-            // Loopback upstreams are refused: one pointing back at the forwarder would loop.
-            guard !upstream.isEmpty, upstream.count <= 4,
-                  upstream.allSatisfy({ WildcardIPv4.parse($0) != nil && !$0.hasPrefix("127.") && $0 != "0.0.0.0" })
-            else { return nil }
+            guard !upstream.isEmpty, upstream.count <= 4 else { return nil }
+            if localUpstream {
+                // A local resolver is deliberately unbound. It must be loopback-only, and
+                // 127.0.0.0 is the unspecified loopback network address, never a server.
+                guard d["tunnel"] != "1", upstream.allSatisfy({
+                    guard let v = WildcardIPv4.parse($0) else { return false }
+                    return v >> 24 == 127 && v != WildcardIPv4.parse("127.0.0.0")
+                }) else { return nil }
+            } else {
+                guard upstream.allSatisfy({ WildcardIPv4.parse($0) != nil && !$0.hasPrefix("127.") && $0 != "0.0.0.0" })
+                else { return nil }
+            }
         }
+        guard !(localUpstream && (d["tunnel"] == "1" || bare)) else { return nil }
         let excluded = (d["excluded"] ?? "").split(separator: ",").map(String.init)
         guard excluded.count <= Self.maxExcluded, excluded.allSatisfy({ entry in
             // An exact name may be the suffix itself; a narrower wildcard must be below it.
@@ -1095,7 +1122,7 @@ public struct WildcardSpec: Equatable, Sendable {
         guard delegated.count == delegatedText.count, delegated.count <= Self.maxDelegated,
               delegated.allSatisfy({ $0.overlaps(suffix) }) else { return nil }
         self.init(suffix: suffix, gateway: gateway, upstream: upstream, interface: interface, intoTunnel: d["tunnel"] == "1",
-                  excluded: excluded, delegated: delegated, block: block)
+                  excluded: excluded, delegated: delegated, block: block, localUpstream: localUpstream)
     }
 
     static func isValidGateway(_ g: String) -> Bool {
