@@ -5227,8 +5227,11 @@ final class RouteManager: ObservableObject {
             blockedRoutes.removeAll { $0.source == source && otherBlocked.contains($0.destination) }
             await releaseBlocks(only: ownBlocked.subtracting(otherBlocked), reason: "\(source) is off the list")
         }
-        let routesToRemove = activeRoutes.filter { $0.source == source }
-        let destinationsStillNeeded = Set(activeRoutes.filter { $0.source != source }.map { $0.destination })
+        // Never a per-app entry, even if a custom service were named like one (`app:<uuid>`): the
+        // Routes engine removes those through the guarded delete.
+        let routesToRemove = activeRoutes.filter { $0.source == source && !AppRouteSource.isAppRoute($0.source) }
+        let destinationsStillNeeded = Set(activeRoutes.filter { $0.source != source || AppRouteSource.isAppRoute($0.source) }
+            .map { $0.destination })
 
         // Deduplicate destinations to avoid attempting the same kernel removal twice
         var seenDestinations: Set<String> = []
@@ -5248,7 +5251,7 @@ final class RouteManager: ObservableObject {
         await MainActor.run {
             // Remove entries for this source, but retain entries whose kernel removal failed
             activeRoutes.removeAll { route in
-                route.source == source && !failedKernelRemovals.contains(route.destination)
+                route.source == source && !AppRouteSource.isAppRoute(route.source) && !failedKernelRemovals.contains(route.destination)
             }
         }
 

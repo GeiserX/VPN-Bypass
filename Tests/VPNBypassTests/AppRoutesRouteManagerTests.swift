@@ -264,4 +264,21 @@ final class AppRoutesRouteManagerTests: XCTestCase {
         XCTAssertEqual(RouteManager.vpnBoundDestinations(activeRoutes: routes, localGateway: nil, catchAlls: []), ["1.1.1.1"],
                        "never the generic batch for an app: route, whatever its gateway")
     }
+
+    func testRemovingAServiceNamedLikeAPerAppSourceLeavesThePerAppRoute() async {
+        var generic: [String] = []
+        rm.removeRouteOverrideForTests = { dest in generic.append(dest); return true }
+        defer { rm.removeRouteOverrideForTests = nil }
+        rm.config.routingMode = .bypass
+        rm.config.services.append(ServiceEntry(id: "custom_collide", name: appSource, enabled: true,
+                                               domains: ["example.com"], ipRanges: [], isCustom: true))
+        rm.activeRoutes = [route("2.2.2.2", appSource)]
+        rm.removeCustomService("custom_collide")
+        for _ in 0..<200 where rm.config.services.contains(where: { $0.id == "custom_collide" }) || !rm.tryAcquireRouteOperationForTests() {
+            await Task.yield()
+        }
+        rm.releaseRouteOperationForTests()
+        XCTAssertTrue(generic.isEmpty, "a per-app entry never goes to the generic delete")
+        XCTAssertEqual(rm.activeRoutes.map(\.destination), ["2.2.2.2"])
+    }
 }
