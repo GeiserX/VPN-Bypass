@@ -885,9 +885,8 @@ struct MenuContent: View {
             menuWindow.close()
         }
         
-        // Activate the app first, then show settings
-        // Longer delay on first open helps with initialization
-        NSApp.activate(ignoringOtherApps: true)
+        // The window activates the app once it is regular: activating it here, while it is still
+        // an accessory, left the screen's menu bar on the previous app's menus (#297).
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
             SettingsWindowController.shared.show(page: page)
         }
