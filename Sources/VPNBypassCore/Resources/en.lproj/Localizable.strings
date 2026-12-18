@@ -1311,6 +1311,8 @@
 "Stop Allowing" = "Stop Allowing";
 "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way.";
 "No connection test has succeeded." = "No connection test has succeeded.";
+"No connection test has succeeded yet. The recovery check is ready." = "No connection test has succeeded yet. The recovery check is ready.";
+"Approval lasts until you quit VPN Bypass." = "Approval lasts until you quit VPN Bypass.";
 "Safety net inactive. No valid targets in safetyNetTargets." = "Safety net inactive. No valid targets in safetyNetTargets.";
 "Safety net disabled." = "Safety net disabled.";
 "Couldn't check other proxies." = "Couldn't check other proxies.";

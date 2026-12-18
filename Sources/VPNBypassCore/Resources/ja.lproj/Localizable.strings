@@ -1311,6 +1311,8 @@
 "Stop Allowing" = "許可をやめる";
 "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "アプリ別ルーティングの動作中に接続が止まり、停止すると再び動作したため、オフにしました。別のアプリのネットワーク機能拡張が干渉している可能性があります。";
 "No connection test has succeeded." = "接続テストはまだ一度も成功していません。";
+"No connection test has succeeded yet. The recovery check is ready." = "接続テストはまだ一度も成功していません。復旧チェックの準備ができています。";
+"Approval lasts until you quit VPN Bypass." = "許可は VPN Bypass を終了するまで有効です。";
 "Safety net inactive. No valid targets in safetyNetTargets." = "保護機能は停止中です。safetyNetTargets に有効な接続先がありません。";
 "Safety net disabled." = "保護機能は無効です。";
 "Couldn't check other proxies." = "他のプロキシを確認できませんでした。";

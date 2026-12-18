@@ -1311,6 +1311,8 @@
 "Stop Allowing" = "Більше не дозволяти";
 "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "З'єднання зависали, поки працювала маршрутизація за програмами, і знову запрацювали після її зупинки, тому її вимкнено. Імовірно, заважає мережеве розширення іншої програми.";
 "No connection test has succeeded." = "Жодна перевірка з’єднання не була успішною.";
+"No connection test has succeeded yet. The recovery check is ready." = "Жодна перевірка з’єднання не була успішною. Перевірка відновлення готова до запуску.";
+"Approval lasts until you quit VPN Bypass." = "Дозвіл діє до виходу з VPN Bypass.";
 "Safety net inactive. No valid targets in safetyNetTargets." = "Захист неактивний. У safetyNetTargets немає дійсних адрес.";
 "Safety net disabled." = "Захист вимкнено.";
 "Couldn't check other proxies." = "Не вдалося перевірити інші проксі.";

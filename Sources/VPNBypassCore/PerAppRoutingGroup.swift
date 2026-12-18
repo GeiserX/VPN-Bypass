@@ -128,6 +128,8 @@ struct PerAppRoutingGroup: View {
                     let safety = engine.status().safetyNet
                     if safety == "noBaseline" {
                         note(String(localized: "No connection test has succeeded."))
+                    } else if safety == "recoveryArmed" {
+                        note(String(localized: "No connection test has succeeded yet. The recovery check is ready."))
                     } else if safety == "invalidTargets" {
                         note(String(localized: "Safety net inactive. No valid targets in safetyNetTargets."))
                     } else if safety == "inactive" {
@@ -140,6 +142,7 @@ struct PerAppRoutingGroup: View {
                     }
                 }
                 if engine.state == .blocked(.otherTransparentProxy), let displayed = engine.coexistence {
+                    note(String(localized: "Approval lasts until you quit VPN Bypass."))
                     Button(String(localized: "Turn On Anyway")) {
                         engine.turnOnAnyway(displayed: displayed)
                     }

@@ -253,7 +253,7 @@ public struct FlowEngineStatus: Codable, Equatable, Sendable {
     /// Other apps' transparent proxies running now (`ProxyCoexistence`), by app name; omitted when
     /// none. Product names of what is installed, never an app the user listed.
     public var otherProxies: [String]? = nil
-    /// idle, inactive (disabled), invalidTargets, noBaseline, watching, confirming, rechecking, backingOff
+    /// idle, inactive (disabled), invalidTargets, noBaseline, recoveryArmed, watching, confirming, rechecking, backingOff
     /// or tripped. Omitted when switched off normally or without a probe implementation.
     public var safetyNet: String? = nil
     /// Counts of ignored targets, never their values.
@@ -311,7 +311,7 @@ public struct FlowEngineStatus: Codable, Equatable, Sendable {
             let names = (otherProxies ?? []).joined(separator: ", ")
             switch coexistence {
             case CoexistenceGuard.blocked.rawValue:
-                out.append("  another app's transparent proxy runs (\(names)): not started, since two can stall every connection. vpnb engine.on anyway=yes starts it anyway")
+                out.append("  another app's transparent proxy runs (\(names)): not started, since two can stall every connection. vpnb engine.on anyway=yes approves them until VPN Bypass quits or routing turns off")
             case CoexistenceGuard.unapproved.rawValue:
                 out.append("  another proxy is running without approval (\(names)). The next start will wait for approval.")
             case CoexistenceGuard.unreadable.rawValue:

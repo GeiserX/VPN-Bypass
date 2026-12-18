@@ -1311,6 +1311,8 @@
 "Stop Allowing" = "Sluta tillåta";
 "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Anslutningar stannade medan dirigering per app kördes och fungerade igen när den stoppades, så den stängdes av. Troligen står en annan apps nätverkstillägg i vägen.";
 "No connection test has succeeded." = "Inget anslutningstest har lyckats.";
+"No connection test has succeeded yet. The recovery check is ready." = "Inget anslutningstest har lyckats. Återställningskontrollen är redo.";
+"Approval lasts until you quit VPN Bypass." = "Godkännandet gäller tills du avslutar VPN Bypass.";
 "Safety net inactive. No valid targets in safetyNetTargets." = "Skyddet är inaktivt. Inga giltiga mål i safetyNetTargets.";
 "Safety net disabled." = "Skyddet är avstängt.";
 "Couldn't check other proxies." = "Det gick inte att kontrollera andra proxyservrar.";

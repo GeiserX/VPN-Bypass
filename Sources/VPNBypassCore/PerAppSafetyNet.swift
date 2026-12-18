@@ -9,7 +9,8 @@
 // the same decline path as every app the user did not list. Failures count only while the
 // network is up. Normally they need a baseline: a test that passed with the session down in the last 10
 // minutes, or one that passed since the session started. A session approved beside another proxy
-// may already be stalled on relaunch, so the stopped test can establish its first baseline.
+// may already be stalled, so it gets one stopped comparison without a baseline. If that fails,
+// wait for a pass, a network or target change, or fresh approval before interrupting it again.
 // Three failures in a row, at least 30 s apart overall and within two waits plus probe time and jitter,
 // start the confirmation: the app stops the session, waits for it to go down and tests again, up
 // to three times. Passing then is checked once more the other way: the session starts again, and
@@ -83,12 +84,14 @@ struct PerAppSafetyNet: Equatable {
     private(set) var phase: Phase = .idle
     private(set) var passedWithSessionDownAt: Date?
     private(set) var passedThisSession = false
+    /// No target answered even with the session down. Approval alone cannot justify another stop.
+    private(set) var unbaselinedTestFailed = false
     private(set) var failures: [Date] = []
     private(set) var backoffUntil: Date?
     private(set) var nextBackoff: TimeInterval = firstBackoff
     private(set) var recheckFailures = 0
     private(set) var sessionStartedAt: Date?
-    /// The session is starting again after a confirmation that failed (`.restart`): that start
+    /// The session is starting again after a failed or interrupted confirmation. That start
     /// keeps `passedThisSession`, because it is still the same run of per-app routing.
     private var restartingAfterConfirm = false
 
@@ -119,10 +122,22 @@ struct PerAppSafetyNet: Equatable {
         if phase != .tripped, phase != .rechecking { phase = backoffUntil == nil ? .watching : .backingOff }
     }
 
+    func canCheckWithoutBaseline(approvedProxy: Bool) -> Bool {
+        approvedProxy && !unbaselinedTestFailed
+    }
+
+    mutating func approvalGranted() {
+        unbaselinedTestFailed = false
+    }
+
     mutating func networkChanged(at now: Date) {
+        unbaselinedTestFailed = false
         // Keep ordinary monitoring history, but a stopped/running comparison must be
         // completed on one path. The manager still owns restarting the stopped session.
-        if phase == .confirming { phase = .watching }
+        if phase == .confirming {
+            phase = .watching
+            restartingAfterConfirm = true
+        }
         abortRecheck()
         sessionStartedAt = now
         failures = []
@@ -157,7 +172,8 @@ struct PerAppSafetyNet: Equatable {
             if backoffUntil == nil { nextBackoff = Self.firstBackoff }
             return .none
         }
-        guard backoffUntil == nil, networkUp, approvedProxy || hasBaseline(at: now) else {
+        guard backoffUntil == nil, networkUp,
+              hasBaseline(at: now) || canCheckWithoutBaseline(approvedProxy: approvedProxy) else {
             failures = []
             return .none
         }
@@ -184,6 +200,7 @@ struct PerAppSafetyNet: Equatable {
         // confirmation, so a down network never stops and starts the session in a loop. The
         // baseline stays, the pass from this session too: a real stall is still caught at the
         // next confirmation, however long after turning on it started.
+        if !hasBaseline(at: now) { unbaselinedTestFailed = true }
         restartingAfterConfirm = true
         backoffUntil = now.addingTimeInterval(nextBackoff)
         nextBackoff = min(nextBackoff * 2, Self.maxBackoff)

@@ -428,16 +428,13 @@ final class SafetyNetManagerTests: XCTestCase {
     /// A trip beside a proxy allowed with Turn On Anyway takes that choice back: the next
     /// turn-on asks again instead of stalling the Mac once more.
     func testATripWithdrawsTurnOnAnyway() async {
-        var allowed: [String] = []
         let proxy = CoexistingExtension(kind: .appProxy, name: "Proxifier", provider: "com.initex.proxifier.v3.macos.ProxifierExtension",
                                         team: "NXELXU5YLW", enabled: true, running: true)
         engine.readCoexistence = { .complete(ProxyCoexistenceReport(extensions: [proxy])) }
-        engine.allowedProxies = { allowed }
-        engine.saveAllowedProxies = { allowed = $0 }
         works = { sessionUp, _ in !sessionUp }
         engine.turnOnAnyway()
         await until("tripped") { engine.state == .failed(.connectionsStalled) }
-        XCTAssertEqual(allowed, [], "the stall is the evidence against the allowance")
+        XCTAssertEqual(engine.allowedProxies, [], "the stall is the evidence against the allowance")
         XCTAssertNil(engine.status().coexistence, "nothing is said to run beside it while it is off")
         works = { _, _ in true }
         engine.setEnabled(true)
@@ -455,13 +452,14 @@ final class SafetyNetManagerTests: XCTestCase {
         XCTAssertTrue(enabled)
     }
 
-    func testFailedRevocationWarnsBeforeRelaunch() async {
+    func testFailedSwitchSaveWarnsBeforeRelaunch() async {
         var messages = [String]()
         engine.log = { _, message in messages.append(message) }
         var attempts = 0
-        engine.saveOffAndRevoke = { [unowned self] in
+        engine.saveEnabled = { [unowned self] on in
+            self.enabled = on
+            guard !on else { return }
             attempts += 1
-            self.enabled = false
             throw CocoaError(.fileWriteNoPermission)
         }
         engine.setEnabled(true)
@@ -554,22 +552,98 @@ final class SafetyNetManagerTests: XCTestCase {
         XCTAssertEqual(system.stops, 0)
     }
 
-    func testApprovedRelaunchCanConfirmAStallWithoutABaseline() async {
-        var allowed = ["test.proxy"]
-        let proxy = CoexistingExtension(kind: .appProxy, name: "Proxy", provider: allowed[0], enabled: true, running: true)
+    private func approveProxy() {
+        let proxy = CoexistingExtension(kind: .appProxy, name: "Proxy", provider: "test.proxy", enabled: true, running: true)
         engine.readCoexistence = { .complete(.init(extensions: [proxy])) }
-        engine.allowedProxies = { allowed }
-        engine.saveAllowedProxies = { allowed = $0 }
+        engine.turnOnAnyway()
+    }
+
+    func testApprovedRelaunchCanConfirmAStallWithoutABaseline() async {
         enabled = true
         system.configuration = true
         system.sessionOnLoad = .connected
         works = { up, _ in !up }
+        // A fresh CLI approval during launch, before the guard's first scan completes.
+        approveProxy()
         engine.begin()
         await until("stall or unattended probes") { self.engine.state == .failed(.connectionsStalled) || self.probes > 10 }
         XCTAssertEqual(engine.state, .failed(.connectionsStalled))
         XCTAssertFalse(enabled)
-        XCTAssertTrue(allowed.isEmpty)
+        XCTAssertTrue(engine.allowedProxies.isEmpty)
         XCTAssertEqual(system.starts, 1)
+    }
+
+    func testApprovedUnreachableTargetsStopOnlyOnce() async {
+        var stopsAfterRestart: Int?
+        works = { [unowned self] up, _ in
+            if up && stopsAfterRestart == nil && self.system.starts == 2 { stopsAfterRestart = self.system.stops }
+            return false
+        }
+        approveProxy()
+        await until("60 samples with unreachable targets") { self.probes > 60 }
+        XCTAssertTrue(engine.safetyNet.unbaselinedTestFailed)
+        XCTAssertEqual(stopsAfterRestart, 1)
+        XCTAssertEqual(system.stops - (stopsAfterRestart ?? 0), 0, "no further interruptions without a baseline")
+        XCTAssertEqual(engine.status().safetyNet, "noBaseline")
+        XCTAssertEqual(engine.state, .active)
+    }
+
+    func testApprovedRecoveryStatusBeforeFirstComparison() async {
+        works = { _, _ in false }
+        engine.probeWait = { _ in try? await Task.sleep(nanoseconds: 3_600_000_000_000) }
+        approveProxy()
+        await until("first running check") { self.probes >= 2 }
+        XCTAssertFalse(engine.safetyNet.unbaselinedTestFailed)
+        XCTAssertEqual(engine.status().safetyNet, "recoveryArmed")
+        XCTAssertTrue(engine.status().textLines.joined().contains("recoveryArmed"))
+        XCTAssertEqual(system.stops, 0)
+    }
+
+    func testNetworkChangeDuringComparisonKeepsRunningBaseline() async {
+        works = { [unowned self] up, n in
+            if n == 6 {
+                XCTAssertFalse(up, "the session is stopped for comparison")
+                self.engine.networkChanged(available: true)
+            }
+            return n == 2 || (!up && n >= 6)
+        }
+        engine.setEnabled(true)
+        await until("new comparison or unattended probes") { self.engine.state == .failed(.connectionsStalled) || self.probes > 20 }
+        XCTAssertEqual(engine.state, .failed(.connectionsStalled))
+        XCTAssertEqual(system.starts, 3, "discard the interrupted comparison and confirm again on the new path")
+    }
+
+    private func checkNewComparison(after change: @escaping @MainActor () -> Void) async {
+        var changed = false
+        works = { [unowned self] up, n in
+            if n == 30 {
+                changed = true
+                XCTAssertEqual(self.system.stops, 1)
+                XCTAssertTrue(self.engine.safetyNet.unbaselinedTestFailed)
+                change()
+                XCTAssertFalse(self.engine.safetyNet.unbaselinedTestFailed)
+            }
+            return changed && !up
+        }
+        approveProxy()
+        await until("new comparison or unattended probes") { self.engine.state == .failed(.connectionsStalled) || self.probes > 60 }
+        XCTAssertTrue(changed)
+        XCTAssertEqual(engine.state, .failed(.connectionsStalled))
+    }
+
+    func testNetworkChangeRearmsApprovedComparison() async {
+        await checkNewComparison { [unowned self] in self.engine.networkChanged(available: true) }
+    }
+
+    func testTargetChangeRearmsApprovedComparison() async {
+        await checkNewComparison { [unowned self] in
+            self.engine.configuredTargets = { ["9.9.9.9:443"] }
+            self.engine.inputsChanged()
+        }
+    }
+
+    func testNewApprovalRearmsComparison() async {
+        await checkNewComparison { [unowned self] in self.engine.turnOnAnyway() }
     }
 
     func testDisabledMakesNoConnections() async {

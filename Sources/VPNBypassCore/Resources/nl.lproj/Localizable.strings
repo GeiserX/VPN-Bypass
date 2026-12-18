@@ -1311,6 +1311,8 @@
 "Stop Allowing" = "Niet meer toestaan";
 "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Verbindingen liepen vast terwijl routering per app draaide en werkten weer zodra die stopte, dus is die uitgeschakeld. Waarschijnlijk zit de netwerkextensie van een andere app in de weg.";
 "No connection test has succeeded." = "Er is nog geen verbindingstest geslaagd.";
+"No connection test has succeeded yet. The recovery check is ready." = "Er is nog geen verbindingstest geslaagd. De herstelcontrole staat klaar.";
+"Approval lasts until you quit VPN Bypass." = "De toestemming geldt totdat je VPN Bypass afsluit.";
 "Safety net inactive. No valid targets in safetyNetTargets." = "Beveiliging inactief. Geen geldige doelen in safetyNetTargets.";
 "Safety net disabled." = "Beveiliging uitgeschakeld.";
 "Couldn't check other proxies." = "Andere proxy’s konden niet worden gecontroleerd.";

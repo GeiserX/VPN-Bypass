@@ -1311,6 +1311,8 @@
 "Stop Allowing" = "Ngừng cho phép";
 "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Các kết nối bị treo khi định tuyến theo ứng dụng chạy và hoạt động lại khi nó dừng, nên nó đã được tắt. Có thể phần mở rộng mạng của một ứng dụng khác đang cản trở.";
 "No connection test has succeeded." = "Chưa có lần kiểm tra kết nối nào thành công.";
+"No connection test has succeeded yet. The recovery check is ready." = "Chưa có lần kiểm tra kết nối nào thành công. Đã sẵn sàng kiểm tra khả năng khôi phục.";
+"Approval lasts until you quit VPN Bypass." = "Quyền này có hiệu lực cho đến khi bạn thoát VPN Bypass.";
 "Safety net inactive. No valid targets in safetyNetTargets." = "Tính năng bảo vệ chưa hoạt động. Không có đích hợp lệ trong safetyNetTargets.";
 "Safety net disabled." = "Đã tắt tính năng bảo vệ.";
 "Couldn't check other proxies." = "Không thể kiểm tra các proxy khác.";

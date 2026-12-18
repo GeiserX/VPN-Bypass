@@ -1311,6 +1311,8 @@
 "Stop Allowing" = "अनुमति देना बंद करें";
 "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "प्रति-ऐप रूटिंग चलने के दौरान कनेक्शन रुक गए और उसके रुकते ही फिर से काम करने लगे, इसलिए इसे बंद कर दिया गया। संभवतः किसी अन्य ऐप का नेटवर्क एक्सटेंशन बाधा डाल रहा है।";
 "No connection test has succeeded." = "अभी तक कोई कनेक्शन परीक्षण सफल नहीं हुआ है।";
+"No connection test has succeeded yet. The recovery check is ready." = "अभी तक कोई कनेक्शन परीक्षण सफल नहीं हुआ है। रिकवरी जाँच तैयार है।";
+"Approval lasts until you quit VPN Bypass." = "अनुमति तब तक मान्य है जब तक आप VPN Bypass बंद नहीं करते।";
 "Safety net inactive. No valid targets in safetyNetTargets." = "सुरक्षा निष्क्रिय है। safetyNetTargets में कोई मान्य गंतव्य नहीं है।";
 "Safety net disabled." = "सुरक्षा बंद है।";
 "Couldn't check other proxies." = "दूसरे प्रॉक्सी की जाँच नहीं हो सकी।";

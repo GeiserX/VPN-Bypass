@@ -122,25 +122,34 @@ VPN Bypass protects you from it in three ways:
 - **You can still choose to run both.** **Turn On Anyway** (or `vpnb engine.on anyway=yes`) runs per-app
   routing beside the other proxies. Settings approves the list on screen. The CLI approves
   the latest scan, even while routing is running, or the first scan if none is available yet.
-  A different proxy needs approval at the next start. **Stop Allowing** withdraws the approval.
+  Approval lasts until you quit VPN Bypass. The app keeps it in memory and asks again
+  if the same proxy is running when you reopen it. A different proxy needs its own approval.
+  **Stop Allowing** withdraws approval immediately.
   Turning the switch off also withdraws it, even when the app does so after repeated crashes.
 - **It turns itself off when connections stall.** While per-app routing runs, the app opens one TCP
   connection at a time to the configured safety-net targets. The defaults are `1.1.1.1:443` and
   `8.8.8.8:443`, and the second target is tried only if the first fails. It sends no data and closes
   the connection at once. Checks run every 20 seconds for the first five minutes after a start or
-  network change, then every two minutes. The status
-  shows `noBaseline` until a successful check exists, or `inactive` when probing is disabled.
-  After three failures on an available network, the app briefly stops the session and tests
-  again if a check previously succeeded. When **Turn On Anyway** is in effect, the app can
-  also make this comparison without a previous success, so it can recover if you reopen it
-  during a stall. If the test succeeds while the session is stopped, the app restarts the
-  session and tests twice more. If both checks fail, the app turns off per-app routing and
-  explains why in Settings > General. It stays off until you turn it on. A change of network
-  or targets cancels the comparison. If checks fail even with the session stopped, the app
-  restarts the session and waits before trying the comparison again. This also covers a proxy that the app does not
-  recognise, and one that starts while per-app routing runs. A firewall such as LuLu or Little Snitch
-  asks about these connections. If you deny them, or a network blocks those two addresses, the
-  safety net may never get a baseline.
+  detected network change, then every two minutes. Status shows `inactive` when probing is disabled.
+  The targets can see your source address and the timing of the checks.
+
+Normally the app waits for a successful check (`noBaseline`). With **Turn On Anyway** and
+an approved proxy running, status shows `recoveryArmed` before the first success. This allows
+one comparison even if the connection was already stalled when you approved the proxy.
+
+After three failures on an available network, the app briefly stops the session and tests again.
+If a check succeeds while stopped, the app restarts the session and tests twice more. If both
+checks fail, it turns off per-app routing and explains why in Settings > General. A change
+to the targets or a network change the app detects cancels the comparison. The app watches
+network status and interfaces. A change that leaves both unchanged can go unnoticed.
+
+If the checks fail while stopped too, the app restarts the session. With a previous success
+it waits before comparing again. Without one, it keeps testing but will not interrupt the
+session again until a check succeeds, the app detects a network change, you change the targets
+or you give fresh approval. If a firewall such as LuLu or Little Snitch blocks the checks,
+the safety net may never get a baseline. If macOS does not confirm the stop within ten seconds,
+the app skips the comparison and resumes monitoring. Turn per-app routing off yourself if the
+stall persists.
 
 To change the targets, quit VPN Bypass and edit `~/Library/Application Support/VPNBypass/config.json`.
 In the existing `flowEngine` object, set `safetyNetTargets` to an ordered list of public IPv4

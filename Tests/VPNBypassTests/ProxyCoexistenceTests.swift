@@ -329,7 +329,7 @@ final class CoexistenceGuardTests: XCTestCase {
     private var system: FakeFlowEngineSystem!
     private var engine: FlowEngineManager!
     private var enabled = false
-    private var allowed: [String] = []
+    private var allowed: [String] { engine.allowedProxies }
     private var found: ProxyCoexistenceReport?
     private let ruleID = UUID()
     private let directID = UUID()
@@ -342,7 +342,6 @@ final class CoexistenceGuardTests: XCTestCase {
     override func setUp() async throws {
         system = FakeFlowEngineSystem()
         enabled = false
-        allowed = []
         found = ProxyCoexistenceReport(extensions: [proxifier])
         let e = FlowEngineManager(system: system)
         let input = FlowPolicyCompiler.Input(
@@ -359,8 +358,6 @@ final class CoexistenceGuardTests: XCTestCase {
         e.heartbeatWait = { _ in try? await Task.sleep(nanoseconds: 3_600_000_000_000) }
         e.retryWait = { _ in try? await Task.sleep(nanoseconds: 3_600_000_000_000) }
         e.readCoexistence = { [unowned self] in .complete(self.found ?? ProxyCoexistenceReport(extensions: [])) }
-        e.allowedProxies = { [unowned self] in self.allowed }
-        e.saveAllowedProxies = { [unowned self] in self.allowed = $0 }
         e.appVersion = "6.6.0"
         engine = e
     }
@@ -476,14 +473,30 @@ final class CoexistenceGuardTests: XCTestCase {
         XCTAssertEqual(system.activationRequests, 0)
     }
 
-    func testAllowedRelaunchKeepsRunningSession() async {
-        enabled = true
-        allowed = [proxifierProvider]
+    private func legacySettings() throws -> FlowEngineSetting {
+        let json = #"{"enabled":true,"allowedProxies":["\#(proxifierProvider)"],"safetyNetTargets":[]}"#
+        return try JSONDecoder().decode(FlowEngineSetting.self, from: Data(json.utf8))
+    }
+
+    func testConfigRoundTripDropsLegacyApproval() throws {
+        let data = try JSONEncoder().encode(legacySettings())
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertNil(json["allowedProxies"])
+        XCTAssertEqual(json["enabled"] as? Bool, true)
+        XCTAssertEqual(json["safetyNetTargets"] as? [String], [])
+    }
+
+    func testRelaunchIgnoresLegacyApprovalAndStopsSession() async throws {
+        let setting = try legacySettings()
+        enabled = setting.enabled
         system.configuration = true
         system.sessionOnLoad = .connected
         engine.begin()
-        await until("active") { engine.state == .active }
-        XCTAssertEqual(system.stops + system.starts + system.saves.count, 0)
+        await until("guard decision") { engine.state == .blocked(.otherTransparentProxy) || engine.state == .active }
+        XCTAssertEqual(engine.state, .blocked(.otherTransparentProxy))
+        XCTAssertEqual(system.stops, 1)
+        XCTAssertEqual(system.configuration, false)
+        XCTAssertEqual(system.starts, 0)
     }
 
     func testDisplayedApprovalCannotApproveAReplacement() async {

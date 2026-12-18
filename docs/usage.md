@@ -146,7 +146,24 @@ Secrets are never passed on the command line (argv is world-visible via `ps`). P
 read -rs PASS && printf '%s' "$PASS" | vpnb route.set id=<uuid> pass:-
 ```
 
-Per-app routing (off by default, see [How it works](how-it-works.md#per-app-routing)) has its own verbs: `vpnb engine.status` (the switch, the state and its reason, the policy the extension confirmed, and per rule the connections that went around the VPN), `vpnb engine.on` (requests a start, subject to the coexistence check and macOS approvals. `vpnb engine.on anyway=yes` approves the latest proxy scan, or the first scan if one has yet to finish. While running it records approval without restarting. See [Other transparent proxies](coexistence.md#other-transparent-proxies-per-app-routing)), `vpnb engine.off` (turns it off and, if it was on, removes the extension, which asks for the administrator password; it also clears pending approval and remembered proxy permissions) and `vpnb engine.remove` (removes the extension and its configuration, also when the switch is already off). `engine.off` and `engine.remove` return as soon as the removal is requested, before macOS has finished it, so a script checks `engine.status`: its `removal` field says `removing` while the request waits (for the password, for example), `removed` once it is done, `needsRestart` when macOS finishes it at the next restart, and `failed`. While per-app routing is on, `safetyNet` says what the connection test does (`inactive` when disabled, `invalidTargets` when the list has no valid targets, `noBaseline` until a check succeeds, `watching`, `confirming`, `rechecking`, `backingOff`, or `tripped` once it turned per-app routing off), and when another app's transparent proxy runs, `coexistence` is `blocked` (state `blocked`, reason `otherTransparentProxy`) or `allowed` (Turn On Anyway), with the proxies' names in `otherProxies`. Only the first three valid targets are used. `safetyNetTargetWarning` reports how many invalid and extra entries were ignored. A new proxy seen during a session shows as `unapproved`. If the store cannot be checked, `coexistence` is `unreadable`. A safety net that turned per-app routing off shows state `failed` with reason `connectionsStalled`.
+[Per-app routing](how-it-works.md#per-app-routing) is off by default.
+
+- `vpnb engine.status` shows the switch, state and reason, the policy the extension confirmed and per-rule connection counts.
+- `vpnb engine.on` requests a start, subject to the [coexistence check](coexistence.md#other-transparent-proxies-per-app-routing) and macOS approvals.
+- `vpnb engine.on anyway=yes` approves the proxies in the latest scan, or the first scan if none has finished. It leaves a running session up. **Approval lasts until VPN Bypass quits or per-app routing turns off.** On relaunch, the app asks again if the proxy is still running.
+- `vpnb engine.off` turns routing off and clears pending and active approvals. If routing was on, it also removes the extension, which requires the administrator password.
+- `vpnb engine.remove` removes the extension and its configuration even when the switch is already off.
+
+Both removal commands return as soon as they request removal. Scripts can check the `removal` field in `engine.status` for `removing`, `removed`, `needsRestart` (macOS will finish at the next restart) or `failed`.
+
+The `coexistence` field shows `blocked` (state `blocked`, reason `otherTransparentProxy`) or `allowed` (Turn On Anyway), with product names in `otherProxies`. A new proxy detected during a session shows as `unapproved`. If the store cannot be checked, the field shows `unreadable`.
+
+The `safetyNet` field describes the connection checks.
+
+- `noBaseline` means the app is waiting for a successful check. With `recoveryArmed`, an approved proxy allows one comparison with the session stopped before the first success.
+- `watching`, `confirming`, `rechecking` and `backingOff` track monitoring, a stopped-session test, the checks after restarting and a pause between comparisons.
+- `tripped` means the app turned per-app routing off. The state is `failed` with reason `connectionsStalled`.
+- `inactive` means checks are disabled. `invalidTargets` means no configured target is valid. The app uses the first three valid targets and reports invalid and extra counts in `safetyNetTargetWarning`.
 
 Set `VPNB_SOCKET` to override the socket path (default: `~/Library/Application Support/VPNBypass/control.sock`).
 

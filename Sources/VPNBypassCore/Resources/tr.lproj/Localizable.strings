@@ -1311,6 +1311,8 @@
 "Stop Allowing" = "İzin Vermeyi Durdur";
 "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Uygulama bazlı yönlendirme çalışırken bağlantılar durdu ve durdurulunca yeniden çalıştı, bu yüzden kapatıldı. Büyük olasılıkla başka bir uygulamanın ağ genişletmesi engel oluyor.";
 "No connection test has succeeded." = "Hiçbir bağlantı testi başarılı olmadı.";
+"No connection test has succeeded yet. The recovery check is ready." = "Hiçbir bağlantı testi başarılı olmadı. Kurtarma kontrolü hazır.";
+"Approval lasts until you quit VPN Bypass." = "Onay, VPN Bypass uygulamasından çıkana kadar geçerlidir.";
 "Safety net inactive. No valid targets in safetyNetTargets." = "Koruma etkin değil. safetyNetTargets içinde geçerli hedef yok.";
 "Safety net disabled." = "Koruma devre dışı.";
 "Couldn't check other proxies." = "Diğer proxy’ler kontrol edilemedi.";

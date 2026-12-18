@@ -1311,6 +1311,8 @@
 "Stop Allowing" = "إيقاف السماح";
 "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "توقفت الاتصالات أثناء عمل التوجيه حسب التطبيق وعادت للعمل بعد إيقافه، لذا تم إيقاف تشغيله. على الأرجح يعترض طريقه ملحق شبكة لتطبيق آخر.";
 "No connection test has succeeded." = "لم ينجح أي اختبار اتصال بعد.";
+"No connection test has succeeded yet. The recovery check is ready." = "لم ينجح أي اختبار اتصال بعد. فحص الاسترداد جاهز.";
+"Approval lasts until you quit VPN Bypass." = "تظل الموافقة سارية حتى تنهي تطبيق VPN Bypass.";
 "Safety net inactive. No valid targets in safetyNetTargets." = "الحماية غير نشطة. لا توجد وجهات صالحة في safetyNetTargets.";
 "Safety net disabled." = "الحماية معطلة.";
 "Couldn't check other proxies." = "تعذّر التحقق من خوادم الوكيل الأخرى.";

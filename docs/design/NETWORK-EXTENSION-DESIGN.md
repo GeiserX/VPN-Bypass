@@ -469,8 +469,10 @@ stall after a crash.
     running processes. If another app's transparent or app proxy is enabled and its provider runs, the
     engine does not start (or stops) and shows `blocked` with the reason `otherTransparentProxy` and the
     proxy's name. "Turn On Anyway" (or `vpnb engine.on anyway=yes`) remembers the proxies found at that
-    moment. A new one blocks again. "Stop Allowing" or any manual or automatic switch-off
-    withdraws it. The guard uses an exact allowlist of verified VPN-client providers and teams, such
+    moment in memory until VPN Bypass quits. A new proxy or a relaunch requires new approval.
+    Decoding ignores legacy `allowedProxies` entries. The next save omits them. "Stop Allowing"
+    and all manual and automatic switch-offs clear approval without relying on a config write.
+    The guard uses an exact allowlist of verified VPN-client providers and teams, such
     as GlobalProtect's split tunnel. Every other enabled and running TunnelType 2 provider counts as
     another transparent proxy. An unreadable store is logged and shown in status without blocking.
     An undecodable entry blocks only if the fallback reader finds an enabled type 2 section
@@ -486,17 +488,19 @@ stall after a crash.
     minutes after a start or network change, then every two minutes.
     Failures count only with the network up. Normally a successful check in this session or
     within the last ten minutes with the session down is required. Until then status shows
-    `noBaseline`. With an approved proxy active, a session may already be stalled at relaunch,
-    so the stopped test can establish the first baseline. Three consecutive failures spanning
+    `noBaseline`. With an approved proxy active, `recoveryArmed` allows one stopped comparison
+    without a baseline. If that fails, another stop needs a successful probe, a detected network
+    change, new effective targets or fresh approval. Three consecutive failures spanning
     at least 30 s stop the session. The maximum span is two waits plus two rounds of sequential
-    timeouts (5 s per target) and 50 s of timer slack. Network changes discard pending probes
-    and comparisons. Changing the effective targets also discards the baseline.
+    timeouts (5 s per target) and 50 s of timer slack. Detected changes to network status or
+    interfaces discard pending probes and comparisons but keep a pass from this run, even if
+    the session was stopped for comparison. Effective target changes also discard the baseline.
     The app waits up to 10 s for the session to stop. Only then does it test up to three times.
     A pass restarts the session for two more checks 5 s apart. Two failures turn routing off
     until the user intervenes (`failed`, `connectionsStalled`) and withdraw any proxy approval.
     A pass returns to monitoring. A stop timeout or failed session-down checks restart monitoring
-    with the baseline preserved and defer another confirmation for 5, 10, 20 and finally 30
-    minutes. A pass after the wait resets the delay to five minutes.
+    with any baseline preserved. When a baseline exists, the next comparison waits 5, 10, 20
+    and finally 30 minutes. A pass after the wait resets the delay to five minutes.
 
 ### 3.8 Logging and privacy
 

@@ -10,7 +10,7 @@
 // Design: docs/design/NETWORK-EXTENSION-DESIGN.md, 3.7 and R2. The guard: before per-app routing
 // starts (the switch, and every start of its session), another vendor's app proxy that is enabled
 // and whose provider process is running stops it, until the user chooses Turn On Anyway for that
-// set of proxies (remembered in config.json, so a new proxy asks again). A VPN client's own app
+// set of proxies (remembered only until the app quits). A VPN client's own app
 // proxy is exempt only for a known provider and team pair (GlobalProtect's split tunnel).
 // DNS proxies and content filters never stop it either (Microsoft Defender, SentinelOne and
 // Apple's own firewall install filters on many Macs); they are listed in the diagnostics only.

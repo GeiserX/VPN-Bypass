@@ -99,7 +99,8 @@ func printUsage() {
                                                  It waits while another app's transparent
                                                  proxy runs (two can stall every connection);
                                                  anyway=yes starts it beside the ones running now.
-                                                 engine.off takes that back
+                                                 Approval lasts until VPN Bypass quits or you
+                                                 turn per-app routing off
       engine.off                                Turn per-app routing off: every app follows the
                                                  routes again. If it was on, its extension is
                                                  removed (macOS asks for an administrator

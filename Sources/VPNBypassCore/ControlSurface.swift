@@ -160,6 +160,7 @@ public enum ControlSurface {
     /// `off` (when it was on) and `remove` take the extension off the Mac, which waits for an
     /// administrator password. `engine.on anyway=yes` is Turn On Anyway: it starts per-app
     /// routing beside the other apps' transparent proxies running now (`ProxyCoexistence`).
+    /// Approval ends when the app quits or per-app routing turns off.
     /// Nil for any other verb.
     @MainActor
     static func engine(_ cmd: String, args: [String: String] = [:]) -> ControlResponse? {

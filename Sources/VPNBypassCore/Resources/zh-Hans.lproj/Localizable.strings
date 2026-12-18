@@ -1311,6 +1311,8 @@
 "Stop Allowing" = "停止允许";
 "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "按应用路由运行时连接卡住，停止后又恢复正常，因此已将其关闭。很可能是另一个应用的网络扩展造成了干扰。";
 "No connection test has succeeded." = "尚无成功的连接测试。";
+"No connection test has succeeded yet. The recovery check is ready." = "尚无成功的连接测试。恢复检查已就绪。";
+"Approval lasts until you quit VPN Bypass." = "授权在退出 VPN Bypass 时失效。";
 "Safety net inactive. No valid targets in safetyNetTargets." = "保护功能未生效。safetyNetTargets 中没有有效的目标。";
 "Safety net disabled." = "保护功能已禁用。";
 "Couldn't check other proxies." = "无法检查其他代理。";

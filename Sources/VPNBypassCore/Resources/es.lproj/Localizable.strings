@@ -1311,6 +1311,8 @@
 "Stop Allowing" = "Dejar de permitir";
 "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Las conexiones se bloquearon mientras funcionaba el enrutamiento por app y volvieron a funcionar al detenerlo, así que se desactivó. Probablemente la extensión de red de otra app se interpone.";
 "No connection test has succeeded." = "Ninguna prueba de conexión ha funcionado.";
+"No connection test has succeeded yet. The recovery check is ready." = "Ninguna prueba de conexión ha funcionado. La comprobación de recuperación está lista.";
+"Approval lasts until you quit VPN Bypass." = "El permiso dura hasta que salgas de VPN Bypass.";
 "Safety net inactive. No valid targets in safetyNetTargets." = "Protección inactiva. No hay destinos válidos en safetyNetTargets.";
 "Safety net disabled." = "Protección desactivada.";
 "Couldn't check other proxies." = "No se han podido comprobar los demás proxies.";

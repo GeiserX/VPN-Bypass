@@ -1311,6 +1311,8 @@
 "Stop Allowing" = "허용 중단";
 "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "앱별 라우팅이 실행되는 동안 연결이 멈췄다가 중지하자 다시 작동했으므로 꺼졌습니다. 다른 앱의 네트워크 확장 프로그램이 방해하고 있을 가능성이 높습니다.";
 "No connection test has succeeded." = "아직 연결 테스트에 성공하지 못했습니다.";
+"No connection test has succeeded yet. The recovery check is ready." = "아직 연결 테스트에 성공하지 못했습니다. 복구 검사를 실행할 준비가 되었습니다.";
+"Approval lasts until you quit VPN Bypass." = "VPN Bypass를 종료할 때까지 승인이 유지됩니다.";
 "Safety net inactive. No valid targets in safetyNetTargets." = "보호 기능이 작동하지 않습니다. safetyNetTargets에 유효한 대상이 없습니다.";
 "Safety net disabled." = "보호 기능이 꺼져 있습니다.";
 "Couldn't check other proxies." = "다른 프록시를 확인할 수 없습니다.";

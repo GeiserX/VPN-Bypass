@@ -71,7 +71,7 @@ final class FlowEngineManager: ObservableObject {
     var inputs: @MainActor () async -> FlowPolicyCompiler.Input = { FlowPolicyCompiler.Input(mode: .bypass) }
     /// The saved switch, and how to change it (both config.json).
     var isEnabled: @MainActor () -> Bool = { false }
-    var saveEnabled: @MainActor (Bool) -> Void = { _ in }
+    var saveEnabled: @MainActor (Bool) throws -> Void = { _ in }
     /// An activation completed and no removal finished since (UserDefaults): a declined
     /// configuration leaves the extension installed with no configuration to find at launch.
     var wasActivated: @MainActor () -> Bool = { UserDefaults.standard.bool(forKey: FlowEngineManager.activatedKey) }
@@ -94,11 +94,8 @@ final class FlowEngineManager: ObservableObject {
     /// Reads the other apps' Network Extensions for the guard; nil runs no guard (the live test
     /// driver, and tests that are not about it).
     var readCoexistence: (@MainActor () async -> ProxyCoexistenceReadResult)?
-    /// The proxies Turn On Anyway allowed (acceptance keys), and how to change them (config.json).
-    var allowedProxies: @MainActor () -> [String] = { [] }
-    /// Live wiring persists the switch and revocation in one config replacement.
-    var saveOffAndRevoke: (@MainActor () throws -> Void)?
-    var saveAllowedProxies: @MainActor ([String]) -> Void = { _ in }
+    /// Approval belongs to this app run. A stale config can never restore it.
+    @Published private(set) var allowedProxies: [String] = []
 
     /// The safety net's connection test (`ConnectivityProbe.run`): true when a connect to a public
     /// address got through. Nil runs no safety net (the live test driver, most tests).
@@ -203,7 +200,7 @@ final class FlowEngineManager: ObservableObject {
     func setEnabled(_ on: Bool) {
         if on {
             if !wantsOn { failures.removeAll() }
-            if !isEnabled() { saveEnabled(true) }
+            saveSwitch(true)
         } else {
             revokeAndSaveOff()
         }
@@ -230,17 +227,21 @@ final class FlowEngineManager: ObservableObject {
         followSwitch()
     }
 
-    private func revokeAndSaveOff() {
-        approveFirstScan = false
-        guard isEnabled() || !allowedProxies().isEmpty else { return }
-        if let saveOffAndRevoke {
-            do { try saveOffAndRevoke() } catch {
-                log(.error, "Per-app routing is off for this run. Could not save the switch and proxy permissions. Check config.json before relaunching.")
-            }
-        } else {
-            if !allowedProxies().isEmpty { saveAllowedProxies([]) }
-            if isEnabled() { saveEnabled(false) }
+    private func saveSwitch(_ on: Bool) {
+        guard isEnabled() != on else { return }
+        do { try saveEnabled(on) } catch {
+            log(.error, "Per-app routing: could not save the switch. Check config.json before relaunching.")
         }
+    }
+
+    private func clearApproval() {
+        approveFirstScan = false
+        allowedProxies = []
+    }
+
+    private func revokeAndSaveOff() {
+        clearApproval()
+        saveSwitch(false)
     }
 
     /// Settings captures the report it rendered. A subsequent scan can block a newly
@@ -259,22 +260,22 @@ final class FlowEngineManager: ObservableObject {
 
     private func approve(_ report: ProxyCoexistenceReport) {
         guard !report.activeProxies.isEmpty else { return }
-        saveAllowedProxies(Array(Set(report.activeProxies.map(\.acceptanceKey))).sorted())
+        allowedProxies = Array(Set(report.activeProxies.map(\.acceptanceKey))).sorted()
+        safetyNet.approvalGranted()
         log(.warning, "Per-app routing: Turn On Anyway approved \(report.activeNames)")
     }
 
     /// Stop Allowing (the General page): forgets Turn On Anyway, so while another transparent
     /// proxy runs per-app routing stops again and waits.
     func withdrawAllowance() {
-        approveFirstScan = false
-        saveAllowedProxies([])
+        clearApproval()
         if wantsOn { turnOn() }
     }
 
     /// The guard's verdict on what it last found.
     var coexistenceVerdict: CoexistenceGuard {
         guard !coexistenceReadFailed else { return .unreadable }
-        let verdict = ProxyCoexistence.verdict(coexistence, accepted: allowedProxies())
+        let verdict = ProxyCoexistence.verdict(coexistence, accepted: allowedProxies)
         return established && verdict == .blocked ? .unapproved : verdict
     }
 
@@ -431,7 +432,7 @@ final class FlowEngineManager: ObservableObject {
             approveFirstScan = false
             if let coexistence { approve(coexistence) }
         }
-        guard let report = coexistence, ProxyCoexistence.verdict(report, accepted: allowedProxies()) == .blocked else {
+        guard let report = coexistence, ProxyCoexistence.verdict(report, accepted: allowedProxies) == .blocked else {
             blockedNamesLogged = nil
             disableErrorLogged = nil
             if state == .blocked(.otherTransparentProxy) { state = .starting }
@@ -1077,9 +1078,8 @@ final class FlowEngineManager: ObservableObject {
     /// Anyway allowance is withdrawn too: this stall is the evidence against it, so the next
     /// turn-on asks again.
     private func tripSafetyNet() {
-        let allowed = allowedProxies()
         log(.error, "Per-app routing stalled connections: they failed while it ran, worked with it stopped and failed again once it started, so it is turned off."
-            + (allowed.isEmpty ? "" : " It ran beside another app's transparent proxy allowed with Turn On Anyway; that choice is withdrawn.")
+            + (allowedProxies.isEmpty ? "" : " It ran beside another app's transparent proxy allowed with Turn On Anyway; that choice is withdrawn.")
             + " Another app's network extension, such as a transparent proxy, is likely in the way; see Troubleshooting")
         turnOff(resetSafetyNet: false)
         revokeAndSaveOff()
@@ -1135,7 +1135,8 @@ final class FlowEngineManager: ObservableObject {
         } else if !wantsOn {
             safety = safetyNet.phase == .tripped ? "tripped" : nil
         } else if safetyNet.phase == .watching && !safetyNet.hasBaseline(at: now()) {
-            safety = "noBaseline"
+            safety = safetyNet.canCheckWithoutBaseline(approvedProxy: coexistenceVerdict == .allowed)
+                ? "recoveryArmed" : "noBaseline"
         } else {
             safety = safetyNet.phase.rawValue
         }
