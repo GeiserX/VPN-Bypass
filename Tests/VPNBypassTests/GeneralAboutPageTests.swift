@@ -167,6 +167,35 @@ final class GeneralAboutModelTests: XCTestCase {
         XCTAssertTrue(Diagnostics.bundle(input(recent: [])).hasSuffix("Recent warnings and errors:\n(none)"))
     }
 
+    /// Issue #297: the report says what per-app routing did and what ran beside it, so the next
+    /// one answers itself.
+    func testTheBundleCarriesPerAppRoutingAndTheExtensionsBesideIt() {
+        var i = input(recent: [])
+        let reply = FlowEngineReplySummary(policyGeneration: 7, extensionVersion: "6.6.0",
+                                           claimedByRule: ["r1": 5, "r2": 3], boundByRule: ["r1": 1],
+                                           declined: ["ownProcess": 12, "noRule": 40], leaseExpiries: 2)
+        i.perApp = FlowEngineStatus(enabled: true, state: .blocked(.otherTransparentProxy), reply: reply,
+                                    appVersion: "6.6.0", safetyNet: "watching", coexistence: .blocked,
+                                    otherProxies: ["Proxifier"])
+        i.otherExtensions = [
+            CoexistingExtension(kind: .appProxy, name: "Proxifier", application: "com.initex.proxifier.v3.macos",
+                                provider: "com.initex.proxifier.v3.macos.ProxifierExtension", team: "NXELXU5YLW",
+                                enabled: true, running: true),
+            CoexistingExtension(kind: .contentFilter, name: "LuLu", enabled: true),
+        ]
+        let text = Diagnostics.bundle(i)
+        for fact in ["Per-app routing: blocked (otherTransparentProxy); switch on; policy 7; extension 6.6.0; claimed 8; bound 1",
+                     "declined noRule 40, ownProcess 12", "lease expiries 2", "safety net watching", "guard blocked",
+                     "Other network extensions:\n- appProxy, Proxifier, com.initex.proxifier.v3.macos.ProxifierExtension, team NXELXU5YLW, enabled, running\n- contentFilter, LuLu, enabled",
+                     "\nRecent warnings and errors:\n(none)"] {
+            XCTAssertTrue(text.contains(fact), "\(fact) missing from:\n\(text)")
+        }
+        i.otherExtensions = []
+        XCTAssertTrue(Diagnostics.bundle(i).contains("Other network extensions:\n(none)"))
+        i.otherExtensions = nil
+        XCTAssertTrue(Diagnostics.bundle(i).contains("Other network extensions:\n(could not read)"))
+    }
+
     func testOneLetterNamesGoAndWordsAroundThemStay() {
         XCTAssertEqual(Diagnostics.redact("Route a failed via B", names: ["a", "b"]), "Route <name> failed via <name>")
     }

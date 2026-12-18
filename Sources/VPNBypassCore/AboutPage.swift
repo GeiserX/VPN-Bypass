@@ -76,6 +76,13 @@ enum Diagnostics {
         var refreshEvery: TimeInterval?
         var globalProxy: Bool
         var lookups: Bool
+        /// Per-app routing as `vpnb engine.status` reports it: state, counters, guard, safety net.
+        /// Carries rule ids and reason codes, never a name.
+        var perApp: FlowEngineStatus? = nil
+        /// The other apps' network extensions in the Network Extension store (issue #297); nil when
+        /// the store could not be read. Product names and bundle ids of installed software, kept
+        /// as they are so the report shows which proxy or filter runs beside per-app routing.
+        var otherExtensions: [CoexistingExtension]? = nil
         /// The newest warnings and errors, oldest first.
         var recent: [RouteManager.LogEntry]
         /// Every name the user typed or picked: domains, services, rule patterns, route names,
@@ -99,8 +106,9 @@ enum Diagnostics {
             "Lists: \(i.servicesOn) services on, \(i.domainsOn) of \(i.domainsTotal) domains on, \(i.vpnOnlyEntries) VPN Only entries, \(i.rules) rules, \(i.routes) routes",
             "Routed: \(i.routedAddresses) addresses\(i.lastFailed.map { ", \($0) failed at the last apply" } ?? "")",
             "Settings: apply on connect \(onOff(i.autoApply)), /etc/hosts \(onOff(i.hostsFile)), path check \(onOff(i.pathCheck)), look up again \(i.refreshEvery.map { "every \(Int($0)) s" } ?? "never"), SOCKS5 proxy \(onOff(i.globalProxy)), lookups \(onOff(i.lookups))",
-            "Recent warnings and errors:",
         ]
+        lines += perAppLines(i)
+        lines.append("Recent warnings and errors:")
         let recent = i.recent.suffix(recentLimit)
         if recent.isEmpty {
             lines.append("(none)")
@@ -114,6 +122,35 @@ enum Diagnostics {
             }
         }
         return lines.joined(separator: "\n")
+    }
+
+    /// Per-app routing's state and counters, and the network extensions beside it. Not redacted:
+    /// codes, counts, versions, and the provider ids the redaction would turn into `<name>`.
+    static func perAppLines(_ i: Input) -> [String] {
+        var lines: [String] = []
+        if let s = i.perApp {
+            var parts = ["\(s.state)\(s.reason.map { " (\($0))" } ?? "")", "switch \(s.enabled ? "on" : "off")"]
+            if let g = s.policyGeneration { parts.append("policy \(g)") }
+            if let v = s.extensionVersion { parts.append("extension \(v)\(s.updateWaiting == true ? " (update waiting)" : "")") }
+            parts.append("claimed \((s.rules ?? []).reduce(0) { $0 + $1.claimed })")
+            let bound = (s.rules ?? []).reduce(0) { $0 + $1.bound }
+            if bound > 0 { parts.append("bound \(bound)") }
+            let declined = (s.declined ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }
+            parts.append("declined \(declined.isEmpty ? "none" : declined.joined(separator: ", "))")
+            parts.append("lease expiries \(s.leaseExpiries ?? 0)")
+            if let net = s.safetyNet { parts.append("safety net \(net)") }
+            if let guardState = s.coexistence { parts.append("guard \(guardState)") }
+            if let retry = s.retry { parts.append("retry \(retry)") }
+            if let removal = s.removal { parts.append("removal \(removal)") }
+            lines.append("Per-app routing: " + parts.joined(separator: "; "))
+        }
+        lines.append("Other network extensions:")
+        switch i.otherExtensions {
+        case nil: lines.append("(could not read)")
+        case let found? where found.isEmpty: lines.append("(none)")
+        case let found?: lines += found.map { "- \($0.diagnosticLine)" }
+        }
+        return lines
     }
 
     private static let patterns: [(NSRegularExpression, String)] = [
@@ -214,6 +251,8 @@ enum Diagnostics {
             refreshEvery: config.autoDNSRefresh ? config.dnsRefreshInterval : nil,
             globalProxy: config.proxyConfig.enabled,
             lookups: config.dnsLookupsEnabled,
+            perApp: FlowEngineManager.shared.status(),
+            otherExtensions: ProxyCoexistence.read()?.extensions,
             recent: recent,
             names: names
         )
