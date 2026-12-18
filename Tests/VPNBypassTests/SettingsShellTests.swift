@@ -363,4 +363,12 @@ final class SettingsActivationTests: XCTestCase {
         XCTAssertEqual(SettingsActivation.dockBundleID, "com.apple.dock")
         XCTAssertLessThan(SettingsActivation.handBackDelay, 0.2, "the window is on screen; only the menus wait")
     }
+
+    func testTheHandBackLeavesAnAppTheUserPickedInFront() {
+        let own = "com.geiserx.vpn-bypass"
+        XCTAssertTrue(SettingsActivation.mayTakeBack(frontmost: "com.apple.dock", own: own))
+        XCTAssertTrue(SettingsActivation.mayTakeBack(frontmost: own, own: own))
+        XCTAssertTrue(SettingsActivation.mayTakeBack(frontmost: nil, own: own))
+        XCTAssertFalse(SettingsActivation.mayTakeBack(frontmost: "com.apple.Safari", own: own))
+    }
 }

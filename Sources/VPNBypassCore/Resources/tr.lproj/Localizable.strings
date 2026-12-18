@@ -1314,7 +1314,7 @@
 "No connection test has succeeded." = "Hiçbir bağlantı testi başarılı olmadı.";
 "No connection test has succeeded yet. The recovery check is ready." = "Hiçbir bağlantı testi başarılı olmadı. Kurtarma kontrolü hazır.";
 "Approval lasts until you quit VPN Bypass." = "Onay, VPN Bypass uygulamasından çıkana kadar geçerlidir.";
-"While it waits, listed apps use the VPN. Domain, service and IP routes still work, also for that proxy's connections." = "Beklerken listelenen uygulamalar VPN'i kullanır. Alan adı, hizmet ve IP rotaları, o proxy'nin bağlantıları için de çalışmaya devam eder.";
+"While it waits, listed apps are routed like every other app: by your domain, service and IP routes, which also apply to the connections that proxy opens itself." = "Beklerken listelenen uygulamalar diğer uygulamalar gibi yönlendirilir: alan adı, hizmet ve IP rotalarınızla; bu rotalar o proxy'nin kendi açtığı bağlantılara da uygulanır.";
 "Safety net inactive. No valid targets in safetyNetTargets." = "Koruma etkin değil. safetyNetTargets içinde geçerli hedef yok.";
 "Safety net disabled." = "Koruma devre dışı.";
 "Couldn't check other proxies." = "Diğer proxy’ler kontrol edilemedi.";

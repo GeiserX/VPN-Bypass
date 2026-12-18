@@ -830,6 +830,13 @@ enum SettingsActivation: Equatable {
     static func plan(wasRegular: Bool, isActive: Bool) -> SettingsActivation {
         !wasRegular && isActive ? .throughDock : .direct
     }
+
+    /// The hand-back takes activation back only from the Dock (or from itself): an app the user
+    /// picked in those 50 ms keeps the front.
+    static func mayTakeBack(frontmost: String?, own: String?) -> Bool {
+        guard let frontmost else { return true }
+        return frontmost == dockBundleID || frontmost == own
+    }
 }
 
 @MainActor
@@ -895,7 +902,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
         let work = DispatchWorkItem { [weak self, weak window] in
             self?.handBack = nil
-            guard let window, self?.window === window else { return }
+            guard let window, self?.window === window,
+                  SettingsActivation.mayTakeBack(frontmost: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+                                                 own: Bundle.main.bundleIdentifier)
+            else { return }
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
         }

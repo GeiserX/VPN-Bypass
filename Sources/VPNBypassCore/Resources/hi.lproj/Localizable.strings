@@ -1314,7 +1314,7 @@
 "No connection test has succeeded." = "अभी तक कोई कनेक्शन परीक्षण सफल नहीं हुआ है।";
 "No connection test has succeeded yet. The recovery check is ready." = "अभी तक कोई कनेक्शन परीक्षण सफल नहीं हुआ है। रिकवरी जाँच तैयार है।";
 "Approval lasts until you quit VPN Bypass." = "अनुमति तब तक मान्य है जब तक आप VPN Bypass बंद नहीं करते।";
-"While it waits, listed apps use the VPN. Domain, service and IP routes still work, also for that proxy's connections." = "प्रतीक्षा के दौरान सूचीबद्ध ऐप्स VPN का उपयोग करते हैं। डोमेन, सेवा और IP रूट काम करते रहते हैं, उस प्रॉक्सी के कनेक्शन के लिए भी।";
+"While it waits, listed apps are routed like every other app: by your domain, service and IP routes, which also apply to the connections that proxy opens itself." = "प्रतीक्षा के दौरान सूचीबद्ध ऐप्स किसी भी अन्य ऐप की तरह रूट होते हैं: आपके डोमेन, सेवा और IP रूट से, जो उस प्रॉक्सी द्वारा स्वयं खोले गए कनेक्शन पर भी लागू होते हैं।";
 "Safety net inactive. No valid targets in safetyNetTargets." = "सुरक्षा निष्क्रिय है। safetyNetTargets में कोई मान्य गंतव्य नहीं है।";
 "Safety net disabled." = "सुरक्षा बंद है।";
 "Couldn't check other proxies." = "दूसरे प्रॉक्सी की जाँच नहीं हो सकी।";

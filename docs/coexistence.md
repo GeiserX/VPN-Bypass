@@ -162,12 +162,16 @@ It reports invalid and extra entries in `vpnb engine.status`, diagnostics and th
 are valid, status shows `invalidTargets`. Use `[]` to disable checks intentionally. Reopen VPN Bypass.
 The checks use the path taken by unlisted apps. They do not test the physical interface separately.
 
-**While it waits, listed apps use the VPN.** Apps list entries and `process` rules have no route
-to fall back on: routes work per destination and cannot tell apps apart. Domain, service, IP and
-wildcard routes keep working for every app. They also apply to the connections Proxifier opens
-itself, because those follow the Mac's routing table like any other. To keep an app's traffic off
-the VPN while Proxifier runs, add the names or addresses it connects to as Bypass domains or
-Custom rules.
+**While it waits, listed apps are routed like every other app.** Apps list entries and `process`
+rules have no route of their own: routes work per destination and cannot tell apps apart. A listed
+app goes where your domain, service, IP and wildcard routes send its destination, and otherwise
+where the VPN sends it. Those routes also apply to the connections Proxifier opens itself, because
+those follow the Mac's routing table like any other. For a connection Proxifier sends out directly,
+that is the app's destination. For one it sends through a proxy server, it is the proxy server's
+address, and a route for it moves every connection through that server. To keep an app's traffic
+off the VPN while Proxifier runs, add the names or addresses it connects to (or, when Proxifier
+sends that app through a proxy server, the server's address) as Bypass domains or Custom rules.
+Those routes apply to every app that connects there, not only to the one you meant.
 
 Per-app routing never takes Proxifier's own connections: Proxifier's team is on the list of
 protected teams. This does not stop two proxies chaining, because a connection that another proxy

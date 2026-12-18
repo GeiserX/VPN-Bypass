@@ -48,12 +48,12 @@ enum PerAppRouting {
         String(localized: "Turning it off removes the extension and its configuration from this Mac, so every app follows your routes as before. macOS asks for an administrator password, and turning it on again asks for both approvals again.", bundle: bundle)
     }
 
-    /// While another app's transparent proxy holds it: app entries have no route to fall back
-    /// on (routes work per destination and cannot tell apps apart), but every other route still
-    /// applies, including to the connections that proxy opens itself, since those follow the
-    /// routing table (#297).
+    /// While another app's transparent proxy holds it: app entries have no route of their own
+    /// (routes work per destination and cannot tell apps apart), so a listed app goes where the
+    /// routes send its destination, like any app. Those routes also apply to the connections the
+    /// other proxy opens itself, since those follow the routing table (#297).
     static func otherProxyRoutesNote(in bundle: Bundle = .main) -> String {
-        String(localized: "While it waits, listed apps use the VPN. Domain, service and IP routes still work, also for that proxy's connections.", bundle: bundle)
+        String(localized: "While it waits, listed apps are routed like every other app: by your domain, service and IP routes, which also apply to the connections that proxy opens itself.", bundle: bundle)
     }
 
     /// Remove Extension shows while the switch is off and something of it may be left: after
@@ -155,7 +155,7 @@ struct PerAppRoutingGroup: View {
                     }
                 }
                 if engine.state == .blocked(.otherTransparentProxy), let displayed = engine.coexistence {
-                    note(PerAppRouting.otherProxyRoutesNote())
+                    if !engine.shutdownUnconfirmed { note(PerAppRouting.otherProxyRoutesNote()) }
                     note(String(localized: "Approval lasts until you quit VPN Bypass."))
                     Button(String(localized: "Turn On Anyway")) {
                         engine.turnOnAnyway(displayed: displayed)
