@@ -295,8 +295,10 @@ table, in this order (the spike's `FlowDecider.decide`):
    fixed list (Palo Alto `PXPZ95SK77`, Tailscale `W5364U7YZB` and the other VPN vendors, each team read
    with `codesign -dv` from the vendor's signed app where its installer is public) lives in the pure
    `FlowDecider`, together with Proxifier's `NXELXU5YLW`, so a transparent proxy's own connections are
-   never claimed (issue #297); the policy adds the live tunnel owners' teams (3.3) and the teams of the
-   other proxies the coexistence guard found (3.7). The Apps list (`app.add`) and
+   never claimed (issue #297); the policy adds the live tunnel owners' teams (3.3). This list cannot
+   stop two transparent proxies chaining: a connection another proxy relays with `setMetadata` carries
+   the app's identity, not the proxy's. The coexistence guard and the safety net handle that (3.7).
+   The Apps list (`app.add`) and
    the app chooser refuse a declined team's app; a process rule for one (`rule.add`, the Rules page) is
    saved but serves nothing, since the extension declines its flows by team here.
 7. Otherwise claim it (return `true`) and re-emit (3.5).
@@ -460,26 +462,36 @@ stall after a crash.
   would still stall it (R8). The UI copy says so. Only Turn off (`isEnabled = false`) removes that call.
   Pause and Resume show the new state only after the extension replies with the new policy generation;
   a Pause with no reply stops the session (3.3).
-- **Another app's transparent proxy (issue #297).** On macOS 27.2.1, with Proxifier running as a
-  catch-all transparent proxy, turning per-app routing on stalled every connection on the Mac. Apple
-  sets no order between two transparent proxies without MDM (R2), and the stall is in the kernel's
-  flow divert, so our code cannot fix it. Two safeguards make it safe and recoverable:
+- **Another app's transparent proxy (issue #297).** A user on macOS 27.2.1 reported that, with
+  Proxifier running as a catch-all transparent proxy, turning per-app routing on stalled every
+  connection on the Mac. We have not reproduced it. Apple sets no order between two transparent proxies
+  without MDM (R2). AdGuard for Mac tracks a stall on the same build when two transparent proxies are
+  chained (#1839, with UDP flows): flow divert loses the wake-up of a flow one proxy declines. We think
+  #297 is the same macOS fault for TCP, but it may also be app-level (Proxifier taking back the
+  connections we relay, 3.5 step 2). Two safeguards make it safe and recoverable whatever the cause:
   - *Coexistence guard* (`ProxyCoexistence`). Before each start, and every 30 s while it waits, the app
     reads the Network Extension store (`/Library/Preferences/com.apple.networkextension.plist`) and the
     running processes. If another app's transparent or app proxy is enabled and its provider runs, the
     engine does not start (or stops) and shows `blocked` with the reason `otherTransparentProxy` and the
     proxy's name. "Turn On Anyway" (or `vpnb engine.on anyway=yes`) remembers the proxies found at that
-    moment. A new one blocks again. Turning the switch off, or "Stop Allowing", withdraws it. The teams of
-    detected proxies, and Proxifier's team, are declined, so their own connections are never claimed
-    (3.4 step 6).
+    moment. A new one blocks again. Turning the switch off, "Stop Allowing", or a trip of the safety net
+    withdraws it. A VPN client's own app proxy (a VPN vendor's team in `FlowDecider.protectedTeams`, such
+    as GlobalProtect's split tunnel) never blocks: per-app routing is made to run beside VPN clients.
+    `FlowDecider.transparentProxyTeams` (Proxifier) keeps a protected team blocking. The guard looks only
+    when the session starts and while it waits, never while it runs: a proxy that starts later is left
+    to the safety net, and to the guard at the next start.
   - *Safety net* (`PerAppSafetyNet`). While the session runs, the app tests a TCP connect to 1.1.1.1:443
     and 8.8.8.8:443 every 20 s. The extension declines it as the app's own, so it takes the same path as
     every app the user did not list. Failures count only with the network up and a baseline: a pass
     with the session down in the last 10 minutes, or one since the session started. Three failures in
-    a row, at least 30 s apart from the first to the last, stop the session and test again. A pass then
-    turns per-app routing off and keeps it off (`failed`, `connectionsStalled`). A failure means the
-    network is down: the session starts again, and nothing is confirmed for 5 minutes, then 10, 20 and
-    30.
+    a row, at least 30 s and at most 90 s from the first to the last, stop the session. The app waits
+    for it to go down (up to 10 s) and tests up to three times. A pass starts the session again: two
+    more failures in a row, 5 s apart, then turn per-app routing off and keep it off (`failed`,
+    `connectionsStalled`), and a pass goes back to watching (an outage that ended meanwhile). A failure
+    with the session down means the network is down: the session starts again, and nothing is confirmed
+    for 5 minutes, then 10, 20 and 30. The baseline is kept, so a confirmation that failed by chance
+    does not leave a real stall unchecked; it ages out after 10 minutes. A firewall that blocks those two
+    addresses leaves no baseline, so the safety net stays inactive there.
 
 ### 3.8 Logging and privacy
 
@@ -785,7 +797,7 @@ Before L4 is answered, every live step uses one narrow rule: a test binary, neve
 | # | Risk | Hard or impossible |
 |---|---|---|
 | R1 | Starting the proxy closes flows | **Hard, mostly answered.** The spike saw only claimed flows close, on both Macs, the VPN client's untouched (2.1). Left: the OS's own starts at boot and login (L11). An update (L9) ends the session and leaves unclaimed flows alone (step 5). Fallback if they do harm: the per-session engine (3.7) |
-| R2 | Order between several transparent proxies is unspecified without MDM; another proxy running after ours may re-route our flows into the tunnel | **Impossible to control** from our side without MDM's `Order` (an OS rule). Mitigation: `setMetadata` so attribution survives (3.5 step 2). Issue #297 showed that two of them can stall every connection on macOS 27.2.1, so the coexistence guard waits while another app's transparent proxy runs, and the safety net turns per-app routing off when connections stall while it runs (3.7) |
+| R2 | Order between several transparent proxies is unspecified without MDM; another proxy running after ours may re-route our flows into the tunnel | **Impossible to control** from our side without MDM's `Order` (an OS rule). Mitigation: `setMetadata` so attribution survives (3.5 step 2). A user report (issue #297, macOS 27.2.1) says two of them can stall every connection, so the coexistence guard waits while another app's transparent proxy runs, and the safety net turns per-app routing off when connections stall while it runs (3.7) |
 | R3 | A VPN with `includeAllNetworks` or `enforceRoutes` | **Impossible** to escape: Apple says it supersedes scoping by apps, and `NETransparentProxyManager` cannot opt out. We stand down and say so (3.7) |
 | R4 | MDM sets `AllowUserOverrides=false` | **Impossible** on that Mac unless its admin allow-lists team 624WUVM8B4. Kernel engine stays |
 | R5 | Bad profile kills the whole app at launch | **Hard.** Seen in the spike (2.1). Release launch gate proven red (6.3), or the nested activator |
