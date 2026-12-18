@@ -837,6 +837,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     static let shared = SettingsWindowController()
 
     private var window: NSWindow?
+    /// The activation that comes back from the Dock, while it is pending (`SettingsActivation`).
+    private var handBack: DispatchWorkItem?
     /// The open window's undo line, dropped when the window closes.
     private var settingsUndo: SettingsUndo?
 
@@ -874,6 +876,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// the app before it when it turns regular (#297): it has to give up activation and take it
     /// back, which `SettingsActivation` decides.
     private func bringToFront(_ window: NSWindow) {
+        // A show() during the hand-back leaves it alone: activating now would keep the app
+        // active, and the menu bar would stay with the previous app.
+        if handBack != nil {
+            window.makeKeyAndOrderFront(nil)
+            return
+        }
         let plan = SettingsActivation.plan(wasRegular: NSApp.activationPolicy() == .regular,
                                            isActive: NSApp.isActive)
         NSApp.setActivationPolicy(.regular)
@@ -885,11 +893,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + SettingsActivation.handBackDelay) { [weak self, weak window] in
+        let work = DispatchWorkItem { [weak self, weak window] in
+            self?.handBack = nil
             guard let window, self?.window === window else { return }
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
         }
+        handBack = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + SettingsActivation.handBackDelay, execute: work)
     }
 
     /// The window's size when it first opens, and the smallest it can be made.
@@ -933,6 +944,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        handBack?.cancel()
+        handBack = nil
         window = nil
         settingsUndo?.clear()
         settingsUndo = nil

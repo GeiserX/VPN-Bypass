@@ -351,7 +351,8 @@ final class ProxyCoexistenceTests: XCTestCase {
     }
 
     /// #297: a Proxifier user read "blocked" and took it that nothing worked; the note says the
-    /// listed apps use the VPN and that the routes still work, in every language.
+    /// listed apps use the VPN and that the routes still work. English and Spanish here;
+    /// scripts/check-localizations.py fails CI when any language lacks the entry.
     func testTheBlockedNoteSaysListedAppsUseTheVPNAndRoutesStillWork() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
