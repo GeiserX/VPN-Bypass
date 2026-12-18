@@ -105,8 +105,10 @@ func printUsage() {
                                                  Under Routes, anyway is not accepted
       engine.off                                Turn per-app routing off: every app follows the
                                                  routes again. Under Routes, removes learned
-                                                 per-app routes at once; under the extension,
-                                                 removes the extension (asks for a password)
+                                                 per-app routes and waits up to 5 s for that;
+                                                 exits non-zero if some are not removed yet.
+                                                 Under the extension, removes the extension
+                                                 (asks for a password)
       engine.remove                             Remove the extension and its configuration, also
                                                  under Routes or when per-app routing is off
       engine.routes                             Learned per-app routes under the Routes method
