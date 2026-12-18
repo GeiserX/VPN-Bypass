@@ -296,6 +296,15 @@ final class AppRoutesEngine: ObservableObject {
     func maintenanceForTests() async { await maintenance() }
     func saveLedgerForTests() { saveLedger() }
     var heldForTests: [RouteManager.ActiveRoute] { heldRoutes() }
+    /// A route the last run recorded, with the launch cleanup not run yet.
+    func recordLastRunForTests(_ ip: String, rule: String, at date: Date) {
+        ledger.record(ip, suffix: rule, at: date)
+        launchLedgerHandled = false
+    }
+    func restoreLaunchLedgerForTests(handled: Bool, forgetting ips: [(ip: String, rule: String)]) {
+        for entry in ips { ledger.remove(entry.ip, suffix: entry.rule) }
+        launchLedgerHandled = handled
+    }
 
     // MARK: - The state machine (design E.2)
 

@@ -276,6 +276,9 @@ final class PerAppSwitch: ObservableObject {
         /// Another command turned per-app routing on again or changed the method during the wait:
         /// what this reply could say is no longer the state.
         var superseded = false
+        /// Addresses the last run recorded (app-routes.json) that the launch cleanup has not
+        /// removed or adopted yet: they may still be in the kernel.
+        var lastRun = 0
     }
 
     /// The Routes switch off (`vpnb engine.off`), then the engine's pass at once rather than after
@@ -296,19 +299,25 @@ final class PerAppSwitch: ObservableObject {
             }
             let left = routesLeft()
             let passRan = engine.state == .off
-            if passRan && left.remaining == 0 && left.inFlight == 0 {
+            if passRan && left.remaining == 0 && left.inFlight == 0 && left.lastRun == 0 {
                 return RoutesOffOutcome(remaining: 0, inFlight: 0, settled: true)
             }
             if (passRan && !retryDueBefore && engine.retryScheduled) || Date() >= deadline {
-                return RoutesOffOutcome(remaining: left.remaining, inFlight: left.inFlight, settled: false)
+                return RoutesOffOutcome(remaining: left.remaining, inFlight: left.inFlight, settled: false,
+                                        lastRun: left.lastRun)
             }
             try? await Task.sleep(nanoseconds: 50_000_000)
         }
     }
 
-    private func routesLeft() -> (remaining: Int, inFlight: Int) {
+    private func routesLeft() -> (remaining: Int, inFlight: Int, lastRun: Int) {
         let held = Set(manager.activeRoutes.filter { AppRouteSource.isAppRoute($0.source) }.map(\.destination))
-        return (held.count, manager.pendingAppKernelAdds.count)
+        // Until the launch cleanup has run, the last run's ledger may name routes still in the
+        // kernel with no entry here (a crash, then a launch with the helper not ready).
+        let engine = manager.appRoutes
+        let lastRun = engine.launchLedgerHandled ? 0
+            : engine.ledgerAllDestinations().subtracting(held).subtracting(manager.pendingAppKernelAdds.keys).count
+        return (held.count, manager.pendingAppKernelAdds.count, lastRun)
     }
 
     /// The Routes engine's counts under the Routes method; nil under the system extension.

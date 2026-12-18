@@ -438,4 +438,27 @@ final class AppRoutesRouteManagerTests: XCTestCase {
         XCTAssertNotNil(rm.addCustomService(name: "app:\(id)", domains: [], ipRanges: []))
         XCTAssertEqual(rm.config.services.count, 1)
     }
+
+    /// After a crash, the last run's route is only in app-routes.json until the launch cleanup
+    /// runs; with the helper not ready it cannot. `engine.off` must not call that clean.
+    func testEngineOffIsNotCleanWhileTheLastRunsRoutesAreNotCleanedUp() async {
+        let fake = FakeAppRoutesHelper()
+        fake.isReadyForAppRoutes = false
+        rm.appRoutes.helper = fake
+        rm.config.flowEngine = FlowEngineSetting().with(method: .routes).switched(true)
+        rm.activeRoutes = []
+        let wasHandled = rm.appRoutes.launchLedgerHandled
+        rm.appRoutes.recordLastRunForTests("9.9.9.10", rule: ruleID, at: Date())
+        defer { rm.appRoutes.restoreLaunchLedgerForTests(handled: wasHandled, forgetting: [("9.9.9.10", ruleID)]) }
+        let outcome = await PerAppSwitch.shared.turnRoutesOffAndWait(timeout: 1)
+        XCTAssertFalse(outcome.settled)
+        XCTAssertEqual(outcome.lastRun, 1)
+        XCTAssertTrue(ControlSurface.routesOffMessage(outcome).contains("1 routes from the last run"))
+
+        rm.config.flowEngine = FlowEngineSetting().with(method: .routes).switched(true)
+        let response = await ControlSurface.engine("engine.off")
+        XCTAssertEqual(response?.ok, false, "a script must see the cleanup is not confirmed")
+        XCTAssertEqual(response?.error?.code, "cleanup_pending")
+        XCTAssertNotNil(response?.result?.engine)
+    }
 }

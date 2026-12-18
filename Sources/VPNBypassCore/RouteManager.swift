@@ -1596,6 +1596,7 @@ final class RouteManager: ObservableObject {
         reconnectDeferrals = 0
         isLoading = true
         let refusedFromCache = config.routingMode == .vpnOnly && vpnType == .globalProtect
+        let startEpoch = routeEpoch
         if !dnsDiskCache.isEmpty && !refusedFromCache,
            await applyRoutesFromCache(orphanGrace: true) {
             isLoading = false
@@ -1604,6 +1605,13 @@ final class RouteManager: ObservableObject {
             backgroundRefreshTask = Task.detached { [weak self] in
                 await self?.backgroundDNSRefresh(sendNotification: false, scheduledEpoch: scheduledEpoch)
             }
+            return
+        }
+        // Only a teardown (quit, a drop, Pause, Remove All, a mode switch) moves the epoch: the
+        // cache apply stopped for it, and a full apply now would undo it.
+        guard routeEpoch == startEpoch else {
+            isLoading = false
+            log(.info, "Settle-gated apply skipped — the routes were taken out while it ran")
             return
         }
         await applyAllRoutes(orphanGrace: true)
@@ -3446,6 +3454,7 @@ final class RouteManager: ObservableObject {
                 // apply resolves every name before it writes a route, which left the routes out
                 // for 49 s on a live test (206 names). DNS is refreshed right after, off the gate.
                 self.isLoading = true
+                let startEpoch = self.routeEpoch
                 let fromCache = self.dnsDiskCache.isEmpty ? false : await self.applyRoutesFromCache()
                 if fromCache {
                     self.isLoading = false
@@ -3454,6 +3463,12 @@ final class RouteManager: ObservableObject {
                     self.backgroundRefreshTask = Task.detached { [weak self] in
                         await self?.backgroundDNSRefresh(sendNotification: false, scheduledEpoch: scheduledEpoch)
                     }
+                    return
+                }
+                // As in `runSettledApply`: a teardown since the start stopped the cache apply.
+                guard self.routeEpoch == startEpoch else {
+                    self.isLoading = false
+                    self.log(.info, "Resumed: the routes were taken out again while they were put back; nothing more applied")
                     return
                 }
                 await self.applyAllRoutes()

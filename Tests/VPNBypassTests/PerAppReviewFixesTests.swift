@@ -122,6 +122,9 @@ final class PerAppReviewFixesTests: XCTestCase {
         let skipped = ["kept.example": "its route is not up", "removed.example": "its route is not up"]
         XCTAssertEqual(WildcardEngine.currentSkipped(skipped, configured: configured), ["kept.example": "its route is not up"])
         XCTAssertTrue(WildcardEngine.currentSkipped(skipped, configured: []).isEmpty)
+        // One the selection leaves out is still configured: its reason stays.
+        let leftOut = ["crowded.example": "more than 64 names under it go to earlier rules"]
+        XCTAssertEqual(WildcardEngine.currentSkipped(leftOut, configured: configured, leftOut: leftOut), leftOut)
     }
 
     // MARK: - Apps rows (F25, F26)

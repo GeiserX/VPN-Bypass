@@ -250,7 +250,12 @@ public enum ControlSurface {
                 let outcome = await perApp.turnRoutesOffAndWait()
                 var result = ControlResult(engine: perApp.status())
                 result.message = routesOffMessage(outcome)
-                return ControlResponse(ok: true, result: result)
+                if outcome.settled { return ControlResponse(ok: true, result: result) }
+                // The switch is off, but the cleanup is not confirmed: a script must be able to
+                // tell (non-zero exit), so the reply carries an error with the same words.
+                let code = outcome.superseded ? "superseded" : "cleanup_pending"
+                return ControlResponse(ok: false, result: result,
+                                       error: ControlError(code: code, message: result.message ?? ""))
             }
             perApp.setOn(false)
             var result = ControlResult(engine: perApp.status())
@@ -287,6 +292,7 @@ public enum ControlSurface {
         if outcome.settled { return "per-app routing (routes) is off; its routes were removed" }
         var left: [String] = []
         if outcome.remaining > 0 { left.append("\(outcome.remaining) of its routes are not removed yet") }
+        if outcome.lastRun > 0 { left.append("\(outcome.lastRun) routes from the last run are not cleaned up yet") }
         if outcome.inFlight > 0 { left.append("\(outcome.inFlight) route adds still wait for the helper's answer") }
         if left.isEmpty {
             // Nothing held and nothing in flight, but the engine has not confirmed its pass (the

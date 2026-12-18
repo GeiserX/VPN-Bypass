@@ -66,9 +66,10 @@ What it does and what it leaves to the routes: [How it works](how-it-works.md#pe
 
 ### Wildcard not routed: no DNS server is known
 
-Wildcards around the VPN use the physical interface's DNS server. If that interface has only a
-loopback resolver, VPN Bypass uses it when the helper is 2.12.0 or newer. DoH and DoT entries in
-Fallback DNS cannot serve a wildcard. If the status says the helper needs an update, update it in
+Wildcards around the VPN use the physical interface's own DNS server first, then a plain IPv4
+server from Fallback DNS. Only when neither exists and the interface has a resolver on this Mac
+(such as 127.0.0.54) does VPN Bypass ask that resolver, with helper 2.12.0 or newer. DoH and DoT
+entries in Fallback DNS cannot serve a wildcard. If the status says the helper needs an update, update it in
 Settings > Status and try again.
 
 ### A Bypass domain is routed but the site still uses the VPN
