@@ -344,8 +344,24 @@ final class ProxyCoexistenceTests: XCTestCase {
         XCTAssertEqual(status.reason, "otherTransparentProxy")
         XCTAssertEqual(status.coexistence, "blocked")
         XCTAssertTrue(status.textLines.joined().contains("anyway=yes"), status.textLines.joined(separator: "\n"))
+        XCTAssertTrue(status.textLines.joined().contains("Listed apps use the VPN meanwhile; domain, service and IP routes still apply"),
+                      "status says what still works while the guard holds it (#297)")
         XCTAssertNil(FlowEngineStatus(enabled: true, state: .active, otherProxies: ["Proxifier"]).otherProxies,
                      "nothing is said while no other proxy is in the way")
+    }
+
+    /// #297: a Proxifier user read "blocked" and took it that nothing worked; the note says the
+    /// listed apps use the VPN and that the routes still work, in every language.
+    func testTheBlockedNoteSaysListedAppsUseTheVPNAndRoutesStillWork() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let resources = root.appendingPathComponent("Sources/VPNBypassCore/Resources")
+        let en = try XCTUnwrap(Bundle(url: resources.appendingPathComponent("en.lproj")))
+        let english = PerAppRouting.otherProxyRoutesNote(in: en)
+        XCTAssertTrue(english.contains("listed apps use the VPN"), english)
+        XCTAssertTrue(english.contains("routes still work"), english)
+        let es = try XCTUnwrap(Bundle(url: resources.appendingPathComponent("es.lproj")))
+        XCTAssertTrue(PerAppRouting.otherProxyRoutesNote(in: es).contains("usan la VPN"))
     }
 }
 

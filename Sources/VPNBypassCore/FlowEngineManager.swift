@@ -462,7 +462,7 @@ final class FlowEngineManager: ObservableObject {
         }
         if let report = coexistence, !coexistenceReadFailed, blockedNamesLogged != report.activeNames {
             blockedNamesLogged = report.activeNames
-            log(.warning, "Per-app routing: start blocked, because another app's transparent proxy is active (\(report.activeNames)); two on one Mac can stall every connection. Turn On Anyway starts it")
+            log(.warning, "Per-app routing: start blocked, because another app's transparent proxy is active (\(report.activeNames)); two on one Mac can stall every connection. Listed apps use the VPN until it starts; domain, service and IP routes still apply. Turn On Anyway starts it")
         }
         state = .blocked(.otherTransparentProxy)
         scheduleCoexistenceRetry(a)

@@ -1314,6 +1314,7 @@
 "No connection test has succeeded." = "Er is nog geen verbindingstest geslaagd.";
 "No connection test has succeeded yet. The recovery check is ready." = "Er is nog geen verbindingstest geslaagd. De herstelcontrole staat klaar.";
 "Approval lasts until you quit VPN Bypass." = "De toestemming geldt totdat je VPN Bypass afsluit.";
+"While it waits, listed apps use the VPN. Domain, service and IP routes still work, also for that proxy's connections." = "Zolang het wacht, gebruiken vermelde apps de VPN. Domein-, dienst- en IP-routes blijven werken, ook voor de verbindingen van die proxy.";
 "Safety net inactive. No valid targets in safetyNetTargets." = "Beveiliging inactief. Geen geldige doelen in safetyNetTargets.";
 "Safety net disabled." = "Beveiliging uitgeschakeld.";
 "Couldn't check other proxies." = "Andere proxy’s konden niet worden gecontroleerd.";

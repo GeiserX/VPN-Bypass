@@ -1314,6 +1314,7 @@
 "No connection test has succeeded." = "아직 연결 테스트에 성공하지 못했습니다.";
 "No connection test has succeeded yet. The recovery check is ready." = "아직 연결 테스트에 성공하지 못했습니다. 복구 검사를 실행할 준비가 되었습니다.";
 "Approval lasts until you quit VPN Bypass." = "VPN Bypass를 종료할 때까지 승인이 유지됩니다.";
+"While it waits, listed apps use the VPN. Domain, service and IP routes still work, also for that proxy's connections." = "대기하는 동안 목록의 앱은 VPN을 사용합니다. 도메인, 서비스, IP 경로는 계속 작동하며 해당 프록시의 연결에도 적용됩니다.";
 "Safety net inactive. No valid targets in safetyNetTargets." = "보호 기능이 작동하지 않습니다. safetyNetTargets에 유효한 대상이 없습니다.";
 "Safety net disabled." = "보호 기능이 꺼져 있습니다.";
 "Couldn't check other proxies." = "다른 프록시를 확인할 수 없습니다.";

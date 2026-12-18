@@ -162,9 +162,18 @@ It reports invalid and extra entries in `vpnb engine.status`, diagnostics and th
 are valid, status shows `invalidTargets`. Use `[]` to disable checks intentionally. Reopen VPN Bypass.
 The checks use the path taken by unlisted apps. They do not test the physical interface separately.
 
+**While it waits, listed apps use the VPN.** Apps list entries and `process` rules have no route
+to fall back on: routes work per destination and cannot tell apps apart. Domain, service, IP and
+wildcard routes keep working for every app. They also apply to the connections Proxifier opens
+itself, because those follow the Mac's routing table like any other. To keep an app's traffic off
+the VPN while Proxifier runs, add the names or addresses it connects to as Bypass domains or
+Custom rules.
+
 Per-app routing never takes Proxifier's own connections: Proxifier's team is on the list of
 protected teams. This does not stop two proxies chaining, because a connection that another proxy
-passes on still carries the app's identity. Content filters, such as LuLu or Little Snitch's network
+passes on still carries the app's identity. A connection that Proxifier takes over and opens again
+comes from Proxifier, so **Turn On Anyway** routes only the listed apps' connections that Proxifier
+leaves alone. Content filters, such as LuLu or Little Snitch's network
 filter, do not block per-app routing. **Report a problem** copies the names and status of
 transparent proxies, DNS proxies and content filters to the clipboard. The GitHub link fills
 in only the app version. Review the copy before sharing it.

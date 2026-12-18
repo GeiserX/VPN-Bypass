@@ -1314,6 +1314,7 @@
 "No connection test has succeeded." = "Inget anslutningstest har lyckats.";
 "No connection test has succeeded yet. The recovery check is ready." = "Inget anslutningstest har lyckats. Återställningskontrollen är redo.";
 "Approval lasts until you quit VPN Bypass." = "Godkännandet gäller tills du avslutar VPN Bypass.";
+"While it waits, listed apps use the VPN. Domain, service and IP routes still work, also for that proxy's connections." = "Medan den väntar använder listade appar VPN. Rutter för domäner, tjänster och IP fungerar fortfarande, även för den proxyns anslutningar.";
 "Safety net inactive. No valid targets in safetyNetTargets." = "Skyddet är inaktivt. Inga giltiga mål i safetyNetTargets.";
 "Safety net disabled." = "Skyddet är avstängt.";
 "Couldn't check other proxies." = "Det gick inte att kontrollera andra proxyservrar.";

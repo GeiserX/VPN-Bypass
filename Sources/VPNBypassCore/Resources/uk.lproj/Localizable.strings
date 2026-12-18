@@ -1314,6 +1314,7 @@
 "No connection test has succeeded." = "Жодна перевірка з’єднання не була успішною.";
 "No connection test has succeeded yet. The recovery check is ready." = "Жодна перевірка з’єднання не була успішною. Перевірка відновлення готова до запуску.";
 "Approval lasts until you quit VPN Bypass." = "Дозвіл діє до виходу з VPN Bypass.";
+"While it waits, listed apps use the VPN. Domain, service and IP routes still work, also for that proxy's connections." = "Поки триває очікування, вказані програми використовують VPN. Маршрути доменів, сервісів та IP і далі працюють, зокрема для з'єднань цього проксі.";
 "Safety net inactive. No valid targets in safetyNetTargets." = "Захист неактивний. У safetyNetTargets немає дійсних адрес.";
 "Safety net disabled." = "Захист вимкнено.";
 "Couldn't check other proxies." = "Не вдалося перевірити інші проксі.";
