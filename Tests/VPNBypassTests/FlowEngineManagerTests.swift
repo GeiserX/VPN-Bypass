@@ -1080,43 +1080,43 @@ final class ProcessRuleServingTests: XCTestCase {
     }
 
     @MainActor
-    func testControlSurfaceEngineMethodRoutesAndAnyway() {
+    func testControlSurfaceEngineMethodRoutesAndAnyway() async {
         let saved = RouteManager.shared.config
         defer { RouteManager.shared.config = saved }
 
-        let bad = ControlSurface.engine("engine.method", args: ["method": "warp"])
+        let bad = await ControlSurface.engine("engine.method", args: ["method": "warp"])
         XCTAssertEqual(bad?.ok, false)
         XCTAssertEqual(bad?.error?.code, "invalid_args")
 
-        let toRoutes = ControlSurface.engine("engine.method", args: ["method": "routes"])
+        let toRoutes = await ControlSurface.engine("engine.method", args: ["method": "routes"])
         XCTAssertEqual(toRoutes?.ok, true)
         XCTAssertEqual(RouteManager.shared.config.flowEngine.method, .routes)
 
         // A bad anyway= value is refused before the method changes.
-        let badAnyway = ControlSurface.engine("engine.on", args: ["method": "extension", "anyway": "maybe"])
+        let badAnyway = await ControlSurface.engine("engine.on", args: ["method": "extension", "anyway": "maybe"])
         XCTAssertEqual(badAnyway?.ok, false)
         if badAnyway?.error?.code == "invalid_args" {
             XCTAssertEqual(RouteManager.shared.config.flowEngine.method, .routes)
         }
 
-        let anywayOnRoutes = ControlSurface.engine("engine.on", args: ["anyway": "yes"])
+        let anywayOnRoutes = await ControlSurface.engine("engine.on", args: ["anyway": "yes"])
         XCTAssertEqual(anywayOnRoutes?.ok, false)
         XCTAssertEqual(anywayOnRoutes?.error?.code, "invalid_args")
         XCTAssertTrue(anywayOnRoutes?.error?.message.contains("system extension") == true)
 
-        let routesOn = ControlSurface.engine("engine.on")
+        let routesOn = await ControlSurface.engine("engine.on")
         XCTAssertEqual(routesOn?.ok, true)
         XCTAssertTrue(RouteManager.shared.config.flowEngine.isOn)
 
-        let routesList = ControlSurface.engine("engine.routes")
+        let routesList = await ControlSurface.engine("engine.routes")
         XCTAssertEqual(routesList?.ok, true)
         XCTAssertNotNil(routesList?.result?.appRoutes)
 
-        let routesOff = ControlSurface.engine("engine.off")
+        let routesOff = await ControlSurface.engine("engine.off")
         XCTAssertEqual(routesOff?.ok, true)
         XCTAssertTrue(routesOff?.result?.message?.contains("routes were removed") == true)
 
-        let toExt = ControlSurface.engine("engine.method", args: ["method": "systemExtension"])
+        let toExt = await ControlSurface.engine("engine.method", args: ["method": "systemExtension"])
         XCTAssertEqual(toExt?.ok, true)
         XCTAssertEqual(RouteManager.shared.config.flowEngine.method, .systemExtension)
     }

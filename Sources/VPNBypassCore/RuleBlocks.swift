@@ -65,6 +65,9 @@ extension RouteManager {
             let failed = (result.error != nil && result.failedDestinations.isEmpty) ? Set(toRelease) : Set(result.failedDestinations)
             ruleBlocks.removeAll { toRelease.contains($0.destination) && !failed.contains($0.destination) }
             if !failed.isEmpty { log(.warning, "Block: \(failed.count) address(es) could not be released and stay listed for the next try") }
+            // The Routes guard excluded these while they were blocks: its next pass may use them
+            // again. A block whose removal failed is still listed, so it stays excluded.
+            if failed.count < toRelease.count { requestAppRoutesSync() }
         }
 
         // A teardown that ran during the awaits above (the hosts update before this call, the DNS
@@ -88,8 +91,10 @@ extension RouteManager {
                 return
             }
             // A block put in where a per-app route was: the engine's guard refuses the address
-            // now, and its pass drops the entry (the guarded delete leaves the block alone).
-            if !blocked.isEmpty { appRoutes.requestSync() }
+            // now, and its pass drops the entry (the guarded delete leaves the block alone). A
+            // block that failed is refused all the same, from the rules (`AppRoutesGuard`), so a
+            // pass follows a failed batch too (a Country list that just arrived, say).
+            requestAppRoutesSync()
             if failed.isEmpty {
                 log(.success, "Block: \(blocked.count) address(es) blocked")
             } else {
@@ -123,11 +128,19 @@ extension RouteManager {
         let result = await removeRoutesBatchVia(destinations)
         let failed = (result.error != nil && result.failedDestinations.isEmpty) ? Set(destinations) : Set(result.failedDestinations)
         ruleBlocks.removeAll { !failed.contains($0.destination) }
+        // As above: the guard is built again without the released blocks, never without a kept one.
+        if failed.count < destinations.count { requestAppRoutesSync() }
         if failed.isEmpty {
             log(.info, "Released \(destinations.count) block(s): \(reason)")
         } else {
             log(.warning, "Released \(destinations.count - failed.count) block(s) (\(reason)); \(failed.count) could not be removed and stay listed for the next try")
         }
+    }
+
+    /// A pass of the Routes engine soon, so its guard follows the blocks. Counted for tests.
+    func requestAppRoutesSync() {
+        appRoutesSyncRequests &+= 1
+        appRoutes.requestSync()
     }
 
     /// How many addresses the Block rule with this pattern holds now, for its row.

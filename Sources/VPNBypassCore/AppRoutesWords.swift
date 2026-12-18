@@ -115,12 +115,15 @@ enum AppRoutesWords {
         }
     }
 
-    /// Detail text on an Apps page row while the Routes method is serving.
-    static func appRowDetail(count: AppRoutesRuleCount?, in bundle: Bundle = .main) -> String {
-        if count?.unreadable == true {
+    /// Detail text on an Apps page row (and a process rule's row) while the Routes method is
+    /// serving. Nil with no sample: the engine counts only while active (none while it waits for
+    /// the VPN, say), and no count says nothing about whether the app runs.
+    static func appRowDetail(count: AppRoutesRuleCount?, in bundle: Bundle = .main) -> String? {
+        guard let count else { return nil }
+        if count.unreadable == true {
             return String(localized: "Routes can't read its connections (it may run as another user)", bundle: bundle)
         }
-        guard let count, count.running else {
+        guard count.running else {
             return String(localized: "Not running", bundle: bundle)
         }
         let n = count.addresses

@@ -42,7 +42,7 @@ final class PerAppSurfacesTests: XCTestCase {
         XCTAssertTrue(rows[1].detail?.contains("Not running") == true, "\(rows[1].detail ?? "")")
 
         XCTAssertTrue(rows[2].isServed)
-        XCTAssertTrue(rows[2].detail?.contains("Runs as another user, so Routes can't see its connections") == true, "\(rows[2].detail ?? "")")
+        XCTAssertTrue(rows[2].detail?.contains("Routes can't read its connections (it may run as another user)") == true, "\(rows[2].detail ?? "")")
 
         XCTAssertFalse(rows[3].isServed)
     }

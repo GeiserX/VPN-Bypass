@@ -76,7 +76,7 @@ public enum ControlSurface {
         if request.v == 1, request.cmd == "why" {
             return await why(request.args ?? [:])
         }
-        if request.v == 1, let response = engine(request.cmd, args: request.args ?? [:]) {
+        if request.v == 1, let response = await engine(request.cmd, args: request.args ?? [:]) {
             return response
         }
 
@@ -167,7 +167,7 @@ public enum ControlSurface {
     /// `engine.status`, `engine.method`, `engine.on`, `engine.off`, `engine.remove`, `engine.routes`:
     /// per-app routing. Nil for any other verb.
     @MainActor
-    static func engine(_ cmd: String, args: [String: String] = [:]) -> ControlResponse? {
+    static func engine(_ cmd: String, args: [String: String] = [:]) async -> ControlResponse? {
         let engine = FlowEngineManager.shared
         let perApp = PerAppSwitch.shared
         switch cmd {
@@ -244,16 +244,19 @@ public enum ControlSurface {
             result.message = "per-app routing is turning on; macOS asks to allow the extension in System Settings > General > Login Items & Extensions > Network Extensions, then to allow the proxy configuration. engine.status shows where it is"
             return ControlResponse(ok: true, result: result)
         case "engine.off":
-            let wasRoutes = perApp.method == .routes
+            if perApp.method == .routes {
+                // The engine takes its routes out through the helper: the answer waits for that
+                // (bounded) and says what is left, never that the routes are gone before they are.
+                let outcome = await perApp.turnRoutesOffAndWait()
+                var result = ControlResult(engine: perApp.status())
+                result.message = routesOffMessage(outcome)
+                return ControlResponse(ok: true, result: result)
+            }
             perApp.setOn(false)
             var result = ControlResult(engine: perApp.status())
-            if wasRoutes {
-                result.message = "per-app routing (routes) is off; its routes were removed"
-            } else {
-                result.message = engine.removal == .removing
-                    ? "per-app routing is off; every app follows the routes. Its extension is being removed: macOS asks for an administrator password. engine.status shows the removal"
-                    : "per-app routing is off; every app follows the routes"
-            }
+            result.message = engine.removal == .removing
+                ? "per-app routing is off; every app follows the routes. Its extension is being removed: macOS asks for an administrator password. engine.status shows the removal"
+                : "per-app routing is off; every app follows the routes"
             return ControlResponse(ok: true, result: result)
         case "engine.remove":
             if case .unavailable = engine.state {
@@ -262,13 +265,43 @@ public enum ControlSurface {
             }
             engine.removeExtension()
             var result = ControlResult(engine: perApp.status())
-            result.message = engine.removal == .removing
-                ? "per-app routing is off; every app follows the routes. Its extension is being removed: macOS asks for an administrator password. engine.status shows the removal"
-                : "per-app routing is off; every app follows the routes"
+            if perApp.method == .routes {
+                // Only the extension goes: the Routes method and its switch are left as they are.
+                result.message = extensionRemovedUnderRoutesMessage(removal: engine.removal, routesOn: perApp.isOn)
+            } else {
+                result.message = engine.removal == .removing
+                    ? "per-app routing is off; every app follows the routes. Its extension is being removed: macOS asks for an administrator password. engine.status shows the removal"
+                    : "per-app routing is off; every app follows the routes"
+            }
             return ControlResponse(ok: true, result: result)
         default:
             return nil
         }
+    }
+
+    /// `engine.off` under Routes, from what the engine's teardown left.
+    static func routesOffMessage(_ outcome: PerAppSwitch.RoutesOffOutcome) -> String {
+        if outcome.settled { return "per-app routing (routes) is off; its routes were removed" }
+        var left: [String] = []
+        if outcome.remaining > 0 { left.append("\(outcome.remaining) of its routes are not removed yet") }
+        if outcome.inFlight > 0 { left.append("\(outcome.inFlight) route adds still wait for the helper's answer") }
+        if left.isEmpty { left.append("its routes are still being removed") }
+        return "per-app routing (routes) is off, but " + left.joined(separator: " and ")
+            + "; they are taken out as soon as the helper can. engine.routes lists the routes left, engine.status counts them"
+    }
+
+    /// `engine.remove` under Routes: the extension goes, the Routes method stays as it is.
+    static func extensionRemovedUnderRoutesMessage(removal: FlowEngineRemoval?, routesOn: Bool) -> String {
+        let extensionPart: String
+        switch removal {
+        case .removing: extensionPart = "the system extension is being removed: macOS asks for an administrator password"
+        case .removed: extensionPart = "the system extension is removed"
+        case .needsRestart: extensionPart = "the system extension is removed at the next restart"
+        case .failed: extensionPart = "the system extension could not be removed (the log says why)"
+        case nil: extensionPart = "there is no system extension to remove"
+        }
+        return extensionPart + "; per-app routing keeps the Routes method, which stays \(routesOn ? "on" : "off")"
+            + ". engine.status shows the removal"
     }
 
     /// `why host=<name, link or address>`: which entry routes it, and the path check on it.
