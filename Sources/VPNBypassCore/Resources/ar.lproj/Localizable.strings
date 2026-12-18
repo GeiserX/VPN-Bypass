@@ -1314,6 +1314,7 @@
 "No connection test has succeeded." = "لم ينجح أي اختبار اتصال بعد.";
 "No connection test has succeeded yet. The recovery check is ready." = "لم ينجح أي اختبار اتصال بعد. فحص الاسترداد جاهز.";
 "Approval lasts until you quit VPN Bypass." = "تظل الموافقة سارية حتى تنهي تطبيق VPN Bypass.";
+"While it waits, listed apps are routed like every other app: by your domain, service and IP routes, which also apply to the connections that proxy opens itself." = "أثناء الانتظار، تُوجَّه التطبيقات المدرجة مثل أي تطبيق آخر: عبر مسارات النطاقات والخدمات وعناوين IP الخاصة بك، والتي تنطبق أيضًا على الاتصالات التي يفتحها ذلك الوكيل بنفسه.";
 "Safety net inactive. No valid targets in safetyNetTargets." = "الحماية غير نشطة. لا توجد وجهات صالحة في safetyNetTargets.";
 "Safety net disabled." = "الحماية معطلة.";
 "Couldn't check other proxies." = "تعذّر التحقق من خوادم الوكيل الأخرى.";

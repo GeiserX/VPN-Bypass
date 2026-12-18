@@ -1314,6 +1314,7 @@
 "No connection test has succeeded." = "Belum ada uji koneksi yang berhasil.";
 "No connection test has succeeded yet. The recovery check is ready." = "Belum ada uji koneksi yang berhasil. Pemeriksaan pemulihan siap dijalankan.";
 "Approval lasts until you quit VPN Bypass." = "Persetujuan berlaku hingga Anda keluar dari VPN Bypass.";
+"While it waits, listed apps are routed like every other app: by your domain, service and IP routes, which also apply to the connections that proxy opens itself." = "Selama menunggu, aplikasi yang tercantum dirutekan seperti aplikasi lain: oleh rute domain, layanan, dan IP Anda, yang juga berlaku untuk koneksi yang dibuka proxy tersebut sendiri.";
 "Safety net inactive. No valid targets in safetyNetTargets." = "Perlindungan tidak aktif. Tidak ada tujuan yang valid di safetyNetTargets.";
 "Safety net disabled." = "Perlindungan dinonaktifkan.";
 "Couldn't check other proxies." = "Tidak dapat memeriksa proksi lain.";

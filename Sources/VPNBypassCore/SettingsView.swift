@@ -810,11 +810,55 @@ final class SettingsPageRequest: ObservableObject {
     var search: String?
 }
 
+/// How the Settings window makes the app active. The app runs as an accessory (no Dock icon, no
+/// menus of its own) and turns regular while Settings is open. If it is already active when it
+/// turns regular (the dropdown's gear, a reopen from Finder), macOS keeps showing the previous
+/// app's menus in the screen's menu bar until the app is deactivated and activated again, so the
+/// menu bar looks inactive for as long as the user keeps working in Settings (#297). Measured on
+/// macOS 27.2 with `NSWorkspace.menuBarOwningApplication`: activating again in place does not
+/// help, `NSApp.deactivate()` does not either, and activating the Dock first, then the app about
+/// 50 ms later, does.
+enum SettingsActivation: Equatable {
+    /// Activate at once: the app was not active yet, or was already regular.
+    case direct
+    /// Activate the Dock, then the app again after `handBackDelay`.
+    case throughDock
+
+    static let dockBundleID = "com.apple.dock"
+    static let handBackDelay: TimeInterval = 0.05
+
+    static func plan(wasRegular: Bool, isActive: Bool) -> SettingsActivation {
+        !wasRegular && isActive ? .throughDock : .direct
+    }
+
+    /// The app in front when the hand-back runs.
+    enum Frontmost: Equatable {
+        /// macOS names no frontmost app.
+        case none
+        /// An app, with its bundle identifier when it has one.
+        case app(id: String?)
+    }
+
+    /// The hand-back takes activation back only from the Dock (or from itself): an app the user
+    /// picked in those 50 ms keeps the front, one without a bundle identifier too. A Settings
+    /// request made during the hand-back activates regardless (`handBackInsists`).
+    static func mayTakeBack(frontmost: Frontmost, own: String?) -> Bool {
+        switch frontmost {
+        case .none: return true
+        case .app(let id): return id != nil && (id == dockBundleID || id == own)
+        }
+    }
+}
+
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     static let shared = SettingsWindowController()
 
     private var window: NSWindow?
+    /// The activation that comes back from the Dock, while it is pending (`SettingsActivation`).
+    private var handBack: DispatchWorkItem?
+    /// Settings was asked for again during the hand-back: it activates whoever is in front.
+    private var handBackInsists = false
     /// The open window's undo line, dropped when the window closes.
     private var settingsUndo: SettingsUndo?
 
@@ -830,12 +874,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private func showWindow() {
         // If window exists (visible, minimized, or offscreen), reuse it
         if let window = window {
-            NSApp.setActivationPolicy(.regular)
             if window.isMiniaturized {
                 window.deminiaturize(nil)
             }
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            bringToFront(window)
             return
         }
 
@@ -844,14 +886,49 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         window.delegate = self
         self.settingsUndo = settingsUndo
 
-        // Show Dock icon so minimize works
-        NSApp.setActivationPolicy(.regular)
-
-        // Bring to front (normal level — not floating/screenSaver)
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-
         self.window = window
+        // Bring to front (normal level — not floating/screenSaver)
+        bringToFront(window)
+    }
+
+    /// Shows the Dock icon (so minimize works), then makes the app active with its own menus in
+    /// the screen's menu bar. An app that was already active as an accessory keeps the menus of
+    /// the app before it when it turns regular (#297): it has to give up activation and take it
+    /// back, which `SettingsActivation` decides.
+    private func bringToFront(_ window: NSWindow) {
+        // A show() during the hand-back leaves it alone: activating now would keep the app
+        // active, and the menu bar would stay with the previous app.
+        if handBack != nil {
+            handBackInsists = true
+            window.makeKeyAndOrderFront(nil)
+            return
+        }
+        let plan = SettingsActivation.plan(wasRegular: NSApp.activationPolicy() == .regular,
+                                           isActive: NSApp.isActive)
+        NSApp.setActivationPolicy(.regular)
+        window.makeKeyAndOrderFront(nil)
+        guard plan == .throughDock,
+              let dock = NSRunningApplication.runningApplications(withBundleIdentifier: SettingsActivation.dockBundleID).first,
+              dock.activate(options: [])
+        else {
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let work = DispatchWorkItem { [weak self, weak window] in
+            let insists = self?.handBackInsists ?? false
+            self?.handBack = nil
+            self?.handBackInsists = false
+            let front = NSWorkspace.shared.frontmostApplication
+            guard let window, self?.window === window,
+                  insists || SettingsActivation.mayTakeBack(frontmost: front.map { .app(id: $0.bundleIdentifier) } ?? .none,
+                                                            own: Bundle.main.bundleIdentifier)
+            else { return }
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        handBack = work
+        handBackInsists = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + SettingsActivation.handBackDelay, execute: work)
     }
 
     /// The window's size when it first opens, and the smallest it can be made.
@@ -895,6 +972,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        handBack?.cancel()
+        handBack = nil
+        handBackInsists = false
         window = nil
         settingsUndo?.clear()
         settingsUndo = nil

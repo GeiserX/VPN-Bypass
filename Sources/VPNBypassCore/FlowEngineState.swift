@@ -318,7 +318,9 @@ public struct FlowEngineStatus: Codable, Equatable, Sendable {
             let names = (otherProxies ?? []).joined(separator: ", ")
             switch coexistence {
             case CoexistenceGuard.blocked.rawValue:
-                out.append("  another app's transparent proxy runs (\(names)): start blocked, since two can stall every connection. vpnb engine.on anyway=yes approves them until VPN Bypass quits or routing turns off")
+                // Only once the old session is known to be gone do listed apps follow the routes.
+                let meanwhile = shutdownUnconfirmed == true ? "" : " Listed apps follow your domain, service and IP routes meanwhile, like every other app."
+                out.append("  another app's transparent proxy runs (\(names)): start blocked, since two can stall every connection.\(meanwhile) vpnb engine.on anyway=yes approves them until VPN Bypass quits or routing turns off")
             case CoexistenceGuard.unapproved.rawValue:
                 out.append("  another proxy is running without approval (\(names)). The next start will wait for approval.")
             case CoexistenceGuard.unreadable.rawValue:

@@ -1314,6 +1314,7 @@
 "No connection test has succeeded." = "連線測試尚未成功。";
 "No connection test has succeeded yet. The recovery check is ready." = "連線測試尚未成功。復原檢查已就緒。";
 "Approval lasts until you quit VPN Bypass." = "授權在結束 VPN Bypass 時失效。";
+"While it waits, listed apps are routed like every other app: by your domain, service and IP routes, which also apply to the connections that proxy opens itself." = "等待期間，清單中的 App 與其他 App 一樣依你的網域、服務和 IP 路由走，這些路由也適用於該代理自己建立的連線。";
 "Safety net inactive. No valid targets in safetyNetTargets." = "保護功能尚未生效。safetyNetTargets 中沒有有效的目標。";
 "Safety net disabled." = "保護功能已停用。";
 "Couldn't check other proxies." = "無法檢查其他代理伺服器。";

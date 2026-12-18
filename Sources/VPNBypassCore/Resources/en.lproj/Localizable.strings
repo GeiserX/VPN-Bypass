@@ -1314,6 +1314,7 @@
 "No connection test has succeeded." = "No connection test has succeeded.";
 "No connection test has succeeded yet. The recovery check is ready." = "No connection test has succeeded yet. The recovery check is ready.";
 "Approval lasts until you quit VPN Bypass." = "Approval lasts until you quit VPN Bypass.";
+"While it waits, listed apps are routed like every other app: by your domain, service and IP routes, which also apply to the connections that proxy opens itself." = "While it waits, listed apps are routed like every other app: by your domain, service and IP routes, which also apply to the connections that proxy opens itself.";
 "Safety net inactive. No valid targets in safetyNetTargets." = "Safety net inactive. No valid targets in safetyNetTargets.";
 "Safety net disabled." = "Safety net disabled.";
 "Couldn't check other proxies." = "Couldn't check other proxies.";

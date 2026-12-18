@@ -183,7 +183,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             MenuBarIconVisibility.shared.refresh()
             let controller = SettingsWindowController.shared
-            NSApp.activate(ignoringOtherApps: true)
             controller.show(page: AppReopen.page(settingsShown: controller.isShown))
         }
         return false

@@ -1314,6 +1314,7 @@
 "No connection test has succeeded." = "Ninguna prueba de conexión ha funcionado.";
 "No connection test has succeeded yet. The recovery check is ready." = "Ninguna prueba de conexión ha funcionado. La comprobación de recuperación está lista.";
 "Approval lasts until you quit VPN Bypass." = "El permiso dura hasta que salgas de VPN Bypass.";
+"While it waits, listed apps are routed like every other app: by your domain, service and IP routes, which also apply to the connections that proxy opens itself." = "Mientras espera, las apps de la lista se enrutan como cualquier otra app: por tus rutas de dominios, servicios e IP, que también se aplican a las conexiones que abre ese proxy.";
 "Safety net inactive. No valid targets in safetyNetTargets." = "Protección inactiva. No hay destinos válidos en safetyNetTargets.";
 "Safety net disabled." = "Protección desactivada.";
 "Couldn't check other proxies." = "No se han podido comprobar los demás proxies.";

@@ -1314,6 +1314,7 @@
 "No connection test has succeeded." = "Chưa có lần kiểm tra kết nối nào thành công.";
 "No connection test has succeeded yet. The recovery check is ready." = "Chưa có lần kiểm tra kết nối nào thành công. Đã sẵn sàng kiểm tra khả năng khôi phục.";
 "Approval lasts until you quit VPN Bypass." = "Quyền này có hiệu lực cho đến khi bạn thoát VPN Bypass.";
+"While it waits, listed apps are routed like every other app: by your domain, service and IP routes, which also apply to the connections that proxy opens itself." = "Trong lúc chờ, các ứng dụng trong danh sách được định tuyến như mọi ứng dụng khác: theo các tuyến tên miền, dịch vụ và IP của bạn, vốn cũng áp dụng cho kết nối do chính proxy đó mở.";
 "Safety net inactive. No valid targets in safetyNetTargets." = "Tính năng bảo vệ chưa hoạt động. Không có đích hợp lệ trong safetyNetTargets.";
 "Safety net disabled." = "Đã tắt tính năng bảo vệ.";
 "Couldn't check other proxies." = "Không thể kiểm tra các proxy khác.";

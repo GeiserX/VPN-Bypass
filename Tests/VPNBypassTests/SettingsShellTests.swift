@@ -345,3 +345,32 @@ final class SettingsShellTests: XCTestCase {
         return try XCTUnwrap(Bundle(url: root.appendingPathComponent("Sources/VPNBypassCore/Resources/\(language).lproj")))
     }
 }
+
+/// #297: opening Settings from the dropdown left the screen's menu bar on the previous app's
+/// menus. An app that is already active as an accessory must give up activation (to the Dock) and
+/// take it back once it is regular; any other start activates at once.
+final class SettingsActivationTests: XCTestCase {
+    func testAnAccessoryThatIsAlreadyActiveHandsOffThroughTheDock() {
+        XCTAssertEqual(SettingsActivation.plan(wasRegular: false, isActive: true), .throughDock)
+    }
+
+    func testEveryOtherStartActivatesAtOnce() {
+        XCTAssertEqual(SettingsActivation.plan(wasRegular: false, isActive: false), .direct,
+                       "an inactive accessory gets the menu bar when it activates after turning regular")
+        XCTAssertEqual(SettingsActivation.plan(wasRegular: true, isActive: true), .direct,
+                       "an open window already has the menu bar")
+        XCTAssertEqual(SettingsActivation.plan(wasRegular: true, isActive: false), .direct)
+        XCTAssertEqual(SettingsActivation.dockBundleID, "com.apple.dock")
+        XCTAssertLessThan(SettingsActivation.handBackDelay, 0.2, "the window is on screen; only the menus wait")
+    }
+
+    func testTheHandBackLeavesAnAppTheUserPickedInFront() {
+        let own = "com.geiserx.vpn-bypass"
+        XCTAssertTrue(SettingsActivation.mayTakeBack(frontmost: .app(id: "com.apple.dock"), own: own))
+        XCTAssertTrue(SettingsActivation.mayTakeBack(frontmost: .app(id: own), own: own))
+        XCTAssertTrue(SettingsActivation.mayTakeBack(frontmost: .none, own: own), "nothing in front: take it")
+        XCTAssertFalse(SettingsActivation.mayTakeBack(frontmost: .app(id: "com.apple.Safari"), own: own))
+        XCTAssertFalse(SettingsActivation.mayTakeBack(frontmost: .app(id: nil), own: own),
+                       "an app without a bundle identifier the user picked keeps the front")
+    }
+}

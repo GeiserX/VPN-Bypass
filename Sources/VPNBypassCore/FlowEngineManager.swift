@@ -968,6 +968,9 @@ final class FlowEngineManager: ObservableObject {
     // MARK: - Failures
 
     private func sessionChanged() {
+        // `shutdownUnconfirmed` reads the session, which is not published: Settings redraws
+        // when the guard's stop finishes.
+        if state == .blocked(.otherTransparentProxy) { objectWillChange.send() }
         guard wantsOn, established, !stoppingOnPurpose else { return }
         guard system.session == .disconnected || system.session == .none else { return }
         let a = attempt

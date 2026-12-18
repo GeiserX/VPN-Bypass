@@ -1314,6 +1314,7 @@
 "No connection test has succeeded." = "接続テストはまだ一度も成功していません。";
 "No connection test has succeeded yet. The recovery check is ready." = "接続テストはまだ一度も成功していません。復旧チェックの準備ができています。";
 "Approval lasts until you quit VPN Bypass." = "許可は VPN Bypass を終了するまで有効です。";
+"While it waits, listed apps are routed like every other app: by your domain, service and IP routes, which also apply to the connections that proxy opens itself." = "待機中、リスト内のアプリは他のアプリと同じようにルーティングされます。ドメイン、サービス、IP のルートに従い、これらはそのプロキシ自身が開く接続にも適用されます。";
 "Safety net inactive. No valid targets in safetyNetTargets." = "保護機能は停止中です。safetyNetTargets に有効な接続先がありません。";
 "Safety net disabled." = "保護機能は無効です。";
 "Couldn't check other proxies." = "他のプロキシを確認できませんでした。";
