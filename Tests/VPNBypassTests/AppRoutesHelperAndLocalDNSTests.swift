@@ -55,6 +55,13 @@ final class LocalDNSUpstreamTests: XCTestCase {
         XCTAssertTrue(LocalUpstreamGate.admit(name: "a.example", type: 28, inFlight: ["a.example:1": 4]))
     }
 
+    func testLocalUpstreamGateHasASeparateGlobalCap() {
+        let busy = (0..<LocalUpstreamGate.maxInFlight).reduce(into: [String: Int]()) {
+            $0["q\($1).example:1"] = 1
+        }
+        XCTAssertFalse(LocalUpstreamGate.admit(name: "new.example", type: 1, inFlight: busy))
+    }
+
     private let env = WildcardPlanner.Environment(
         localGateway: "192.168.10.1", physicalInterface: "en0", physicalDNS: [],
         physicalUpstream: WildcardPlanner.PhysicalUpstream(servers: ["127.0.0.54"], local: true),
