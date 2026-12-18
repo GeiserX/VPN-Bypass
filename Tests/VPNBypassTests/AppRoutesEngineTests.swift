@@ -25,6 +25,8 @@ final class FakeAppRoutesHelper: AppRoutesHelper {
     var stuck: Set<String> = []
     /// Runs inside the add, before the answer (a teardown racing the call).
     var duringAdd: (@MainActor () async -> Void)?
+    /// Runs inside the remove, before the answer (a learning tick racing the delete).
+    var duringRemove: (@MainActor () async -> Void)?
 
     func addAppRoutes(_ ips: [String], gateway: String, guard g: WildcardSafetyGuard) async -> AppRoutesInstallReply? {
         adds.append(ips)
@@ -48,6 +50,7 @@ final class FakeAppRoutesHelper: AppRoutesHelper {
 
     func removeAppRoutes(_ ips: [String], gateway: String) async -> AppRoutesRemoveReply? {
         removes.append((ips, gateway))
+        if let duringRemove { self.duringRemove = nil; await duringRemove() }
         guard answerRemoves else { return nil }
         var removed: [String] = []
         var kept: [String] = []
@@ -558,6 +561,31 @@ final class AppRoutesEngineTests: XCTestCase {
         XCTAssertEqual(engine.state, .noApps(.allOff))
         XCTAssertTrue(appRoutes().isEmpty)
         XCTAssertNil(helper.ours["151.101.1.1"])
+    }
+
+    /// Another rule meets an address whose last owner's delete is waiting for the helper: it must
+    /// not join that entry (its entry would outlive the kernel route); a later tick installs anew.
+    func testAnAddressBeingRemovedIsNotSharedAndIsLearnedAgainAfterwards() async {
+        processes = [.init(pid: 100, start: 1, uid: me, path: iinaPath), .init(pid: 101, start: 1, uid: me, path: vlcPath)]
+        await activate()
+        connections = [conn("151.101.1.1", pid: 100)]
+        await engine.tickForTests()
+        XCTAssertEqual(appRoutes().map(\.source), [source(iinaID)])
+
+        helper.duringRemove = { [unowned self] in
+            await self.engine.scanForTests()
+            self.connections = [self.conn("151.101.1.1", pid: 101)]
+            await self.engine.tickForTests()
+        }
+        rm.config.bypassApps[0].enabled = false
+        await engine.syncForTests()
+        XCTAssertNil(helper.ours["151.101.1.1"])
+        XCTAssertTrue(appRoutes().isEmpty, "a rule joined an address whose kernel route was being deleted")
+
+        await engine.scanForTests()
+        await engine.tickForTests()
+        XCTAssertEqual(appRoutes().map(\.source), [source(vlcID)])
+        XCTAssertEqual(helper.ours["151.101.1.1"], gw, "learned again through a fresh guarded add")
     }
 
     func testAListedRouteAtTheSameAddressKeepsTheKernelRoute() async {

@@ -258,6 +258,37 @@ final class AppRoutesRouteManagerTests: XCTestCase {
         XCTAssertTrue(rm.activeRoutes.isEmpty)
     }
 
+    /// The guarded release needs no route-operation lock (design L2): a quit has set the shutdown
+    /// flag, which refuses the lock, and it must still take every per-app route out.
+    func testQuitRemovesPerAppRoutesThroughTheGuardedDelete() async {
+        let fake = FakeAppRoutesHelper()
+        fake.ours = ["2.2.2.2": gw]
+        rm.appRoutes.helper = fake
+        var unguarded: [String] = []
+        rm.removeRoutesBatchOverrideForTests = { dests in unguarded += dests; return (dests.count, 0, [], nil) }
+        rm.activeRoutes = [route("2.2.2.2", appSource)]
+        defer { rm.resetShutdownStateForTests() }
+        await rm.cleanupOnQuit()
+        XCTAssertTrue(unguarded.isEmpty)
+        XCTAssertNil(fake.ours["2.2.2.2"], "a quit left a per-app route in the kernel")
+        XCTAssertTrue(rm.activeRoutes.isEmpty)
+    }
+
+    /// Remove All runs while an apply may hold the route-operation lock; the per-app release must
+    /// not wait for it or give up.
+    func testRemoveAllRoutesRemovesPerAppRoutesWhileAnApplyHoldsTheLock() async {
+        let fake = FakeAppRoutesHelper()
+        fake.ours = ["2.2.2.2": gw]
+        rm.appRoutes.helper = fake
+        rm.removeRoutesBatchOverrideForTests = { dests in (dests.count, 0, [], nil) }
+        rm.activeRoutes = [route("2.2.2.2", appSource)]
+        XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
+        defer { rm.releaseRouteOperationForTests() }
+        await rm.removeAllRoutes()
+        XCTAssertNil(fake.ours["2.2.2.2"], "Remove All left a per-app route while an apply held the lock")
+        XCTAssertTrue(rm.activeRoutes.isEmpty)
+    }
+
     func testRemoveAllRoutesSuspendsTheRoutesMethodBeforeItsFirstAwait() async {
         let fake = FakeAppRoutesHelper()
         rm.appRoutes.helper = fake

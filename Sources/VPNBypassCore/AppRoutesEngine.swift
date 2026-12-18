@@ -358,7 +358,7 @@ final class AppRoutesEngine: ObservableObject {
         let dropped = heldRoutes().filter { !directIDs.contains(AppRouteSource.ruleID(of: $0.source) ?? "") }
         if !dropped.isEmpty {
             engineEpoch &+= 1
-            if !(await removeEntriesSerialized(dropped)).isEmpty { scheduleRetry() }
+            if !(await removeEntries(dropped)).isEmpty { scheduleRetry() }
         }
         // A route whose removal failed is still in the kernel: its ledger entry stays with it, so
         // a crash before the retry still finds it at the next launch.
@@ -383,12 +383,12 @@ final class AppRoutesEngine: ObservableObject {
         let refused = heldRoutes().filter { safetyGuard.refusal(for: $0.destination) != nil }
         if !refused.isEmpty {
             manager.log(.info, "Per-app routing (Routes): \(Set(refused.map(\.destination)).count) route(s) taken out, the guard refuses them now")
-            if !(await removeEntriesSerialized(refused)).isEmpty { scheduleRetry() }
+            if !(await removeEntries(refused)).isEmpty { scheduleRetry() }
         }
         // A direct-path failure whose removal failed: tried again here, on the retry's pass.
         let now = now()
         let backedOff = heldRoutes().filter { backoffUntil[$0.destination].map { $0 > now } ?? false }
-        if !backedOff.isEmpty, !(await removeEntriesSerialized(backedOff)).isEmpty { scheduleRetry() }
+        if !backedOff.isEmpty, !(await removeEntries(backedOff)).isEmpty { scheduleRetry() }
 
         await handleLaunchLedgerIfNeeded(wanted: directIDs, gateway: gateway)
 
@@ -487,7 +487,7 @@ final class AppRoutesEngine: ObservableObject {
         directWatch = [:]
         let held = heldRoutes()
         if !held.isEmpty {
-            let failed = await removeEntriesSerialized(held)
+            let failed = await removeEntries(held)
             if !failed.isEmpty { scheduleRetry() }
             manager.log(.info, "Per-app routing (Routes): \(Set(held.map(\.destination)).count - failed.count) route(s) removed"
                         + (failed.isEmpty ? "" : ", \(failed.count) kept until the helper can remove them"))
@@ -507,6 +507,9 @@ final class AppRoutesEngine: ObservableObject {
 
     /// A retry pass is due (tests read it; with the timers off no pass is started).
     private(set) var retryScheduled = false
+
+    /// Addresses whose guarded delete is waiting for the helper, with how many removals wait.
+    private(set) var removing: [String: Int] = [:]
 
     private func scheduleRetry() {
         retryScheduled = true
@@ -530,7 +533,17 @@ final class AppRoutesEngine: ObservableObject {
         let stillNeeded = Set(manager.activeRoutes.filter { !doomedIDs.contains($0.id) }.map(\.destination))
             .union(manager.pendingKernelAdds)
         var failed: Set<String> = []
-        let byGateway = Dictionary(grouping: doomed.filter { !stillNeeded.contains($0.destination) }, by: \.gateway)
+        let deleting = doomed.filter { !stillNeeded.contains($0.destination) }
+        // While these deletes wait for the helper, no other rule may start sharing one of these
+        // addresses (`addCandidates`): its entry would outlive the kernel route.
+        for ip in Set(deleting.map(\.destination)) { removing[ip, default: 0] += 1 }
+        defer {
+            for ip in Set(deleting.map(\.destination)) {
+                removing[ip, default: 1] -= 1
+                if removing[ip] == 0 { removing[ip] = nil }
+            }
+        }
+        let byGateway = Dictionary(grouping: deleting, by: \.gateway)
         for (gateway, routes) in byGateway.sorted(by: { $0.key < $1.key }) {
             let ips = Array(Set(routes.map(\.destination))).sorted()
             for start in stride(from: 0, to: ips.count, by: Self.maxPerCall) {
@@ -554,14 +567,6 @@ final class AppRoutesEngine: ObservableObject {
         for route in gone where !heldNow.contains(route.destination) { directWatch[route.destination] = nil }
         if !gone.isEmpty { ledgerDirty = true }
         return failed
-    }
-
-    /// Route deletions outside an already-held operation use the same gate as adds and expiry.
-    /// This prevents a shared owner from being appended while the last kernel owner is removed.
-    private func removeEntriesSerialized(_ doomed: [RouteManager.ActiveRoute]) async -> Set<String> {
-        guard manager.acquireRouteOperation() else { return Set(doomed.map(\.destination)) }
-        defer { manager.releaseRouteOperation() }
-        return await removeEntries(doomed)
     }
 
     /// Of the addresses the helper kept, those still our host route through `gateway`: the delete
@@ -641,11 +646,6 @@ final class AppRoutesEngine: ObservableObject {
             scheduleRetry()
             return
         }
-        guard manager.acquireRouteOperation() else {
-            scheduleRetry()
-            return
-        }
-        defer { manager.releaseRouteOperation() }
         let ours = Self.ourHostRoutes(table)
         let now = now()
         var adopted = 0
@@ -895,7 +895,7 @@ final class AppRoutesEngine: ObservableObject {
         for ip in failed { backoffUntil[ip] = now.addingTimeInterval(Self.backoff) }
         manager.log(.warning, "Per-app routing (Routes): the direct path failed for \(failed.count) server(s); they use the VPN again for 30 minutes")
         // A failed removal is tried again by the retry's pass (sync removes a backed-off route).
-        if !(await removeEntriesSerialized(heldRoutes().filter { failed.contains($0.destination) })).isEmpty { scheduleRetry() }
+        if !(await removeEntries(heldRoutes().filter { failed.contains($0.destination) })).isEmpty { scheduleRetry() }
     }
 
     /// Guards the new remotes and adds the ones that pass, at most `maxPerCall` per tick.
@@ -907,7 +907,7 @@ final class AppRoutesEngine: ObservableObject {
         // Addresses another listed app holds through this gateway, and every routed address.
         var appHeld = Set(held.filter { $0.gateway == gateway }.map(\.destination))
         var heldKeys = Set(held.map { $0.source + "|" + $0.destination })
-        var routed = Set(manager.activeRoutes.map(\.destination))
+        let routed = Set(manager.activeRoutes.map(\.destination))
         var batch: [(ip: String, rule: String)] = []
         var shared = false
         for (ip, rule) in candidates {
@@ -919,34 +919,16 @@ final class AppRoutesEngine: ObservableObject {
             // books only, so each rule's count and expiry are its own.
             let source = AppRouteSource.source(for: rule)
             if appHeld.contains(ip) {
-                // A teardown may have started after the snapshot above. Serialize the ownership
-                // change and re-check that an app route still holds the address before sharing it.
-                if manager.acquireRouteOperation() {
-                    let stillAppHeld = manager.activeRoutes.contains {
-                        $0.destination == ip && $0.gateway == gateway && AppRouteSource.isAppRoute($0.source)
-                    }
-                    if stillAppHeld, heldKeys.insert(source + "|" + ip).inserted {
-                        manager.activeRoutes.append(RouteManager.ActiveRoute(destination: ip, gateway: gateway, source: source, timestamp: now))
-                        ledger.record(ip, suffix: rule, at: now)
-                        firstSeen[Self.key(rule, ip)] = now
-                        shared = true
-                        manager.releaseRouteOperation()
-                        continue
-                    }
-                    if !stillAppHeld,
-                       !manager.activeRoutes.contains(where: { $0.destination == ip }),
-                       !manager.pendingKernelAdds.contains(ip),
-                       manager.pendingAppKernelAdds[ip] == nil {
-                        routed.remove(ip)
-                        appHeld.remove(ip)
-                        heldAddresses.remove(ip)
-                    }
-                    manager.releaseRouteOperation()
-                } else {
-                    continue
+                // Its last owner's delete is waiting for the helper: try again on a later tick,
+                // when the address is either still held or free for a fresh guarded install.
+                if removing[ip] != nil { continue }
+                if heldKeys.insert(source + "|" + ip).inserted {
+                    manager.activeRoutes.append(RouteManager.ActiveRoute(destination: ip, gateway: gateway, source: source, timestamp: now))
+                    ledger.record(ip, suffix: rule, at: now)
+                    firstSeen[Self.key(rule, ip)] = now
+                    shared = true
                 }
-                // The old owner disappeared while the gate was busy. Fall through and consider
-                // a fresh guarded install instead of attaching an owner to a deleted route.
+                continue
             }
             // Routed for anything else (a listed name, a wildcard, a rule into a tunnel) or about
             // to be: never touched.
