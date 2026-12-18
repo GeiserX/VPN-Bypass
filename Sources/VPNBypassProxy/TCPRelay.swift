@@ -41,10 +41,6 @@ final class TCPRelay {
     private var attempt = 0
     private let queue: DispatchQueue
     private let interfaceName: String
-    /// Which resolver a claimed name is looked up on, shared by every relay (`ScopedLookupMemory`).
-    private let scopes: LookupScopes
-    /// Raised each time the give-up timer is set again, so an earlier timer does nothing.
-    private var giveUpRound = 0
     private let count: Count
     private var onEgress: Egress?
     private var opened = false
@@ -64,13 +60,12 @@ final class TCPRelay {
     /// `parameters` must already carry the flow's metadata (`flow.setMetadata`): only a
     /// connection created from them afterwards is attributed to the original app.
     init(flow: NEAppProxyTCPFlow, target: Target, parameters: nw_parameters_t, interfaceName: String,
-         queue: DispatchQueue, scopes: LookupScopes, count: @escaping Count, onEgress: @escaping Egress) {
+         queue: DispatchQueue, count: @escaping Count, onEgress: @escaping Egress) {
         self.flow = flow
         self.target = target
         self.parameters = parameters
         self.queue = queue
         self.interfaceName = interfaceName
-        self.scopes = scopes
         self.count = count
         self.onEgress = onEgress
     }
@@ -83,7 +78,12 @@ final class TCPRelay {
     func start() {
         retainSelf = self
         count(.active, 1)
-        scheduleGiveUp()
+        // Waiting (no route, interface down) never turns into failed by itself; a lookup that
+        // hangs is covered too.
+        queue.asyncAfter(deadline: .now() + Self.giveUpSeconds) { [weak self] in
+            guard let self, !self.opened, !self.finished else { return }
+            self.fail(nil)
+        }
         queue.async {
             guard !self.finished else { return }
             switch self.target {
@@ -93,46 +93,21 @@ final class TCPRelay {
         }
     }
 
-    /// Waiting (no route, interface down) never turns into failed by itself; a lookup that
-    /// hangs is covered too. Set again, from then, when a name is looked up a second time.
-    private func scheduleGiveUp() {
-        giveUpRound += 1
-        let round = giveUpRound
-        queue.asyncAfter(deadline: .now() + Self.giveUpSeconds) { [weak self] in
-            guard let self, self.giveUpRound == round, !self.opened, !self.finished else { return }
-            self.fail(nil)
-        }
-    }
-
     /// Looks the name up on the egress interface and dials the first answer, unless any answer
     /// is protected: then the flow is closed, since a claimed flow cannot be handed back, and the
     /// app sees a failed connect. A name that points into a private network is never reached
     /// past the VPN: one the app resolves itself arrives by address, which the excluded ranges keep.
-    /// When the interface's resolvers do not answer (a local resolver on loopback, issue #297),
-    /// the name is looked up once through the system's resolver instead (`ScopedLookupMemory`);
-    /// its answers pass the same check, and the connection still leaves on the interface.
     private func resolve(_ name: String, port: String) {
-        // An interface that is gone fails the connect: the connection is scoped to it.
+        // Index 0 would mean any interface, so the VPN's resolvers: an interface that is gone
+        // fails the connect instead.
         let index = if_nametoindex(interfaceName)
         guard index != 0 else { fail(nil); return }
-        let scoped = scopes.memory.scope(for: interfaceName, at: Date()) == .interface
-        lookUp(name, port: port, interfaceIndex: scoped ? index : 0)
-    }
-
-    /// One lookup; index 0 asks the system's resolver (the VPN's, or a local one), any other
-    /// index that interface's resolvers.
-    private func lookUp(_ name: String, port: String, interfaceIndex: UInt32) {
-        lookup = NameLookup.start(name, interfaceIndex: interfaceIndex, queue: queue) { [weak self] answers, answered in
+        lookup = NameLookup.start(name, interfaceIndex: index, queue: queue) { [weak self] answers, answered in
             guard let self, !self.finished else { return }
             self.lookup = nil
-            if interfaceIndex != 0,
-               self.scopes.memory.scopedLookupEnded(on: self.interfaceName, answered: answered, at: Date()) == .lookUpUnscoped {
-                // Not the interface's fault, and the flow has not failed: its health is left alone.
-                self.count(.nameLookupUnscoped, 1)
-                self.scheduleGiveUp()
-                self.lookUp(name, port: port, interfaceIndex: 0)
-                return
-            }
+            // Never retry on the system resolver. It may expose this name to a VPN
+            // or answer from a different DNS view. Negative answers are still answers.
+            if !answered { self.count(.nameLookupFailed, 1) }
             // Without the interfaces a tunnel's own network cannot be checked: fail, never dial.
             // A failed read of this Mac's addresses says nothing of the interface's health.
             guard let addresses = NameLookup.interfaceAddresses() else {

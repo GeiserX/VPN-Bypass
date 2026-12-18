@@ -104,16 +104,22 @@ struct FlowEngineSetting: Codable, Equatable {
     /// The other apps' transparent proxies Turn On Anyway allowed (their provider bundle ids,
     /// `CoexistingExtension.acceptanceKey`). Emptied when per-app routing is turned off by hand.
     var allowedProxies: [String] = []
+    /// TCP probe destinations for the per-app routing safety net, as `host:port` strings.
+    /// An empty list disables probing.
+    static let defaultTargets = ["1.1.1.1:443", "8.8.8.8:443"]
+    var safetyNetTargets: [String]
 
-    init(enabled: Bool = false, allowedProxies: [String] = []) {
+    init(enabled: Bool = false, allowedProxies: [String] = [], safetyNetTargets: [String] = Self.defaultTargets) {
         self.enabled = enabled
         self.allowedProxies = allowedProxies
+        self.safetyNetTargets = safetyNetTargets
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
         allowedProxies = try c.decodeIfPresent([String].self, forKey: .allowedProxies) ?? []
+        safetyNetTargets = try c.decodeIfPresent([String].self, forKey: .safetyNetTargets) ?? Self.defaultTargets
     }
 }
 

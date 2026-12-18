@@ -918,8 +918,8 @@
 /* ===== General and About (6.0) ===== */
 "Website" = "Веб-сайт";
 "Report a problem…" = "Сообщить о проблеме…";
-"Copies a diagnostics bundle with no names in it and opens a new issue" = "Копирует диагностику без доменных имён и открывает новую задачу";
-"Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "Диагностика без имён скопирована. Если поле Logs в задаче пустое, вставьте её туда.";
+"Copies diagnostics with other network apps' product names and opens a new issue" = "Копирует диагностику с названиями других сетевых приложений и открывает новое обращение";
+"Diagnostics copied, including other network apps' product names. If the issue's Logs field is empty, paste them there." = "Диагностика с названиями других сетевых приложений скопирована. Если поле Logs в обращении пустое, вставьте её туда.";
 "Support the project" = "Поддержать проект";
 "Two ways to give, in one menu" = "Два способа поддержать в одном меню";
 "Choose…" = "Выбрать…";
@@ -1310,3 +1310,7 @@
 "Turn On Anyway" = "Всё равно включить";
 "Stop Allowing" = "Больше не разрешать";
 "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Соединения зависали, пока работала маршрутизация по приложениям, и снова заработали после её остановки, поэтому она выключена. Вероятно, мешает сетевое расширение другого приложения.";
+"Safety net inactive. No connection test has succeeded." = "Защита неактивна. Ни одна проверка подключения не прошла успешно.";
+"Safety net disabled." = "Защита отключена.";
+"Couldn't check other proxies." = "Не удалось проверить другие прокси.";
+"Another proxy is running without approval (%@)." = "Другой прокси работает без разрешения (%@).";

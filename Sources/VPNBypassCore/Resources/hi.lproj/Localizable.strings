@@ -918,8 +918,8 @@
 /* ===== General and About (6.0) ===== */
 "Website" = "वेबसाइट";
 "Report a problem…" = "समस्या रिपोर्ट करें…";
-"Copies a diagnostics bundle with no names in it and opens a new issue" = "बिना किसी नाम वाला डायग्नोस्टिक्स बंडल कॉपी करता है और एक नया इश्यू खोलता है";
-"Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "डायग्नोस्टिक्स बिना किसी नाम के कॉपी किए गए। यदि इश्यू का लॉग फ़ील्ड खाली है, तो उन्हें वहाँ पेस्ट करें।";
+"Copies diagnostics with other network apps' product names and opens a new issue" = "दूसरे नेटवर्क ऐप के उत्पाद नामों सहित डायग्नोस्टिक्स कॉपी करता है और नया इश्यू खोलता है";
+"Diagnostics copied, including other network apps' product names. If the issue's Logs field is empty, paste them there." = "दूसरे नेटवर्क ऐप के उत्पाद नामों सहित डायग्नोस्टिक्स कॉपी किए गए। अगर इश्यू का Logs फ़ील्ड खाली है, तो वहाँ पेस्ट करें।";
 "Support the project" = "परियोजना का समर्थन करें";
 "Two ways to give, in one menu" = "एक मेनू में योगदान के दो तरीके";
 "Choose…" = "चुनें…";
@@ -1310,3 +1310,7 @@
 "Turn On Anyway" = "फिर भी चालू करें";
 "Stop Allowing" = "अनुमति देना बंद करें";
 "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "प्रति-ऐप रूटिंग चलने के दौरान कनेक्शन रुक गए और उसके रुकते ही फिर से काम करने लगे, इसलिए इसे बंद कर दिया गया। संभवतः किसी अन्य ऐप का नेटवर्क एक्सटेंशन बाधा डाल रहा है।";
+"Safety net inactive. No connection test has succeeded." = "सुरक्षा निष्क्रिय है। अभी तक कोई कनेक्शन परीक्षण सफल नहीं हुआ है।";
+"Safety net disabled." = "सुरक्षा बंद है।";
+"Couldn't check other proxies." = "दूसरे प्रॉक्सी की जाँच नहीं हो सकी।";
+"Another proxy is running without approval (%@)." = "एक और प्रॉक्सी बिना मंज़ूरी के चल रहा है (%@)।";

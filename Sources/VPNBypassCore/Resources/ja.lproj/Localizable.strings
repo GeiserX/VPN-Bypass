@@ -918,8 +918,8 @@
 /* ===== General and About (6.0) ===== */
 "Website" = "ウェブサイト";
 "Report a problem…" = "問題を報告…";
-"Copies a diagnostics bundle with no names in it and opens a new issue" = "ドメイン名を含まない診断情報をコピーし、新しい Issue を開きます";
-"Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "ドメイン名を含まない診断情報をコピーしました。Issue の Logs 欄が空の場合はそこにペーストしてください。";
+"Copies diagnostics with other network apps' product names and opens a new issue" = "他のネットワークアプリの製品名を含む診断情報をコピーして、新しい課題を開きます";
+"Diagnostics copied, including other network apps' product names. If the issue's Logs field is empty, paste them there." = "他のネットワークアプリの製品名を含む診断情報をコピーしました。課題の Logs 欄が空の場合はそこに貼り付けてください。";
 "Support the project" = "プロジェクトを支援";
 "Two ways to give, in one menu" = "2 つの支援方法から選べます";
 "Choose…" = "選択…";
@@ -1310,3 +1310,7 @@
 "Turn On Anyway" = "それでもオンにする";
 "Stop Allowing" = "許可をやめる";
 "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "アプリ別ルーティングの動作中に接続が止まり、停止すると再び動作したため、オフにしました。別のアプリのネットワーク機能拡張が干渉している可能性があります。";
+"Safety net inactive. No connection test has succeeded." = "保護機能は停止中です。接続テストはまだ一度も成功していません。";
+"Safety net disabled." = "保護機能は無効です。";
+"Couldn't check other proxies." = "他のプロキシを確認できませんでした。";
+"Another proxy is running without approval (%@)." = "未承認の別のプロキシが動作しています（%@）。";

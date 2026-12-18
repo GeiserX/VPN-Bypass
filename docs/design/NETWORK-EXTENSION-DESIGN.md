@@ -342,19 +342,14 @@ do this and are the starting point.
    handed back, so it is closed as unreachable and counted as `nameProtected`. A name with no IPv4
    answer is closed as a failed connect. The name is held in memory for that lookup only, never logged
    or stored (3.8).
-   When the interface's resolvers do not answer at all (a timeout or a failure, not a negative answer),
-   the name is looked up once more through the system's resolver (index 0), counted as
-   `nameLookupUnscoped`. When a second scoped lookup on that interface gets no answer within 60 s, its
-   names are looked up that way from the start for 5 minutes (`ScopedLookupMemory`); one slow lookup
-   alone (a Wi-Fi drop, a slow router) never does that. This is the Mac whose DNS is a local resolver on
-   loopback (dnscrypt-proxy on 127.0.0.54, issue #297): a lookup scoped to the physical interface most
-   likely never reaches it, so every claimed connect-by-name flow would fail after 5 s and the listed
-   app would fall back into the VPN. The extension cannot read an interface's resolvers through a
-   public API, so the failed lookup is the signal. The answers pass the same `NameAnswer` check, and the
-   connection still leaves on the interface; only the resolver changes, and the system's resolver is
-   the one the app's own lookups use anyway. While a VPN is up that is usually the VPN's DNS: it sees
-   those names, and a split-horizon name it answers with a private address is refused by the check, so
-   that connection fails instead of going around the VPN.
+   If the interface's resolver does not answer, the flow is closed and counted as
+   `nameLookupFailed`. There is no unscoped fallback: sending the name to the system resolver could
+   expose it to the VPN or return a different split-DNS view. A loopback-only resolver such as
+   dnscrypt-proxy on 127.0.0.54 can trigger the normal 30 s cooldown after two failures.
+   New flows during that time stay on the VPN.
+   Configure a resolver reachable on the physical interface, or use an address when the app permits
+   it. The extension cannot read an interface's resolver list through a public API, so the failed
+   scoped lookup is the only safe signal.
 5. When the connection is ready, `flow.open`, then copy both ways with a bounded buffer per direction
    (Apple warns that unbounded buffering gets the provider jetsam-killed).
 6. If the connect fails, close the flow with an error. A claimed flow cannot be handed back.
@@ -475,24 +470,27 @@ stall after a crash.
     engine does not start (or stops) and shows `blocked` with the reason `otherTransparentProxy` and the
     proxy's name. "Turn On Anyway" (or `vpnb engine.on anyway=yes`) remembers the proxies found at that
     moment. A new one blocks again. Turning the switch off, "Stop Allowing", or a trip of the safety net
-    withdraws it. A VPN client's own app proxy (a VPN vendor's team in `FlowDecider.protectedTeams`, such
-    as GlobalProtect's split tunnel) never blocks: per-app routing is made to run beside VPN clients.
-    `FlowDecider.transparentProxyTeams` (Proxifier) keeps a protected team blocking. The guard looks only
-    when the session starts and while it waits, never while it runs: a proxy that starts later is left
-    to the safety net, and to the guard at the next start.
-  - *Safety net* (`PerAppSafetyNet`). While the session runs, the app tests a TCP connect to 1.1.1.1:443
-    and 8.8.8.8:443 every 20 s. The extension declines it as the app's own, so it takes the same path as
-    every app the user did not list. Failures count only with the network up and a baseline: a pass
-    with the session down in the last 10 minutes, or one since the session started. Three failures in
-    a row, at least 30 s and at most 90 s from the first to the last, stop the session. The app waits
-    for it to go down (up to 10 s) and tests up to three times. A pass starts the session again: two
-    more failures in a row, 5 s apart, then turn per-app routing off and keep it off (`failed`,
-    `connectionsStalled`), and a pass goes back to watching (an outage that ended meanwhile). A failure
-    with the session down means the network is down: the session starts again, and nothing is confirmed
-    for 5 minutes, then 10, 20 and 30. The baseline is kept, a pass since the session started too, so
-    a confirmation that failed by chance does not leave a real stall unchecked, however late the stall
-    began. A network that stays down stops the session at most once every 30 minutes. A firewall that blocks those two
-    addresses leaves no baseline, so the safety net stays inactive there.
+    withdraws it. The guard uses an exact allowlist of verified VPN-client providers and teams, such
+    as GlobalProtect's split tunnel. Every other enabled and running TunnelType 2 provider counts as
+    another transparent proxy. An unreadable store is logged and shown in status without blocking.
+    An enabled entry that cannot be decoded is an unknown other proxy and blocks until approved.
+    The store is re-read on every heartbeat for current status, without automatically stopping a
+    running session solely because a proxy appeared.
+  - *Safety net* (`PerAppSafetyNet`). The app attempts a TCP handshake without application data
+    before a fresh start and while the session runs. It tries `flowEngine.safetyNetTargets` in order
+    until one succeeds (default `1.1.1.1:443`, then `8.8.8.8:443`). An empty list disables checks
+    (`inactive`). The extension declines the app's own connections, so checks follow the path of
+    unlisted apps. There is no separate physical-egress probe. Checks run every 20 s for five
+    minutes after a start or network change, then every two minutes.
+    Failures count only with the network up and a successful check in this session or within
+    the last ten minutes with the session down. Until then status shows `noBaseline`. Three
+    consecutive failures spanning at least 30 s and at most two intervals plus 50 s stop the
+    session. The app waits up to 10 s for it to stop. Only then does it test up to three times.
+    A pass restarts the session for two more checks 5 s apart. Two failures turn routing off
+    until the user intervenes (`failed`, `connectionsStalled`) and withdraw any proxy approval.
+    A pass returns to monitoring. A stop timeout or failed session-down checks restart monitoring
+    with the baseline preserved and defer another confirmation for 5, 10, 20 and finally 30
+    minutes. A pass after the wait resets the delay to five minutes.
 
 ### 3.8 Logging and privacy
 

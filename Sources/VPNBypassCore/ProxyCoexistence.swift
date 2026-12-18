@@ -11,12 +11,10 @@
 // starts (the switch, and every start of its session), another vendor's app proxy that is enabled
 // and whose provider process is running stops it, until the user chooses Turn On Anyway for that
 // set of proxies (remembered in config.json, so a new proxy asks again). A VPN client's own app
-// proxy (a team in `FlowDecider.protectedTeams` that is not a transparent proxy vendor, such as
-// GlobalProtect's split tunnel) never stops it: per-app routing is made to run beside VPN clients.
+// proxy is exempt only for a known provider and team pair (GlobalProtect's split tunnel).
 // DNS proxies and content filters never stop it either (Microsoft Defender, SentinelOne and
 // Apple's own firewall install filters on many Macs); they are listed in the diagnostics only.
-// The guard looks only when the session starts, not while it runs: a proxy that starts later is
-// left to the safety net.
+// A heartbeat refreshes the display. Only startup enforces the guard.
 //
 // The source is the same world-readable archive `VPNKillSwitch` reads,
 // /Library/Preferences/com.apple.networkextension.plist: each NEConfiguration names its app
@@ -26,12 +24,11 @@
 // provider runs: a system extension runs from
 // /Library/SystemExtensions/<UUID>/<provider id>.systemextension/. It is read here with its own
 // stand-ins, apart from the kill switch's, so an odd entry here can never hide a kill switch.
-// Nothing needs the helper or an entitlement. Anything unreadable gives "none found", which is
-// the old behaviour; the safety net (`PerAppSafetyNet`) still covers what this misses.
+// An unreadable store means an explicit warning. An enabled undecodable configuration
+// needs its own approval, keyed by the configuration UUID.
 
 import Darwin
 import Foundation
-import VPNBypassPolicy
 
 /// Another app's Network Extension configuration in the path of connections.
 public struct CoexistingExtension: Codable, Equatable, Sendable {
@@ -43,7 +40,7 @@ public struct CoexistingExtension: Codable, Equatable, Sendable {
     }
 
     public var kind: Kind
-    /// The app's name as macOS shows it (ApplicationName), else its bundle id. Never the
+    /// The app's name as macOS shows it (ApplicationName), else a generic label. Never the
     /// configuration's own name, which a VPN app may set to a server's host name.
     public var name: String
     /// The bundle id of the app that installed it.
@@ -55,6 +52,8 @@ public struct CoexistingExtension: Codable, Equatable, Sendable {
     public var enabled: Bool
     /// A process of the provider runs now.
     public var running: Bool
+    /// The entry could not be decoded. It is deliberately treated as an active unknown proxy.
+    var unknownID: String?
 
     public init(kind: Kind, name: String, application: String? = nil, provider: String? = nil,
                 team: String? = nil, enabled: Bool, running: Bool = false) {
@@ -67,23 +66,25 @@ public struct CoexistingExtension: Codable, Equatable, Sendable {
         self.running = running
     }
 
-    /// An app proxy of a VPN client per-app routing is made to run beside (a VPN vendor's team
-    /// in `FlowDecider.protectedTeams`): the guard never stops per-app routing for it.
+    /// Protected teams identify sockets to decline. Only this specific provider/team pair
+    /// identifies a known VPN split tunnel (see VPNClientAttributionTests and FlowDecider).
     var isVPNClient: Bool {
-        guard kind == .appProxy, let team else { return false }
-        return FlowDecider.protectedTeams.contains(team) && !FlowDecider.transparentProxyTeams.contains(team)
+        kind == .appProxy && provider == "com.paloaltonetworks.GlobalProtect.client.extension"
+            && team == "PXPZ95SK77"
     }
 
     /// What Turn On Anyway remembers for it.
-    var acceptanceKey: String { provider ?? application ?? name }
+    var acceptanceKey: String { unknownID.map { "unknown:" + $0 } ?? provider ?? application ?? name }
 
-    /// One line for the diagnostics and `engine.status`: kind, name, provider, team, state.
+    /// One line for the diagnostics and `engine.status`: product name and state only.
     var diagnosticLine: String {
-        var parts = [kind.rawValue, name]
-        if let provider { parts.append(provider) }
-        if let team { parts.append("team \(team)") }
+        var parts = [kind.rawValue, [application, provider, team].contains(name) ? "Unknown network app" : name]
         parts.append(enabled ? "enabled" : "disabled")
-        if kind != .contentFilter { parts.append(running ? "running" : "not running") }
+        if unknownID != nil {
+            parts.append("could not be decoded")
+        } else if kind != .contentFilter {
+            parts.append(running ? "running" : "not running")
+        }
         if isVPNClient { parts.append("VPN client, never holds per-app routing") }
         return parts.joined(separator: ", ")
     }
@@ -100,7 +101,7 @@ public struct ProxyCoexistenceReport: Equatable, Sendable {
     /// Other vendors' app proxies that are enabled and running, VPN clients' left out: these
     /// stop per-app routing.
     public var activeProxies: [CoexistingExtension] {
-        extensions.filter { $0.kind == .appProxy && $0.enabled && $0.running && !$0.isVPNClient }
+        extensions.filter { $0.kind == .appProxy && $0.enabled && ($0.running || $0.unknownID != nil) && !$0.isVPNClient }
     }
 
     /// The active proxies' names, for the UI line ("Proxifier, AdGuard").
@@ -117,6 +118,29 @@ public enum CoexistenceGuard: String, Equatable, Sendable {
     case blocked
     /// Every active one was allowed with Turn On Anyway.
     case allowed
+    /// Another proxy appeared while the session was running. Only a new start is blocked.
+    case unapproved
+    /// The Network Extension store could not be read. Routing may proceed, but the result is
+    /// explicitly visible so users know coexistence could not be checked.
+    case unreadable
+}
+
+enum ProxyCoexistenceReadResult: Equatable, Sendable {
+    case complete(ProxyCoexistenceReport)
+    case partial(ProxyCoexistenceReport)
+    case unreadable
+
+    var report: ProxyCoexistenceReport? {
+        switch self {
+        case .complete(let report), .partial(let report): return report
+        case .unreadable: return nil
+        }
+    }
+
+    var isUnreadable: Bool {
+        if case .unreadable = self { return true }
+        return false
+    }
 }
 
 /// The archive's facts about one configuration, before the running check.
@@ -137,29 +161,52 @@ struct NEExtensionConfigurationInfo: Equatable {
 enum ProxyCoexistence {
     /// Our own app's configurations (and the NE spike's) are never "another app".
     static let ownApplicationPrefix = "com.geiserx.vpn-bypass"
-    static let systemExtensionsFolder = "/Library/SystemExtensions/"
 
     // MARK: - Pure
 
-    /// Every configuration in the archive, nil for data that is not a readable archive. An entry
-    /// that fails to decode is left out.
-    static func configurations(from data: Data) -> [NEExtensionConfigurationInfo]? {
+    static func configurationRead(from data: Data) -> (configurations: [NEExtensionConfigurationInfo], unknownEntries: [String])? {
         guard let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               let top = plist["$top"] as? [String: Any] else { return nil }
         let ids = top.keys.filter { UUID(uuidString: $0) != nil }.sorted()
         guard var unarchiver = makeUnarchiver(data) else { return nil }
         var result: [NEExtensionConfigurationInfo] = []
+        var unknown = [String]()
+        var diagnostics = makeDiagnosticsReader(data)
+        let classes = (plist["$objects"] as? [Any] ?? []).compactMap { ($0 as? [String: Any])?["$classname"] as? String }
         for id in ids {
             let config = unarchiver.decodeObject(of: CoexistenceConfigurationStub.self, forKey: id)
-            if unarchiver.error != nil {
-                // An error sticks to the unarchiver; start a fresh one for the next configuration.
-                guard let fresh = makeUnarchiver(data) else { break }
+            if unarchiver.error != nil || config == nil {
+                // Read just Enabled, without asking Foundation to instantiate an unfamiliar
+                // protocol. A decode error sticks, so the following entry needs a fresh reader.
+                if enabledEntry(data, key: id, classes: classes) { unknown.append(id) }
+                guard let fresh = makeUnarchiver(data) else { return nil }
                 unarchiver = fresh
                 continue
             }
-            if let config { result.append(config.info) }
+            guard var info = config?.info else { continue }
+            if info.vpnEnabled == true, (info.tunnelType == nil || (info.tunnelType == 2 && info.vpnProvider?.isEmpty != false)),
+               info.application?.hasPrefix(ownApplicationPrefix) != true {
+                unknown.append(id)
+                info.tunnelType = nil
+            }
+            // A diagnostic-only protocol with an unexpected class must never discard the VPN.
+            let extra = diagnostics?.decodeObject(of: CoexistenceDiagnosticsStub.self, forKey: id)
+            if diagnostics?.error != nil {
+                diagnostics = makeDiagnosticsReader(data)
+            } else {
+                info.contentFilterEnabled = extra?.filter
+                info.dnsProxyEnabled = extra?.dns?.enabled
+                info.dnsProxyProvider = extra?.dns?.proto?.provider
+                info.dnsProxyRequirement = extra?.dns?.proto?.requirement
+            }
+            result.append(info)
         }
-        return result
+        return (result, unknown)
+    }
+
+    /// Every configuration in the archive, nil for data that is not a readable archive.
+    static func configurations(from data: Data) -> [NEExtensionConfigurationInfo]? {
+        configurationRead(from: data)?.configurations
     }
 
     /// The team in a designated requirement: `certificate leaf[subject.OU] = TEAM` or `= "TEAM"`.
@@ -179,7 +226,8 @@ enum ProxyCoexistence {
         for path in paths {
             let components = path.split(separator: "/")
             for provider in candidates where !found.contains(provider) {
-                if components.contains(Substring(provider + ".systemextension")) || components.last == Substring(provider) {
+                if components.contains(Substring(provider + ".systemextension")) ||
+                    components.contains(Substring(provider + ".appex")) || components.last == Substring(provider) {
                     found.insert(provider)
                 }
             }
@@ -193,7 +241,7 @@ enum ProxyCoexistence {
         var out: [CoexistingExtension] = []
         for c in configurations {
             if c.application?.hasPrefix(ownApplicationPrefix) == true { continue }
-            let name = [c.applicationName, c.application].compactMap { $0?.isEmpty == false ? $0 : nil }.first ?? "unknown"
+            let name = c.applicationName.flatMap { $0.isEmpty ? nil : $0 } ?? "Unknown network app"
             if c.tunnelType == 2 {
                 if c.vpnProvider?.hasPrefix(ownApplicationPrefix) == true { continue }
                 out.append(CoexistingExtension(kind: .appProxy, name: name, application: c.application,
@@ -225,14 +273,21 @@ enum ProxyCoexistence {
 
     // MARK: - Live
 
-    /// Reads the archive and the running processes. Nil when the archive cannot be read. Blocking
+    /// Reads the archive and the running processes. Blocking
     /// but cheap (one file of a few hundred kB, one process listing); never on the main thread.
-    static func read(path: String = VPNKillSwitchReader.configurationsPath) -> ProxyCoexistenceReport? {
+    static func readResult(path: String) -> ProxyCoexistenceReadResult {
         guard let data = FileManager.default.contents(atPath: path),
-              let configurations = configurations(from: data) else { return nil }
+              let read = configurationRead(from: data) else { return .unreadable }
+        let configurations = read.configurations
         let candidates = Set(configurations.flatMap { [$0.vpnProvider, $0.dnsProxyProvider] }.compactMap { $0 })
         let running = candidates.isEmpty ? [] : runningProviders(paths: processPaths(), candidates: candidates)
-        return report(configurations, runningProviders: running)
+        var result = report(configurations, runningProviders: running)
+        for id in read.unknownEntries {
+            var entry = CoexistingExtension(kind: .appProxy, name: "Unknown network app", enabled: true)
+            entry.unknownID = id
+            result.extensions.append(entry)
+        }
+        return read.unknownEntries.isEmpty ? .complete(result) : .partial(result)
     }
 
     /// The executable paths of every process this user can see (`proc_pidpath` answers for
@@ -259,8 +314,9 @@ enum ProxyCoexistence {
     static let standIns: [(name: String, cls: AnyClass)] = [
         ("NEConfiguration", CoexistenceConfigurationStub.self),
         ("NEVPN", CoexistenceSectionStub.self),
+        ("NEVPNApp", CoexistenceSectionStub.self),
         ("NEDNSProxy", CoexistenceSectionStub.self),
-        ("NEContentFilter", CoexistenceSectionStub.self),
+        ("NEContentFilter", CoexistenceEnabledStub.self),
         ("NETunnelProviderProtocol", CoexistenceProtocolStub.self),
         ("NEDNSProxyProviderProtocol", CoexistenceProtocolStub.self),
         ("NEVPNProtocol", CoexistenceProtocolStub.self),
@@ -273,6 +329,51 @@ enum ProxyCoexistence {
         for entry in standIns { u.setClass(entry.cls, forClassName: entry.name) }
         return u
     }
+
+    private static func makeDiagnosticsReader(_ data: Data) -> NSKeyedUnarchiver? {
+        let u = makeUnarchiver(data)
+        u?.setClass(CoexistenceDiagnosticsStub.self, forClassName: "NEConfiguration")
+        return u
+    }
+
+    private static func enabledEntry(_ data: Data, key: String, classes: [String]) -> Bool {
+        guard let u = makeUnarchiver(data) else { return false }
+        // Neither the configuration nor its section class has to be known to read flags.
+        for name in classes { u.setClass(CoexistenceFlagsStub.self, forClassName: name) }
+        return u.decodeObject(of: CoexistenceFlagsStub.self, forKey: key)?.enabled == true
+    }
+}
+
+@objc(VPNBypassCoexistenceEnabledStub)
+final class CoexistenceEnabledStub: NSObject, NSSecureCoding {
+    static var supportsSecureCoding: Bool { true }
+    let enabled: Bool
+    init?(coder: NSCoder) { enabled = optionalBool(coder, "Enabled") == true }
+    func encode(with coder: NSCoder) {}
+}
+
+@objc(VPNBypassCoexistenceFlagsStub)
+final class CoexistenceFlagsStub: NSObject, NSSecureCoding {
+    static var supportsSecureCoding: Bool { true }
+    let enabled: Bool
+    init?(coder: NSCoder) {
+        enabled = optionalBool(coder, "Enabled") == true || ["VPN", "AppVPN"].contains {
+            coder.decodeObject(of: CoexistenceFlagsStub.self, forKey: $0)?.enabled == true
+        }
+    }
+    func encode(with coder: NSCoder) {}
+}
+
+@objc(VPNBypassCoexistenceDiagnosticsStub)
+final class CoexistenceDiagnosticsStub: NSObject, NSSecureCoding {
+    static var supportsSecureCoding: Bool { true }
+    let dns: CoexistenceSectionStub?
+    let filter: Bool?
+    init?(coder: NSCoder) {
+        filter = coder.decodeObject(of: CoexistenceEnabledStub.self, forKey: "ContentFilter")?.enabled
+        dns = coder.decodeObject(of: CoexistenceSectionStub.self, forKey: "DNSProxy")
+    }
+    func encode(with coder: NSCoder) {}
 }
 
 /// Reads the optional Bool or Int under `key`: nil when it is absent (stored inline, so
@@ -290,20 +391,12 @@ final class CoexistenceConfigurationStub: NSObject, NSSecureCoding {
         var info = NEExtensionConfigurationInfo()
         info.application = coder.decodeObject(of: NSString.self, forKey: "Application") as String?
         info.applicationName = coder.decodeObject(of: NSString.self, forKey: "ApplicationName") as String?
-        if let vpn = coder.decodeObject(of: CoexistenceSectionStub.self, forKey: "VPN") {
-            info.tunnelType = vpn.tunnelType
+        let app = coder.decodeObject(of: CoexistenceSectionStub.self, forKey: "AppVPN")
+        if let vpn = app ?? coder.decodeObject(of: CoexistenceSectionStub.self, forKey: "VPN") {
+            info.tunnelType = vpn.tunnelType ?? (app != nil ? 2 : nil)
             info.vpnEnabled = vpn.enabled
             info.vpnProvider = vpn.proto?.provider
             info.vpnRequirement = vpn.proto?.requirement
-        }
-        if let filter = coder.decodeObject(of: CoexistenceSectionStub.self, forKey: "ContentFilter") {
-            info.contentFilterEnabled = filter.enabled ?? false
-        }
-        // Last: its class names are the least certain, and a decode error stops what follows.
-        if let dns = coder.decodeObject(of: CoexistenceSectionStub.self, forKey: "DNSProxy") {
-            info.dnsProxyEnabled = dns.enabled ?? false
-            info.dnsProxyProvider = dns.proto?.provider
-            info.dnsProxyRequirement = dns.proto?.requirement
         }
         self.info = info
     }
@@ -311,7 +404,7 @@ final class CoexistenceConfigurationStub: NSObject, NSSecureCoding {
     func encode(with coder: NSCoder) {}
 }
 
-/// An NEVPN, NEDNSProxy or NEContentFilter: Enabled, TunnelType (NEVPN only) and the protocol.
+/// An NEVPN, NEVPNApp or NEDNSProxy: Enabled, TunnelType (NEVPN only) and the protocol.
 /// The protocol is decoded only for an app proxy or a DNS proxy, so a VPN's IKEv2 or IPsec
 /// protocol class never has to be known here.
 @objc(VPNBypassCoexistenceSectionStub)

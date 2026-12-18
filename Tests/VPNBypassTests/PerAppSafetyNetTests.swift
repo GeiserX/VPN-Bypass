@@ -149,7 +149,7 @@ final class PerAppSafetyNetTests: XCTestCase {
             net.sessionStarted()
         }
         XCTAssertGreaterThan(confirms, 0, "the pass from this session survives the restart, so it keeps checking")
-        XCTAssertLessThanOrEqual(confirms, 4, "the backoff grows to 30 minutes: a network that stays down stops the session at most 4 times in two hours")
+        XCTAssertEqual(confirms, 5, "after recovery the waits start over at 5, 10, 20, 30 and 30 minutes")
     }
 
     /// A stall whose session-down test failed by chance (slow teardown, both addresses failing
@@ -199,7 +199,6 @@ final class PerAppSafetyNetTests: XCTestCase {
         for _ in 0..<5 {
             net.probedWithSessionDown(passed: true, at: at(t))
             net.sessionStarted()
-            _ = net.probed(passed: true, networkUp: true, at: at(t))
             for _ in 0..<3 { t += 20; _ = net.probed(passed: false, networkUp: true, at: at(t)) }
             XCTAssertEqual(net.phase, .confirming)
             _ = net.confirmed(passed: false, at: at(t))
@@ -212,15 +211,61 @@ final class PerAppSafetyNetTests: XCTestCase {
         XCTAssertEqual(waits, [300, 600, 1200, 1800, 1800])
     }
 
+    func testSteadyFailuresCanConfirm() {
+        var net = PerAppSafetyNet()
+        net.sessionStarted(at: t0)
+        _ = net.probed(passed: true, networkUp: true, at: at(300))
+        for s in [420.0, 540] {
+            XCTAssertEqual(net.probed(passed: false, networkUp: true, at: at(s)), .none)
+            XCTAssertEqual(net.probeInterval(at: at(s)), 120)
+        }
+        XCTAssertEqual(net.probed(passed: false, networkUp: true, at: at(660)), .confirm)
+    }
+
+    func testRecoveredNetworkResetsBackoff() {
+        var net = watching()
+        for s in [20.0, 40, 60] { _ = net.probed(passed: false, networkUp: true, at: at(s)) }
+        _ = net.confirmed(passed: false, at: at(65))
+        net.sessionStarted()
+        _ = net.probed(passed: true, networkUp: true, at: at(400))
+        XCTAssertEqual(net.nextBackoff, 300)
+    }
+
+    func testConfigRetainsCustomTargetsAndExplicitOptOut() throws {
+        for targets in [[], ["9.9.9.9:443"]] {
+            let data = try JSONSerialization.data(withJSONObject: ["safetyNetTargets": targets])
+            let settings = try JSONDecoder().decode(FlowEngineSetting.self, from: data)
+            let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any]
+            XCTAssertEqual(json?["safetyNetTargets"] as? [String], targets)
+        }
+    }
+
+    func testSequentialProbeStopsAtFirstSuccess() async {
+        let targets = FlowEngineSetting().safetyNetTargets.compactMap(ConnectivityProbe.Target.init(rawValue:))
+        for succeeds in ["1.1.1.1", "8.8.8.8", "neither"] {
+            var dialled = [String]()
+            let passed = await ConnectivityProbe.run(targets: targets) { target in
+                dialled.append(target.host)
+                return target.host == succeeds
+            }
+            XCTAssertEqual(passed, succeeds != "neither")
+            XCTAssertEqual(dialled, succeeds == "1.1.1.1" ? [succeeds] : ["1.1.1.1", "8.8.8.8"])
+        }
+        for bad in ["host.test:443", "127.0.0.1:80", "1.1.1.1:0"] {
+            XCTAssertNil(ConnectivityProbe.Target(rawValue: bad))
+        }
+    }
+
     func testTheProbeTargetsAreAddressesTheExtensionSees() {
         // Literals, so no DNS; public, so the include rule sends them to the extension (a
         // protected range is excluded before the extension ever sees the connect).
-        for target in ConnectivityProbe.targets {
+        let targets = FlowEngineSetting().safetyNetTargets.compactMap(ConnectivityProbe.Target.init(rawValue:))
+        for target in targets {
             let address = ProtectedRanges.parse(target.host)
             XCTAssertNotNil(address, target.host)
             XCTAssertFalse(ProtectedRanges.contains(address ?? 0), target.host)
         }
-        XCTAssertEqual(Set(ConnectivityProbe.targets.map(\.host)).count, 2, "two operators, so one outage is not a stall")
+        XCTAssertEqual(Set(targets.map(\.host)).count, 2, "two operators, so one outage is not a stall")
     }
 }
 
@@ -364,7 +409,7 @@ final class SafetyNetManagerTests: XCTestCase {
         var allowed: [String] = []
         let proxy = CoexistingExtension(kind: .appProxy, name: "Proxifier", provider: "com.initex.proxifier.v3.macos.ProxifierExtension",
                                         team: "NXELXU5YLW", enabled: true, running: true)
-        engine.readCoexistence = { ProxyCoexistenceReport(extensions: [proxy]) }
+        engine.readCoexistence = { .complete(ProxyCoexistenceReport(extensions: [proxy])) }
         engine.allowedProxies = { allowed }
         engine.saveAllowedProxies = { allowed = $0 }
         works = { sessionUp, _ in !sessionUp }
@@ -382,8 +427,89 @@ final class SafetyNetManagerTests: XCTestCase {
         engine.setEnabled(true)
         await until("active") { engine.state == .active }
         await until("many tests ran") { self.probes > 20 }
+        XCTAssertEqual(engine.status().safetyNet, "noBaseline")
         XCTAssertEqual(engine.state, .active)
         XCTAssertEqual(system.starts, 1, "the session was never stopped")
         XCTAssertTrue(enabled)
+    }
+
+    func testFailedRevocationWarnsBeforeRelaunch() async {
+        var messages = [String]()
+        engine.log = { _, message in messages.append(message) }
+        var attempts = 0
+        engine.saveOffAndRevoke = { [unowned self] in
+            attempts += 1
+            self.enabled = false
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        engine.setEnabled(true)
+        await until("active") { self.engine.state == .active }
+        engine.setEnabled(false)
+        XCTAssertFalse(enabled)
+        XCTAssertEqual(attempts, 1)
+        XCTAssertTrue(messages.contains { $0.contains("before relaunching") })
+    }
+
+    func testDisabledMakesNoConnections() async {
+        engine.probeTargets = { [] }
+        engine.setEnabled(true)
+        await until("active") { self.engine.state == .active }
+        XCTAssertEqual(probes, 0)
+        XCTAssertEqual(engine.status().safetyNet, "inactive")
+    }
+
+    func testRepeatedEnablePreservesMonitoring() async {
+        engine.setEnabled(true)
+        await until("active") { engine.state == .active && self.probes > 2 }
+        engine.setEnabled(true)
+        engine.turnOnAnyway()
+        XCTAssertEqual(engine.status().safetyNet, "watching")
+    }
+
+    func testGuardAbortsRecheck() async {
+        let proxy = CoexistingExtension(kind: .appProxy, name: "Proxifier", enabled: true, running: true)
+        engine.readCoexistence = { [unowned self] in .complete(.init(extensions: self.system.stops > 0 ? [proxy] : [])) }
+        works = { up, _ in !up }
+        engine.setEnabled(true)
+        await until("blocked") { self.engine.state == .blocked(.otherTransparentProxy) }
+        XCTAssertNotEqual(engine.status().safetyNet, "rechecking")
+        XCTAssertEqual(system.configuration, false)
+    }
+
+    func testFailedRestartAbortsRecheck() async {
+        works = { [unowned self] up, n in
+            if n > 1 && !up { self.system.connectOnStart = false }
+            return !up
+        }
+        engine.setEnabled(true)
+        await until("failed") { self.engine.state == .failed(.startFailed) }
+        XCTAssertNotEqual(engine.status().safetyNet, "rechecking")
+    }
+
+    func testStopTimeoutIsNotASessionDownSample() async {
+        system.ignoreStop = true
+        works = { _, n in n == 1 || n == 5 }
+        engine.setEnabled(true)
+        await until("resumed") { self.probes > 10 || !self.enabled }
+        XCTAssertTrue(enabled)
+        XCTAssertNotEqual(engine.status().safetyNet, "tripped")
+    }
+
+    func testSteadyCadenceAndNetworkChange() async {
+        var intervals = [TimeInterval]()
+        engine.probeWait = { [unowned self] seconds in
+            intervals.append(seconds)
+            if intervals.count > 17 { try? await Task.sleep(nanoseconds: 3_600_000_000_000); return }
+            self.clock.addTimeInterval(seconds)
+            if intervals.count == 16 {
+                self.engine.networkChanged(available: true)
+                try? await Task.sleep(nanoseconds: 3_600_000_000_000)
+            }
+            await Task.yield()
+        }
+        engine.setEnabled(true)
+        await until("steady and changed") { intervals.count >= 17 }
+        XCTAssertEqual(Array(intervals.prefix(17)), Array(repeating: 20.0, count: 15) + [120, 20])
+        engine.setEnabled(false)
     }
 }

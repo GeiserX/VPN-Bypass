@@ -124,9 +124,21 @@ struct PerAppRoutingGroup: View {
                 if !routeManager.config.flowEngine.enabled, let removal = engine.removal {
                     note(removal.line())
                 }
-                if engine.state == .blocked(.otherTransparentProxy) {
+                if routeManager.config.flowEngine.enabled {
+                    if engine.status().safetyNet == "noBaseline" {
+                        note(String(localized: "Safety net inactive. No connection test has succeeded."))
+                    } else if engine.status().safetyNet == "inactive" {
+                        note(String(localized: "Safety net disabled."))
+                    }
+                    if engine.coexistenceVerdict == .unreadable {
+                        note(String(localized: "Couldn't check other proxies."))
+                    } else if engine.coexistenceVerdict == .unapproved, let names = engine.coexistence?.activeNames {
+                        note(String(localized: "Another proxy is running without approval (\(names))."))
+                    }
+                }
+                if engine.state == .blocked(.otherTransparentProxy), let displayed = engine.coexistence {
                     Button(String(localized: "Turn On Anyway")) {
-                        engine.turnOnAnyway()
+                        engine.turnOnAnyway(displayed: displayed)
                     }
                     .controlSize(.small)
                 } else if routeManager.config.flowEngine.enabled, engine.coexistenceVerdict == .allowed,

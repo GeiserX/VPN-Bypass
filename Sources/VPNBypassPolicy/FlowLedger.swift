@@ -115,13 +115,12 @@ public struct FlowLedger: Sendable {
         /// address (a private, link-local, CGNAT, loopback or multicast one, or one in a tunnel's
         /// own network). Closed before anything was dialled (`NameAnswer`, design 3.5 step 4).
         case nameProtected
-        /// A connect-by-name flow whose lookup on the physical interface got no answer (a local
-        /// resolver on loopback), looked up again through the system's resolver (`ScopedLookupMemory`).
-        case nameLookupUnscoped
         /// `flow.open` failed after the outbound connection was ready.
         case flowOpenFailed
         /// A claimed flow whose server side failed after it opened (reset, send or receive error).
         case aborted
+        /// A claimed hostname could not be resolved on the selected physical interface.
+        case nameLookupFailed
         /// A claimed flow the app itself reset (it closed without a clean shutdown, which
         /// clients often do once they have their answer). Not a failure of ours.
         case appReset

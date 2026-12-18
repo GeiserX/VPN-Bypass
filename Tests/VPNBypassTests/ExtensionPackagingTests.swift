@@ -249,16 +249,11 @@ final class ExtensionPackagingTests: XCTestCase {
         let relay = try text("Sources/VPNBypassProxy/TCPRelay.swift")
         let index = try XCTUnwrap(relay.range(of: "guard index != 0 else { fail(nil); return }"),
                                   "an interface that is gone fails the flow: the connection is scoped to it")
-        let scope = try XCTUnwrap(relay.range(of: "let scoped = scopes.memory.scope(for: interfaceName, at: Date()) == .interface"))
-        XCTAssertLessThan(index.lowerBound, scope.lowerBound)
-        let lookup = try XCTUnwrap(relay.range(of: "NameLookup.start(name, interfaceIndex: interfaceIndex, queue: queue)"))
+        let lookup = try XCTUnwrap(relay.range(of: "NameLookup.start(name, interfaceIndex: index, queue: queue)"))
         XCTAssertLessThan(index.lowerBound, lookup.lowerBound)
-        // Index 0 (the system's resolver) only once the interface's own resolvers gave no answer
-        // (ScopedLookupMemory, issue #297); its answers go through the same check below.
-        XCTAssertEqual(relay.components(separatedBy: "interfaceIndex: 0)").count, 2, "one unscoped lookup")
-        let fallback = try XCTUnwrap(relay.range(of: "== .lookUpUnscoped {"))
-        let unscoped = try XCTUnwrap(relay.range(of: "self.lookUp(name, port: port, interfaceIndex: 0)"))
-        XCTAssertLessThan(fallback.lowerBound, unscoped.lowerBound)
+        XCTAssertEqual(relay.components(separatedBy: "NameLookup.start(").count, 2)
+        XCTAssertFalse(relay.contains("interfaceIndex: 0"), "failed scoped lookups never fall back to a system resolver")
+        XCTAssertTrue(relay.contains("self.count(.nameLookupFailed, 1)"), "the failed lookup has its own diagnostic counter")
         let interfaces = try XCTUnwrap(relay.range(of: "guard let addresses = NameLookup.interfaceAddresses() else {"),
                                        "no interface list fails the flow closed")
         XCTAssertTrue(relay[interfaces.upperBound...].prefix(120).contains("self.fail(nil)"), "no interface list fails the flow closed")

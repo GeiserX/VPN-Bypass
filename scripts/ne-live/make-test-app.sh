@@ -59,7 +59,8 @@ if [ "$engine" = 1 ]; then
   core="$root/Sources/VPNBypassCore"
   swiftc -O -swift-version 5 -I "$build" -L "$build" -lVPNBypassPolicy -o "$exe" "$build/main.swift" \
     "$core/FlowEngineManager.swift" "$core/FlowEngineSystem.swift" "$core/FlowEngineState.swift" \
-    "$core/ProcessRuleReason.swift" "$core/RouteModel.swift" \
+    "$core/PerAppSafetyNet.swift" "$core/ProxyCoexistence.swift" \
+    "$core/ProcessRuleReason.swift" "$core/RouteModel.swift" "$core/JSONValue.swift" \
     "$core/ScopedDefaultRoute.swift" "$core/RouteKernel.swift" "$core/HelperProtocol.swift"
 else
   swiftc -O -swift-version 5 -o "$exe" "$here/main.swift" "$root"/Sources/VPNBypassPolicy/*.swift

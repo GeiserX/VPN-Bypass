@@ -918,8 +918,8 @@
 /* ===== General and About (6.0) ===== */
 "Website" = "Web Sitesi";
 "Report a problem…" = "Sorun bildir…";
-"Copies a diagnostics bundle with no names in it and opens a new issue" = "İçinde ad bulunmayan bir tanılama paketi kopyalar ve yeni bir sorun kaydı açar";
-"Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "Tanılama verileri ad içermeden kopyalandı. Sorun kaydının Logs alanı boşsa oraya yapıştırın.";
+"Copies diagnostics with other network apps' product names and opens a new issue" = "Diğer ağ uygulamalarının ürün adlarını içeren tanılama bilgilerini kopyalar ve yeni bir kayıt açar";
+"Diagnostics copied, including other network apps' product names. If the issue's Logs field is empty, paste them there." = "Diğer ağ uygulamalarının ürün adlarını içeren tanılama bilgileri kopyalandı. Logs alanı boşsa bilgileri oraya yapıştırın.";
 "Support the project" = "Projeyi destekle";
 "Two ways to give, in one menu" = "Tek menüde destek olmanın iki yolu";
 "Choose…" = "Seç…";
@@ -1310,3 +1310,7 @@
 "Turn On Anyway" = "Yine de Aç";
 "Stop Allowing" = "İzin Vermeyi Durdur";
 "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Uygulama bazlı yönlendirme çalışırken bağlantılar durdu ve durdurulunca yeniden çalıştı, bu yüzden kapatıldı. Büyük olasılıkla başka bir uygulamanın ağ genişletmesi engel oluyor.";
+"Safety net inactive. No connection test has succeeded." = "Koruma etkin değil. Hiçbir bağlantı testi başarılı olmadı.";
+"Safety net disabled." = "Koruma devre dışı.";
+"Couldn't check other proxies." = "Diğer proxy’ler kontrol edilemedi.";
+"Another proxy is running without approval (%@)." = "Başka bir proxy onaysız çalışıyor (%@).";

@@ -226,8 +226,7 @@ public struct FlowEngineRuleCounters: Codable, Equatable, Sendable {
     public var bound: Int
 }
 
-/// Per-app routing in the `status` reply and `vpnb engine.*`. Counts and codes only: no app
-/// names, no addresses, no host names (design 3.8).
+/// Per-app routing in the `status` reply and `vpnb engine.*`. Includes other network products, never listed apps, addresses or host names.
 public struct FlowEngineStatus: Codable, Equatable, Sendable {
     /// The switch in Settings > General (saved in config.json).
     public var enabled: Bool
@@ -254,11 +253,11 @@ public struct FlowEngineStatus: Codable, Equatable, Sendable {
     /// Other apps' transparent proxies running now (`ProxyCoexistence`), by app name; omitted when
     /// none. Product names of what is installed, never an app the user listed.
     public var otherProxies: [String]? = nil
-    /// `PerAppSafetyNet.Phase` code while per-app routing is on: `watching`, `confirming`,
-    /// `backingOff` or `tripped`; omitted when off or without the safety net.
+    /// idle, inactive (disabled), noBaseline, watching, confirming, rechecking, backingOff
+    /// or tripped. Omitted when switched off normally or without a probe implementation.
     public var safetyNet: String? = nil
-    /// `CoexistenceGuard` code while another transparent proxy runs: `blocked` (it waits for
-    /// `engine.on anyway=yes`) or `allowed` (Turn On Anyway was chosen for these); omitted otherwise.
+    /// blocked or allowed at start, unapproved if a new proxy appears, unreadable if
+    /// the store could not be checked. Omitted for a clear result or when switched off.
     public var coexistence: String? = nil
 
     public init(enabled: Bool, state: FlowEngineState, reply: FlowEngineReplySummary? = nil, appVersion: String? = nil,
@@ -306,12 +305,22 @@ public struct FlowEngineStatus: Codable, Equatable, Sendable {
         var out = [line]
         if let coexistence {
             let names = (otherProxies ?? []).joined(separator: ", ")
-            out.append(coexistence == CoexistenceGuard.blocked.rawValue
-                ? "  another app's transparent proxy runs (\(names)): not started, since two can stall every connection. vpnb engine.on anyway=yes starts it anyway"
-                : "  started beside another app's transparent proxy (\(names)), allowed with turn on anyway")
+            switch coexistence {
+            case CoexistenceGuard.blocked.rawValue:
+                out.append("  another app's transparent proxy runs (\(names)): not started, since two can stall every connection. vpnb engine.on anyway=yes starts it anyway")
+            case CoexistenceGuard.unapproved.rawValue:
+                out.append("  another proxy is running without approval (\(names)). The next start will wait for approval.")
+            case CoexistenceGuard.unreadable.rawValue:
+                out.append("  couldn't check other proxies; routing continued")
+            default:
+                out.append("  started beside another app's transparent proxy (\(names)), allowed with turn on anyway")
+            }
         }
         for r in rules ?? [] {
             out.append("  rule \(r.ruleId): \(r.claimed) around the VPN, \(r.bound) bound to an interface (not served)")
+        }
+        if let failed = declined?["nameLookupFailed"] {
+            out.append("  nameLookupFailed: \(failed) lookups failed on the physical interface")
         }
         return out
     }

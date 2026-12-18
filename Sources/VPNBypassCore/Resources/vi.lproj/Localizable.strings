@@ -918,8 +918,8 @@
 /* ===== General and About (6.0) ===== */
 "Website" = "Trang web";
 "Report a problem…" = "Báo cáo sự cố…";
-"Copies a diagnostics bundle with no names in it and opens a new issue" = "Sao chép gói chẩn đoán (không chứa tên miền) và mở một báo cáo lỗi mới";
-"Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "Đã sao chép chẩn đoán (không chứa tên miền). Nếu ô Nhật ký của báo cáo đang trống, hãy dán vào đó.";
+"Copies diagnostics with other network apps' product names and opens a new issue" = "Sao chép dữ liệu chẩn đoán kèm tên sản phẩm của các ứng dụng mạng khác và mở báo cáo mới";
+"Diagnostics copied, including other network apps' product names. If the issue's Logs field is empty, paste them there." = "Đã sao chép dữ liệu chẩn đoán kèm tên sản phẩm của các ứng dụng mạng khác. Nếu trường Logs trong báo cáo còn trống, hãy dán dữ liệu vào đó.";
 "Support the project" = "Ủng hộ dự án";
 "Two ways to give, in one menu" = "Hai cách ủng hộ trong một menu";
 "Choose…" = "Chọn…";
@@ -1310,3 +1310,7 @@
 "Turn On Anyway" = "Vẫn bật";
 "Stop Allowing" = "Ngừng cho phép";
 "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Các kết nối bị treo khi định tuyến theo ứng dụng chạy và hoạt động lại khi nó dừng, nên nó đã được tắt. Có thể phần mở rộng mạng của một ứng dụng khác đang cản trở.";
+"Safety net inactive. No connection test has succeeded." = "Tính năng bảo vệ chưa hoạt động. Chưa có lần kiểm tra kết nối nào thành công.";
+"Safety net disabled." = "Đã tắt tính năng bảo vệ.";
+"Couldn't check other proxies." = "Không thể kiểm tra các proxy khác.";
+"Another proxy is running without approval (%@)." = "Một proxy khác đang chạy khi chưa được phê duyệt (%@).";

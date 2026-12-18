@@ -1,7 +1,7 @@
 // GeneralAboutPageTests.swift
 // Rework step 10 (sections 3.5 and 3.6 of docs/design/APP-REWORK-PROPOSALS.md): General as five
 // groups with the SOCKS5 proxy behind Advanced and hidden in Custom, About in place of Info with
-// a diagnostics bundle that carries no names, and every sheet on SheetScaffold. The model tests
+// a diagnostics bundle with redaction, and every sheet on SheetScaffold. The model tests
 // pin the choices; the view tests open real windows and read them the way VoiceOver does.
 
 import AppKit
@@ -173,7 +173,7 @@ final class GeneralAboutModelTests: XCTestCase {
         var i = input(recent: [])
         let reply = FlowEngineReplySummary(policyGeneration: 7, extensionVersion: "6.6.0",
                                            claimedByRule: ["r1": 5, "r2": 3], boundByRule: ["r1": 1],
-                                           declined: ["ownProcess": 12, "noRule": 40], leaseExpiries: 2)
+                                           declined: ["ownProcess": 12, "noRule": 40, "nameLookupFailed": 2], leaseExpiries: 2)
         i.perApp = FlowEngineStatus(enabled: true, state: .blocked(.otherTransparentProxy), reply: reply,
                                     appVersion: "6.6.0", safetyNet: "watching", coexistence: .blocked,
                                     otherProxies: ["Proxifier"])
@@ -185,15 +185,18 @@ final class GeneralAboutModelTests: XCTestCase {
         ]
         let text = Diagnostics.bundle(i)
         for fact in ["Per-app routing: blocked (otherTransparentProxy); switch on; policy 7; extension 6.6.0; claimed 8; bound 1",
-                     "declined noRule 40, ownProcess 12", "lease expiries 2", "safety net watching", "guard blocked",
-                     "Other network extensions:\n- appProxy, Proxifier, com.initex.proxifier.v3.macos.ProxifierExtension, team NXELXU5YLW, enabled, running\n- contentFilter, LuLu, enabled",
+                     "declined nameLookupFailed 2, noRule 40, ownProcess 12", "lease expiries 2", "safety net watching", "guard blocked",
+                     "Other network extensions:\n- appProxy, Proxifier, enabled, running\n- contentFilter, LuLu, enabled",
                      "\nRecent warnings and errors:\n(none)"] {
             XCTAssertTrue(text.contains(fact), "\(fact) missing from:\n\(text)")
         }
+        XCTAssertFalse(text.contains("com.initex"))
+        XCTAssertFalse(text.contains("NXELXU5YLW"))
+        XCTAssertTrue(text.contains("product names"))
         i.otherExtensions = []
         XCTAssertTrue(Diagnostics.bundle(i).contains("Other network extensions:\n(none)"))
         i.otherExtensions = nil
-        XCTAssertTrue(Diagnostics.bundle(i).contains("Other network extensions:\n(could not read)"))
+        XCTAssertTrue(Diagnostics.bundle(i).contains("Other network extensions:\n(couldn't check other proxies)"))
     }
 
     func testOneLetterNamesGoAndWordsAroundThemStay() {

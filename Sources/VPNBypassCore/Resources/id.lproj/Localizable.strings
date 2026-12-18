@@ -918,8 +918,8 @@
 /* ===== General and About (6.0) ===== */
 "Website" = "Situs Web";
 "Report a problem…" = "Laporkan masalah…";
-"Copies a diagnostics bundle with no names in it and opens a new issue" = "Menyalin bundel diagnostik tanpa nama apa pun dan membuka laporan masalah baru";
-"Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "Diagnostik disalin tanpa nama apa pun. Jika kolom Log pada laporan masalah kosong, tempelkan di sana.";
+"Copies diagnostics with other network apps' product names and opens a new issue" = "Menyalin diagnostik beserta nama produk aplikasi jaringan lain dan membuka laporan baru";
+"Diagnostics copied, including other network apps' product names. If the issue's Logs field is empty, paste them there." = "Diagnostik disalin beserta nama produk aplikasi jaringan lain. Jika kolom Logs kosong, tempelkan diagnostik di sana.";
 "Support the project" = "Dukung proyek ini";
 "Two ways to give, in one menu" = "Dua cara berdonasi, dalam satu menu";
 "Choose…" = "Pilih…";
@@ -1310,3 +1310,7 @@
 "Turn On Anyway" = "Tetap Aktifkan";
 "Stop Allowing" = "Berhenti Mengizinkan";
 "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Koneksi macet saat perutean per aplikasi berjalan dan kembali berfungsi setelah dihentikan, jadi fitur ini dimatikan. Kemungkinan ekstensi jaringan milik aplikasi lain menghalangi.";
+"Safety net inactive. No connection test has succeeded." = "Perlindungan tidak aktif. Belum ada uji koneksi yang berhasil.";
+"Safety net disabled." = "Perlindungan dinonaktifkan.";
+"Couldn't check other proxies." = "Tidak dapat memeriksa proksi lain.";
+"Another proxy is running without approval (%@)." = "Proksi lain berjalan tanpa persetujuan (%@).";

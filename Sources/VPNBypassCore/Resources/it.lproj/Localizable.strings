@@ -918,8 +918,8 @@
 /* ===== General and About (6.0) ===== */
 "Website" = "Sito web";
 "Report a problem…" = "Segnala un problema…";
-"Copies a diagnostics bundle with no names in it and opens a new issue" = "Copia un pacchetto diagnostico senza nomi e apre una nuova segnalazione";
-"Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "Diagnostica copiata senza nomi. Se il campo Log della segnalazione è vuoto, incollala lì.";
+"Copies diagnostics with other network apps' product names and opens a new issue" = "Copia la diagnostica con i nomi dei prodotti delle altre app di rete e apre una segnalazione";
+"Diagnostics copied, including other network apps' product names. If the issue's Logs field is empty, paste them there." = "Diagnostica copiata con i nomi dei prodotti delle altre app di rete. Se il campo Logs della segnalazione è vuoto, incollala lì.";
 "Support the project" = "Sostieni il progetto";
 "Two ways to give, in one menu" = "Due modi per contribuire, in un unico menu";
 "Choose…" = "Scegli…";
@@ -1310,3 +1310,7 @@
 "Turn On Anyway" = "Attiva comunque";
 "Stop Allowing" = "Non consentire più";
 "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Le connessioni si bloccavano mentre l'instradamento per app era attivo e sono tornate a funzionare quando si è fermato, quindi è stato disattivato. Probabilmente l'estensione di rete di un'altra app è d'intralcio.";
+"Safety net inactive. No connection test has succeeded." = "Protezione inattiva. Nessun test di connessione è riuscito.";
+"Safety net disabled." = "Protezione disabilitata.";
+"Couldn't check other proxies." = "Impossibile verificare gli altri proxy.";
+"Another proxy is running without approval (%@)." = "È attivo un altro proxy senza autorizzazione (%@).";

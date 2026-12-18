@@ -6,9 +6,10 @@
 // says some of those are affiliate links.
 //
 // "Report a problem…" copies a diagnostics bundle and opens a new issue on GitHub. The bundle
-// carries versions, the VPN type, the mode, counts and recent warnings, and no names: every
-// domain, address, service, rule, route, URL, e-mail and user folder is replaced before it
-// leaves the app.
+// carries versions, the VPN type, the mode, counts and recent warnings. User-entered domains,
+// addresses, services, rules, routes, URLs, e-mail addresses and user folders are replaced before
+// they leave the app. Other network apps' product names are retained so coexistence failures can
+// be diagnosed.
 
 import AppKit
 import SwiftUI
@@ -77,11 +78,11 @@ enum Diagnostics {
         var globalProxy: Bool
         var lookups: Bool
         /// Per-app routing as `vpnb engine.status` reports it: state, counters, guard, safety net.
-        /// Carries rule ids and reason codes, never a name.
+        /// Includes other proxies by product name only.
         var perApp: FlowEngineStatus? = nil
         /// The other apps' network extensions in the Network Extension store (issue #297); nil when
-        /// the store could not be read. Product names and bundle ids of installed software, kept
-        /// as they are so the report shows which proxy or filter runs beside per-app routing.
+        /// the store could not be read. Product names are retained so the report shows which proxy
+        /// or filter runs beside per-app routing. Bundle, provider and team identifiers are omitted.
         var otherExtensions: [CoexistingExtension]? = nil
         /// The newest warnings and errors, oldest first.
         var recent: [RouteManager.LogEntry]
@@ -96,7 +97,7 @@ enum Diagnostics {
     static func bundle(_ i: Input) -> String {
         func onOff(_ on: Bool) -> String { on ? "on" : "off" }
         var lines = [
-            "VPN Bypass diagnostics (no names: domains, addresses, services and routes are replaced)",
+            "VPN Bypass diagnostics (user-entered domains, addresses, services and routes are replaced; other network apps' product names are listed)",
             "App: \(i.appVersion)",
             // A failed state carries the install error, which may name a folder or a host.
             "Helper: \(i.helperVersion ?? "unknown"), \(redact(i.helperState, names: i.names))",
@@ -124,8 +125,9 @@ enum Diagnostics {
         return lines.joined(separator: "\n")
     }
 
-    /// Per-app routing's state and counters, and the network extensions beside it. Not redacted:
-    /// codes, counts, versions, and the provider ids the redaction would turn into `<name>`.
+    /// Per-app routing's state and counters, and the network extensions beside it. Product names
+    /// are useful for diagnosing a proxy conflict. Provider, bundle and team identifiers are not
+    /// included.
     static func perAppLines(_ i: Input) -> [String] {
         var lines: [String] = []
         if let s = i.perApp {
@@ -139,14 +141,16 @@ enum Diagnostics {
             parts.append("declined \(declined.isEmpty ? "none" : declined.joined(separator: ", "))")
             parts.append("lease expiries \(s.leaseExpiries ?? 0)")
             if let net = s.safetyNet { parts.append("safety net \(net)") }
-            if let guardState = s.coexistence { parts.append("guard \(guardState)") }
+            if let guardState = s.coexistence {
+                parts.append(guardState == "unreadable" ? "couldn't check other proxies" : "guard \(guardState)")
+            }
             if let retry = s.retry { parts.append("retry \(retry)") }
             if let removal = s.removal { parts.append("removal \(removal)") }
             lines.append("Per-app routing: " + parts.joined(separator: "; "))
         }
         lines.append("Other network extensions:")
         switch i.otherExtensions {
-        case nil: lines.append("(could not read)")
+        case nil: lines.append("(couldn't check other proxies)")
         case let found? where found.isEmpty: lines.append("(none)")
         case let found?: lines += found.map { "- \($0.diagnosticLine)" }
         }
@@ -214,7 +218,7 @@ enum Diagnostics {
         return Set(names)
     }
 
-    /// `otherExtensions` is `ProxyCoexistence.read()`, read by the caller off the main actor.
+    /// `otherExtensions` is `ProxyCoexistence.readResult`, read by the caller off the main actor.
     @MainActor
     static func current(_ rm: RouteManager, otherExtensions: [CoexistingExtension]? = nil) -> Input {
         let config = rm.config
@@ -280,11 +284,11 @@ struct AboutTab: View {
                 Button(String(localized: "Website")) { NSWorkspace.shared.open(AboutPage.websiteURL) }
                 Button(String(localized: "GitHub")) { NSWorkspace.shared.open(AboutPage.repositoryURL) }
                 Button(String(localized: "Report a problem…")) { reportProblem() }
-                    .help(String(localized: "Copies a diagnostics bundle with no names in it and opens a new issue"))
+                    .help(String(localized: "Copies diagnostics with other network apps' product names and opens a new issue"))
             }
 
             if reportCopied {
-                Text("Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there.")
+                Text("Diagnostics copied, including other network apps' product names. If the issue's Logs field is empty, paste them there.")
                     .font(Theme.Font.detail)
                     .foregroundColor(Theme.textSecondary)
                     .multilineTextAlignment(.center)
@@ -334,8 +338,10 @@ struct AboutTab: View {
 
     private func reportProblem() {
         Task { @MainActor in
-            // The store and every process path are read off the main actor (`ProxyCoexistence.read`).
-            let others = await Task.detached { ProxyCoexistence.read()?.extensions }.value
+            // The store and every process path are read off the main actor (`ProxyCoexistence.readResult`).
+            let others = await Task.detached {
+                ProxyCoexistence.readResult(path: VPNKillSwitchReader.configurationsPath).report?.extensions
+            }.value
             let text = Diagnostics.bundle(Diagnostics.current(RouteManager.shared, otherExtensions: others))
             NSPasteboard.general.clearContents()
             reportCopied = NSPasteboard.general.setString(text, forType: .string)

@@ -4,12 +4,12 @@
 // transparent proxy it does not recognise, or one that started later (issue #297).
 //
 // Design: docs/design/NETWORK-EXTENSION-DESIGN.md, 3.7. While the session runs, the app makes a
-// short TCP connect to two public addresses every 20 s (`ConnectivityProbe`). The extension sees
+// short TCP connect to a configured address (`ConnectivityProbe`). The extension sees
 // that connect and declines it as the app's own (FlowDecider step 2), so the test goes through
 // the same decline path as every app the user did not list. Failures count only while the
 // network is up and with a baseline: a test that passed with the session down in the last 10
 // minutes, or one that passed since the session started. Three failures in a row, at least 30 s
-// and at most 90 s from the first to the last (so failures from before a sleep do not count),
+// apart overall and within two probe intervals plus 50 s (to discard stale samples),
 // start the confirmation: the app stops the session, waits for it to go down and tests again, up
 // to three times. Passing then is checked once more the other way: the session starts again, and
 // only if two tests fail again is per-app routing taken as the cause (a network that came back
@@ -24,16 +24,20 @@
 
 import Foundation
 import Network
+import VPNBypassPolicy
 
 struct PerAppSafetyNet: Equatable {
     /// How often the connection test runs while the session is up.
     static let probeSeconds: TimeInterval = 20
+    /// After the first five minutes, check every two minutes.
+    static let steadyProbeSeconds: TimeInterval = 120
+    static let frequentProbeWindow: TimeInterval = 300
     /// Failed tests in a row that start the confirmation.
     static let failuresToConfirm = 3
     /// The least time from the first of those failures to the last.
     static let minFailingSpan: TimeInterval = 30
-    /// The most: older failures (before a sleep, a long outage) are dropped.
-    static let maxFailingSpan: TimeInterval = 90
+    /// Allow time for sequential connection attempts and timer jitter across two waits.
+    static let sampleSlack: TimeInterval = 50
     /// Tests with the session stopped, and how long to wait for it to go down first.
     static let confirmAttempts = 3
     static let sessionDownSeconds: TimeInterval = 10
@@ -82,6 +86,7 @@ struct PerAppSafetyNet: Equatable {
     private(set) var backoffUntil: Date?
     private(set) var nextBackoff: TimeInterval = firstBackoff
     private(set) var recheckFailures = 0
+    private(set) var sessionStartedAt: Date?
     /// The session is starting again after a confirmation that failed (`.restart`): that start
     /// keeps `passedThisSession`, because it is still the same run of per-app routing.
     private var restartingAfterConfirm = false
@@ -101,7 +106,7 @@ struct PerAppSafetyNet: Equatable {
     }
 
     /// The session connected (again).
-    mutating func sessionStarted() {
+    mutating func sessionStarted(at now: Date = Date()) {
         if restartingAfterConfirm {
             restartingAfterConfirm = false
         } else {
@@ -109,7 +114,27 @@ struct PerAppSafetyNet: Equatable {
         }
         failures = []
         recheckFailures = 0
+        sessionStartedAt = now
         if phase != .tripped, phase != .rechecking { phase = backoffUntil == nil ? .watching : .backingOff }
+    }
+
+    mutating func networkChanged(at now: Date) {
+        sessionStartedAt = now
+        failures = []
+    }
+
+    func probeInterval(at now: Date) -> TimeInterval {
+        guard let started = sessionStartedAt,
+              now.timeIntervalSince(started) >= 0,
+              now.timeIntervalSince(started) < Self.frequentProbeWindow else { return Self.steadyProbeSeconds }
+        return Self.probeSeconds
+    }
+
+    mutating func abortRecheck() {
+        guard phase == .rechecking else { return }
+        phase = .watching
+        recheckFailures = 0
+        restartingAfterConfirm = false
     }
 
     /// A test made while the session runs.
@@ -123,13 +148,15 @@ struct PerAppSafetyNet: Equatable {
         if passed {
             passedThisSession = true
             failures = []
+            if backoffUntil == nil { nextBackoff = Self.firstBackoff }
             return .none
         }
         guard backoffUntil == nil, networkUp, hasBaseline(at: now) else {
             failures = []
             return .none
         }
-        failures = Array((failures.filter { now.timeIntervalSince($0) <= Self.maxFailingSpan } + [now])
+        let maxSpan = 2 * probeInterval(at: now) + Self.sampleSlack
+        failures = Array((failures.filter { (0...maxSpan).contains(now.timeIntervalSince($0)) } + [now])
             .suffix(Self.failuresToConfirm))
         guard failures.count == Self.failuresToConfirm,
               now.timeIntervalSince(failures[0]) >= Self.minFailingSpan else { return .none }
@@ -161,7 +188,7 @@ struct PerAppSafetyNet: Equatable {
     /// confirms the stall; passing means the network had only come back meanwhile.
     private mutating func rechecked(passed: Bool, networkUp: Bool) -> Action {
         if passed || !networkUp {
-            if passed { passedThisSession = true }
+            if passed { passedThisSession = true; nextBackoff = Self.firstBackoff }
             phase = .watching
             recheckFailures = 0
             return .none
@@ -180,46 +207,61 @@ struct PerAppSafetyNet: Equatable {
     }
 }
 
-/// The safety net's connection test: a TCP connect, no DNS and no data, to two public addresses
-/// on port 443; either one getting through within 5 s passes. Made from the app, so the extension
-/// declines it as the app's own connection (FlowDecider step 2): the decline path every unlisted
-/// app's connection takes.
+/// A TCP handshake, with no DNS or application data. A local or protected destination
+/// would never reach the extension's decline path.
 enum ConnectivityProbe {
-    static let targets: [(host: String, port: UInt16)] = [("1.1.1.1", 443), ("8.8.8.8", 443)]
+    struct Target: Equatable, Sendable {
+        let host: String
+        let port: UInt16
+
+        init?(rawValue: String) {
+            let pieces = rawValue.split(separator: ":", omittingEmptySubsequences: false)
+            guard pieces.count == 2, let port = UInt16(pieces[1]), port > 0,
+                  let address = ProtectedRanges.parse(String(pieces[0])),
+                  !ProtectedRanges.contains(address) else { return nil }
+            self.host = ProtectedRanges.dotted(address)
+            self.port = port
+        }
+    }
+
     static let timeoutSeconds: Double = 5
 
-    static func run() async -> Bool {
-        await withCheckedContinuation { continuation in
-            let queue = DispatchQueue(label: "com.geiserx.vpn-bypass.connectivity-probe")
-            queue.async {
-                var done = false
-                var failed = 0
-                var connections: [NWConnection] = []
-                func finish(_ ok: Bool) {
-                    guard !done else { return }
-                    done = true
-                    connections.forEach { $0.cancel() }
-                    continuation.resume(returning: ok)
-                }
-                for target in targets {
-                    guard let port = NWEndpoint.Port(rawValue: target.port) else { continue }
-                    let connection = NWConnection(host: NWEndpoint.Host(target.host), port: port, using: .tcp)
+    static func run(targets: [Target], connect: (Target) async -> Bool = runOne) async -> Bool {
+        for target in targets {
+            guard !Task.isCancelled else { return false }
+            if await connect(target) { return true }
+        }
+        return false
+    }
+
+    private static func runOne(_ target: Target) async -> Bool {
+        guard let port = NWEndpoint.Port(rawValue: target.port) else { return false }
+        let connection = NWConnection(host: NWEndpoint.Host(target.host), port: port, using: .tcp)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let queue = DispatchQueue(label: "com.geiserx.vpn-bypass.connectivity-probe")
+                queue.async {
+                    var done = false
+                    func finish(_ ok: Bool) {
+                        guard !done else { return }
+                        done = true
+                        connection.stateUpdateHandler = nil
+                        connection.cancel()
+                        continuation.resume(returning: ok)
+                    }
                     connection.stateUpdateHandler = { state in
                         switch state {
-                        case .ready:
-                            finish(true)
-                        case .failed:
-                            failed += 1
-                            if failed == targets.count { finish(false) }
-                        default:
-                            break
+                        case .ready: finish(true)
+                        case .failed, .cancelled: finish(false)
+                        default: break
                         }
                     }
-                    connections.append(connection)
                     connection.start(queue: queue)
+                    queue.asyncAfter(deadline: .now() + timeoutSeconds) { finish(false) }
                 }
-                queue.asyncAfter(deadline: .now() + timeoutSeconds) { finish(false) }
             }
+        } onCancel: {
+            connection.cancel()
         }
     }
 }

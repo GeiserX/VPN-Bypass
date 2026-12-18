@@ -74,6 +74,7 @@ private final class FixtureNEConfiguration: NSObject, NSCoding {
     let name: String
     let application: String?
     let applicationName: String?
+    var useAppVPN = false
     let vpn: FixtureNEVPN?
     let dnsProxy: FixtureSection?
     let filter: FixtureContentFilter?
@@ -89,18 +90,20 @@ private final class FixtureNEConfiguration: NSObject, NSCoding {
         coder.encode(application, forKey: "Application")
         coder.encode(applicationName, forKey: "ApplicationName")
         coder.encode(1, forKey: "Grade")
-        coder.encode(vpn, forKey: "VPN")
+        coder.encode(vpn, forKey: useAppVPN ? "AppVPN" : "VPN")
         coder.encode(dnsProxy, forKey: "DNSProxy")
         coder.encode(filter, forKey: "ContentFilter")
     }
 }
 
-private func coexistenceArchive(_ entries: [(String, FixtureNEConfiguration)]) -> Data {
+private func coexistenceArchive(_ entries: [(String, FixtureNEConfiguration)], vpnClass: String = "NEVPN",
+                                dnsClass: String = "NEDNSProxy", protocolClass: String = "NETunnelProviderProtocol",
+                                configClass: String = "NEConfiguration") -> Data {
     let archiver = NSKeyedArchiver(requiringSecureCoding: false)
-    archiver.setClassName("NEConfiguration", for: FixtureNEConfiguration.self)
-    archiver.setClassName("NEVPN", for: FixtureNEVPN.self)
-    archiver.setClassName("NETunnelProviderProtocol", for: FixtureProviderProtocol.self)
-    archiver.setClassName("NEDNSProxy", for: FixtureSection.self)
+    archiver.setClassName(configClass, for: FixtureNEConfiguration.self)
+    archiver.setClassName(vpnClass, for: FixtureNEVPN.self)
+    archiver.setClassName(protocolClass, for: FixtureProviderProtocol.self)
+    archiver.setClassName(dnsClass, for: FixtureSection.self)
     archiver.setClassName("NEContentFilter", for: FixtureContentFilter.self)
     archiver.encode(1, forKey: "Version")
     archiver.encode(42, forKey: "Generation")
@@ -147,6 +150,55 @@ private func sampleArchive() -> Data {
 
 final class ProxyCoexistenceTests: XCTestCase {
 
+    func testAppVPNAndUnexpectedDNSClassPreserveTheProxy() throws {
+        let vpn = FixtureNEVPN(tunnelType: 2, enabled: true, proto: .init(provider: "test.proxy", team: "PXPZ95SK77"))
+        let config = FixtureNEConfiguration(name: "private", application: "test.app", applicationName: "Product",
+                                            vpn: vpn, dnsProxy: FixtureSection(enabled: true))
+        for app in [true, false] {
+            config.useAppVPN = app
+            let data = coexistenceArchive([(UUID().uuidString, config)], vpnClass: app ? "NEVPNApp" : "NEVPN",
+                                          dnsClass: app ? "NEDNSProxy" : "FutureDNS")
+            let records = try XCTUnwrap(ProxyCoexistence.configurations(from: data))
+            XCTAssertEqual(records.first?.vpnProvider, "test.proxy")
+            let report = ProxyCoexistence.report(records, runningProviders: ["test.proxy"])
+            XCTAssertEqual(report.activeNames, "Product", "a protected team alone never exempts a provider")
+        }
+        XCTAssertEqual(ProxyCoexistence.runningProviders(paths: ["/PlugIns/test.proxy.appex/Contents/MacOS/other"],
+                                                         candidates: ["test.proxy"]), ["test.proxy"])
+    }
+
+    func testUnknownEnabledProtocolsNeedSeparateApprovals() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let entries = [true, false, true].map { enabled in
+            (UUID().uuidString, appProxy("Other", app: "test", provider: "p", team: "A", enabled: enabled))
+        }
+        try coexistenceArchive(entries, protocolClass: "FutureProtocol").write(to: file)
+        guard case .partial(let report) = ProxyCoexistence.readResult(path: file.path) else {
+            return XCTFail("Expected an incomplete archive with two enabled unknown entries")
+        }
+        XCTAssertEqual(report.activeProxies.count, 2)
+        XCTAssertEqual(Set(report.activeProxies.map(\.acceptanceKey)).count, 2)
+        XCTAssertEqual(ProxyCoexistence.verdict(report, accepted: []), .blocked)
+        XCTAssertEqual(ProxyCoexistence.verdict(report, accepted: report.activeProxies.map(\.acceptanceKey)), .allowed)
+    }
+
+    func testUnfamiliarConfigurationClassStillChecksEnabled() throws {
+        let entries = [true, false].map { enabled in
+            (UUID().uuidString, appProxy("Other", app: "test", provider: "p", team: "A", enabled: enabled))
+        }
+        let data = coexistenceArchive(entries, configClass: "FutureConfiguration")
+        let read = try XCTUnwrap(ProxyCoexistence.configurationRead(from: data))
+        XCTAssertEqual(read.unknownEntries, [entries[0].0])
+    }
+
+    func testKnownTeamWithAnotherProviderStillBlocks() {
+        for team in ["DE8Y96K9QP", "68WVV388M8", "PXPZ95SK77"] {
+            XCTAssertFalse(CoexistingExtension(kind: .appProxy, name: "Other", provider: "test", team: team,
+                                               enabled: true, running: true).isVPNClient)
+        }
+    }
+
     // MARK: - The archive
 
     func testReadsOtherAppsProxiesAndFiltersAndLeavesOutOurs() throws {
@@ -159,17 +211,17 @@ final class ProxyCoexistenceTests: XCTestCase {
                                 provider: "test.madeup.split.extension", team: "SPLIT00001", enabled: true, running: false),
             CoexistingExtension(kind: .dnsProxy, name: "Made-up DNS", application: "test.madeup.dns",
                                 provider: "test.madeup.dns.extension", team: "DNSDNS0001", enabled: true, running: false),
-            CoexistingExtension(kind: .contentFilter, name: "test.madeup.filter", application: "test.madeup.filter",
+            CoexistingExtension(kind: .contentFilter, name: "Unknown network app", application: "test.madeup.filter",
                                 enabled: true),
             CoexistingExtension(kind: .contentFilter, name: "Off Filter", application: "test.madeup.offfilter",
                                 enabled: false),
-        ], "VPN Bypass's own entry and the packet tunnel are not listed; a filter with no app name shows its bundle id")
+        ], "VPN Bypass's own entry and the packet tunnel are not listed; a filter with no app name keeps its bundle id private")
         XCTAssertEqual(report.activeProxies.map(\.name), ["Proxifier"], "enabled and running app proxies only")
     }
 
     func testDataThatIsNotAnArchiveReadsAsNothing() {
         XCTAssertNil(ProxyCoexistence.configurations(from: Data("not a plist".utf8)))
-        XCTAssertEqual(ProxyCoexistence.verdict(nil, accepted: []), .clear, "unreadable is the old behaviour")
+        XCTAssertEqual(ProxyCoexistence.readResult(path: "/dev/null"), .unreadable)
     }
 
     func testTheTeamComesFromTheDesignatedRequirementQuotedOrNot() {
@@ -280,7 +332,7 @@ final class CoexistenceGuardTests: XCTestCase {
         e.sleep = { _ in await Task.yield() }
         e.heartbeatWait = { _ in try? await Task.sleep(nanoseconds: 3_600_000_000_000) }
         e.retryWait = { _ in try? await Task.sleep(nanoseconds: 3_600_000_000_000) }
-        e.readCoexistence = { [unowned self] in self.found }
+        e.readCoexistence = { [unowned self] in .complete(self.found ?? ProxyCoexistenceReport(extensions: [])) }
         e.allowedProxies = { [unowned self] in self.allowed }
         e.saveAllowedProxies = { [unowned self] in self.allowed = $0 }
         e.appVersion = "6.6.0"
@@ -362,7 +414,7 @@ final class CoexistenceGuardTests: XCTestCase {
                 first = false
                 await withCheckedContinuation { held = $0 }
             }
-            return self.found
+            return .complete(self.found ?? ProxyCoexistenceReport(extensions: []))
         }
         engine.setEnabled(true)
         await until("a look in flight") { held != nil }
@@ -382,5 +434,112 @@ final class CoexistenceGuardTests: XCTestCase {
         await until("active") { engine.state == .active }
         XCTAssertEqual(engine.status().coexistence, nil)
         XCTAssertEqual(system.sent.last?.declinedTeams, [], "an app proxy's team is not added to the policy")
+    }
+
+    func testUpgradeFrom660AdoptsStopsAndDisablesBeforeBlocking() async {
+        enabled = true
+        system.configuration = true
+        system.sessionOnLoad = .connected
+        engine.begin()
+        await until("held") { engine.state == .blocked(.otherTransparentProxy) }
+        XCTAssertEqual(system.stops, 1)
+        XCTAssertEqual(system.session, .disconnected)
+        XCTAssertEqual(system.configuration, false)
+        XCTAssertTrue(engine.mayBeInstalled)
+        XCTAssertEqual(engine.status().coexistence, "blocked")
+        XCTAssertEqual(system.activationRequests, 0)
+    }
+
+    func testAllowedRelaunchKeepsRunningSession() async {
+        enabled = true
+        allowed = [proxifierProvider]
+        system.configuration = true
+        system.sessionOnLoad = .connected
+        engine.begin()
+        await until("active") { engine.state == .active }
+        XCTAssertEqual(system.stops + system.starts + system.saves.count, 0)
+    }
+
+    func testDisplayedApprovalCannotApproveAReplacement() async {
+        engine.setEnabled(true)
+        await until("held") { engine.state == .blocked(.otherTransparentProxy) }
+        found = .init(extensions: [adguard])
+        engine.turnOnAnyway()
+        await until("new proxy") { engine.coexistence?.activeNames == "AdGuard" }
+        XCTAssertFalse(allowed.contains("test.adguard.extension"))
+        XCTAssertEqual(engine.state, .blocked(.otherTransparentProxy))
+        XCTAssertEqual(system.starts, 0)
+    }
+
+    func testOffCancelsPendingConsent() async {
+        var held: CheckedContinuation<Void, Never>?
+        var first = true
+        engine.readCoexistence = { [unowned self] in
+            if first {
+                first = false
+                await withCheckedContinuation { held = $0 }
+            }
+            return .complete(self.found!)
+        }
+        engine.turnOnAnyway()
+        await until("reading") { held != nil }
+        engine.setEnabled(false)
+        held?.resume()
+        engine.setEnabled(true)
+        await until("read again") { engine.coexistence != nil }
+        XCTAssertEqual(allowed, [])
+        XCTAssertEqual(engine.state, .blocked(.otherTransparentProxy))
+    }
+
+    func testRemovalRevokesConsent() async {
+        engine.turnOnAnyway()
+        await until("active") { engine.state == .active }
+        engine.removeExtension()
+        XCTAssertTrue(allowed.isEmpty)
+    }
+
+    func testUnreadableIsReportedAndDoesNotBlock() async {
+        var messages = [String]()
+        engine.log = { _, message in messages.append(message) }
+        engine.readCoexistence = { .unreadable }
+        engine.setEnabled(true)
+        await until("active") { engine.state == .active }
+        XCTAssertEqual(engine.status().coexistence, "unreadable")
+        XCTAssertTrue(engine.status().textLines.joined().contains("couldn't check other proxies"))
+        XCTAssertTrue(messages.joined().contains("couldn't check other proxies"))
+    }
+
+    func testHeartbeatTracksQuitAndNewProxyWithoutStopping() async {
+        var tick: CheckedContinuation<Void, Never>?
+        engine.heartbeatWait = { _ in await withCheckedContinuation { tick = $0 } }
+        engine.turnOnAnyway()
+        await until("active") { self.engine.state == .active && tick != nil }
+        for next in [[], [adguard]] {
+            found = .init(extensions: next)
+            let previous = tick
+            tick = nil
+            previous?.resume()
+            await until("tick") { tick != nil }
+            XCTAssertEqual(engine.status().otherProxies, next.isEmpty ? nil : ["AdGuard"])
+            XCTAssertEqual(engine.status().coexistence, next.isEmpty ? nil : "unapproved")
+            XCTAssertEqual(system.stops, 0)
+        }
+        engine.setEnabled(false)
+        tick?.resume()
+    }
+
+    func testRetryCancelledOnNewAttemptAndOff() async {
+        var waits = 0, cancellations = 0
+        engine.heartbeatWait = { _ in
+            waits += 1
+            do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { cancellations += 1 }
+        }
+        engine.setEnabled(true)
+        await until("first wait") { waits == 1 }
+        engine.inputsChanged()
+        await until("second wait") { waits == 2 }
+        engine.setEnabled(false)
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        XCTAssertEqual(cancellations, 2)
     }
 }

@@ -3,17 +3,10 @@ import dnssd
 import Foundation
 import VPNBypassPolicy
 
-/// Where every relay looks claimed names up (`ScopedLookupMemory`). Touched on the relay's serial
-/// queue only, like the relays themselves.
-final class LookupScopes {
-    var memory = ScopedLookupMemory()
-}
-
 /// Resolves a claimed connect-by-name flow's host name on the physical interface, before anything
 /// is dialled (design 3.5 step 4), so `NameAnswer.check` can refuse a name that points at a
 /// protected address. `DNSServiceGetAddrInfo` with the interface's index asks that interface's own
-/// resolvers, the ones a connection scoped to it would use; index 0 asks the system's resolver,
-/// which the relay falls back to when the interface's resolvers do not answer (`ScopedLookupMemory`). IPv4 only, as the re-emit path dials
+/// resolvers, the ones a connection scoped to it would use. IPv4 only, as the re-emit path dials
 /// IPv4 only. The name lives in this object until the answer arrives; it is never logged or stored.
 ///
 /// Created, answered and cancelled on one serial queue (the relay's): `DNSServiceRefDeallocate`

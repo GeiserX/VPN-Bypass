@@ -86,7 +86,7 @@ If every connection on the Mac stalls as soon as per-app routing is on, and work
 
 - Per-app routing now waits instead of starting when it finds one. Settings > General shows "Another app's transparent proxy is active", and `vpnb engine.status` shows `blocked` with `otherTransparentProxy`. Leave it that way, or turn the other proxy off in its own app or in System Settings > Network > Filters & Proxies. Per-app routing tries again every 30 seconds.
 - If you chose **Turn On Anyway** and the stall comes back, click **Stop Allowing** or turn per-app routing off.
-- If connections stall while it runs, the app tests them (TCP connections to `1.1.1.1` and `8.8.8.8` on port 443, with no data sent), turns per-app routing off by itself and says "Connections stalled while per-app routing ran". `vpnb engine.status` shows `failed` with `connectionsStalled`. It stays off until you turn it on, and a Turn On Anyway choice is withdrawn. If a firewall blocks those two addresses, this test cannot work.
+- If connections stall while it runs, the app tests them with one-at-a-time TCP connections to the configured safety-net targets (by default `1.1.1.1:443`, then `8.8.8.8:443`, with no data sent), turns per-app routing off by itself and says "Connections stalled while per-app routing ran". `vpnb engine.status` shows `failed` with `connectionsStalled`. It stays off until you turn it on, and a Turn On Anyway choice is withdrawn. If a firewall blocks the configured targets, you may see `noBaseline`. [Change `flowEngine.safetyNetTargets`](coexistence.md#other-transparent-proxies-per-app-routing) to reachable targets or set it to `[]` to disable checks. The safety net does not probe physical egress separately.
 - To get back at once: turn per-app routing off in Settings > General, or run `vpnb engine.off`. If the app does not respond, open System Settings > Network > Filters & Proxies, select **VPN Bypass per-app routing** and remove it (see [Remove the per-app routing extension](#remove-the-per-app-routing-extension)).
 
 When you report it, use **Report a problem** in the About tab. The report lists the other apps' transparent proxies, DNS proxies and content filters, and per-app routing's counters.
@@ -105,3 +105,7 @@ Homebrew cannot remove a system extension: `brew uninstall` deletes the app and 
 2. System Settings > General > Login Items & Extensions > Network Extensions: switch **VPN Bypass** off, with your administrator password.
 3. Restart the Mac. `systemextensionsctl list` should no longer show `com.geiserx.vpn-bypass.proxy` as `activated`.
 
+
+### Listed apps that connect by name stay on the VPN
+
+A loopback-only resolver such as DNSCrypt on `127.0.0.54` may not answer a DNS lookup scoped to the physical interface. VPN Bypass closes the claimed connection without retrying the name through the VPN resolver, which could expose it or return a different answer. After two consecutive failures, new connections use normal routing (usually the VPN) for 30 seconds. Configure a resolver reachable on the physical interface, or use an address when the app permits it. `vpnb engine.status` and diagnostics show `nameLookupFailed` for these declines.

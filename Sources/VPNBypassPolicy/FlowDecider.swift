@@ -239,12 +239,6 @@ public enum FlowDecider {
                       // "NXELXU5YLW com.initex.proxifier.v3.macos.ProxifierExtension", mac-monitor#31
     ]
 
-    /// The teams in `protectedTeams` that make a transparent proxy, not a VPN client. The
-    /// coexistence guard holds per-app routing beside a running transparent proxy, but never
-    /// beside a VPN client's own app proxy (GlobalProtect's split tunnel): per-app routing is made
-    /// to run beside those.
-    public static let transparentProxyTeams: Set<String> = ["NXELXU5YLW"]
-
     /// The verdict on one flow, in the order of design 3.4. The matching runs before the team
     /// check because the team check reads a code signature: only a flow that would otherwise be
     /// claimed pays for it.

@@ -918,8 +918,8 @@
 /* ===== General and About (6.0) ===== */
 "Website" = "Website";
 "Report a problem…" = "Meld een probleem…";
-"Copies a diagnostics bundle with no names in it and opens a new issue" = "Kopieert een diagnosepakket zonder namen en opent een nieuw probleemrapport";
-"Diagnostics copied, with no names in them. If the issue's Logs field is empty, paste them there." = "Diagnosegegevens gekopieerd, zonder namen. Als het veld Logboeken in het probleemrapport leeg is, plak ze daar dan in.";
+"Copies diagnostics with other network apps' product names and opens a new issue" = "Kopieert diagnostische gegevens met de productnamen van andere netwerkapps en opent een nieuwe melding";
+"Diagnostics copied, including other network apps' product names. If the issue's Logs field is empty, paste them there." = "Diagnose met de productnamen van andere netwerkapps gekopieerd. Plak de gegevens in het veld Logs als dat leeg is.";
 "Support the project" = "Steun het project";
 "Two ways to give, in one menu" = "Twee manieren om bij te dragen, in één menu";
 "Choose…" = "Kies…";
@@ -1310,3 +1310,7 @@
 "Turn On Anyway" = "Toch inschakelen";
 "Stop Allowing" = "Niet meer toestaan";
 "Connections stalled while per-app routing ran and worked again once it stopped, so it was turned off. Another app's network extension is likely in the way." = "Verbindingen liepen vast terwijl routering per app draaide en werkten weer zodra die stopte, dus is die uitgeschakeld. Waarschijnlijk zit de netwerkextensie van een andere app in de weg.";
+"Safety net inactive. No connection test has succeeded." = "Beveiliging inactief. Er is nog geen verbindingstest geslaagd.";
+"Safety net disabled." = "Beveiliging uitgeschakeld.";
+"Couldn't check other proxies." = "Andere proxy’s konden niet worden gecontroleerd.";
+"Another proxy is running without approval (%@)." = "Er is een andere proxy actief zonder toestemming (%@).";
