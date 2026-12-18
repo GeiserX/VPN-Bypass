@@ -1305,6 +1305,7 @@
 "Block the names of a hosts-format list" = "hosts 형식 목록의 이름 차단";
 "It also unblocks the names your lists block, until routes are applied again." = "경로가 다시 적용될 때까지 목록이 차단하는 이름의 차단도 해제합니다.";
 "Another app's transparent proxy is active. macOS can stall every connection when two run together, so per-app routing has not started." = "다른 앱의 투명 프록시가 활성 상태입니다. 두 개가 함께 실행되면 macOS가 모든 연결을 멈출 수 있으므로 앱별 라우팅을 시작하지 않았습니다.";
+"Another proxy is active (%@). macOS hasn't confirmed that per-app routing stopped. Retrying." = "다른 프록시가 활성 상태입니다(%@). macOS에서 앱별 라우팅 중지를 확인하지 못했습니다. 다시 시도 중입니다.";
 "Another app's transparent proxy is active (%@). macOS can stall every connection when two run together, so per-app routing has not started." = "다른 앱의 투명 프록시가 활성 상태입니다(%@). 두 개가 함께 실행되면 macOS가 모든 연결을 멈출 수 있으므로 앱별 라우팅을 시작하지 않았습니다.";
 "Running beside %@ because you chose Turn On Anyway." = "'그래도 켜기'를 선택했으므로 %@와(과) 함께 실행 중입니다.";
 "Turn On Anyway" = "그래도 켜기";

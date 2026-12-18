@@ -1305,6 +1305,7 @@
 "Block the names of a hosts-format list" = "封鎖 hosts 格式清單中的名稱";
 "It also unblocks the names your lists block, until routes are applied again." = "同時也會解除清單所封鎖的名稱，直到再次套用路由為止。";
 "Another app's transparent proxy is active. macOS can stall every connection when two run together, so per-app routing has not started." = "另一個 App 的透明代理伺服器正在運作。兩個同時運作時，macOS 可能會卡住所有連線，因此依 App 路由尚未啟動。";
+"Another proxy is active (%@). macOS hasn't confirmed that per-app routing stopped. Retrying." = "另一個代理伺服器正在執行（%@）。macOS 尚未確認依 App 路由已停止。正在重試。";
 "Another app's transparent proxy is active (%@). macOS can stall every connection when two run together, so per-app routing has not started." = "另一個 App 的透明代理伺服器正在運作（%@）。兩個同時運作時，macOS 可能會卡住所有連線，因此依 App 路由尚未啟動。";
 "Running beside %@ because you chose Turn On Anyway." = "因為你選擇了「仍要開啟」，正與 %@ 一起運作。";
 "Turn On Anyway" = "仍要開啟";

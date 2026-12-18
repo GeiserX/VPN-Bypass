@@ -26,7 +26,6 @@
 
 import Foundation
 import Network
-import VPNBypassPolicy
 
 struct PerAppSafetyNet: Equatable {
     /// How often the connection test runs while the session is up.
@@ -241,10 +240,25 @@ enum ConnectivityProbe {
         init?(rawValue: String) {
             let pieces = rawValue.split(separator: ":", omittingEmptySubsequences: false)
             guard pieces.count == 2, let port = UInt16(pieces[1]), port > 0,
-                  let address = ProtectedRanges.parse(String(pieces[0])),
-                  !ProtectedRanges.contains(address) else { return nil }
-            self.host = ProtectedRanges.dotted(address)
+                  let address = IPv4Address(String(pieces[0])), Self.isPublic(address) else { return nil }
+            self.host = address.rawValue.map(String.init).joined(separator: ".")
             self.port = port
+        }
+
+        /// Public unicast only. IANA's IPv4 Special-Purpose Address Registry lists two
+        /// globally reachable anycast exceptions in the protocol assignment block.
+        private static func isPublic(_ address: IPv4Address) -> Bool {
+            let b = address.rawValue
+            switch (b[0], b[1], b[2], b[3]) {
+            case (192, 0, 0, 9), (192, 0, 0, 10): return true
+            case (0, _, _, _), (10, _, _, _), (100, 64...127, _, _), (127, _, _, _),
+                 (169, 254, _, _), (172, 16...31, _, _), (192, 168, _, _),
+                 (192, 0, 0, _), (192, 88, 99, _), (198, 18...19, _, _),
+                 (192, 0, 2, _), (198, 51, 100, _), (203, 0, 113, _),
+                 (224...255, _, _, _):
+                return false
+            default: return true
+            }
         }
     }
 

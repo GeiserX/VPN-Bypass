@@ -167,6 +167,26 @@ final class ProxyCoexistenceTests: XCTestCase {
                                                          candidates: ["test.proxy"]), ["test.proxy"])
     }
 
+    func testProviderAloneNeverGrantsConsent() {
+        let proxy = CoexistingExtension(kind: .appProxy, name: "Product", provider: "provider", enabled: true, running: true)
+        let report = ProxyCoexistenceReport(extensions: [proxy])
+        XCTAssertEqual(ProxyCoexistence.verdict(report, accepted: ["provider"]), .blocked)
+    }
+
+    func testApprovalRequiresBothConfigurationAndProvider() throws {
+        func report(_ id: String, _ provider: String) throws -> ProxyCoexistenceReport {
+            let config = appProxy("Product", app: "app", provider: provider, team: "TEAM")
+            let records = try XCTUnwrap(ProxyCoexistence.configurations(from: coexistenceArchive([(id, config)])))
+            return ProxyCoexistence.report(records, runningProviders: [provider])
+        }
+        let id = UUID().uuidString
+        let approved = try report(id, "provider").activeProxies.compactMap(\.acceptanceKey)
+        XCTAssertEqual(approved.count, 1)
+        XCTAssertEqual(try ProxyCoexistence.verdict(report(id, "provider"), accepted: approved), .allowed)
+        XCTAssertEqual(try ProxyCoexistence.verdict(report(UUID().uuidString, "provider"), accepted: approved), .blocked)
+        XCTAssertEqual(try ProxyCoexistence.verdict(report(id, "replacement"), accepted: approved), .blocked)
+    }
+
     func testUnknownEnabledProtocolsNeedSeparateApprovals() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
@@ -178,9 +198,14 @@ final class ProxyCoexistenceTests: XCTestCase {
             return XCTFail("Expected an incomplete archive with two enabled unknown entries")
         }
         XCTAssertEqual(report.activeProxies.count, 2)
-        XCTAssertEqual(Set(report.activeProxies.map(\.acceptanceKey)).count, 2)
+        XCTAssertEqual(Set(report.activeProxies.compactMap(\.acceptanceKey)).count, 2)
         XCTAssertEqual(ProxyCoexistence.verdict(report, accepted: []), .blocked)
-        XCTAssertEqual(ProxyCoexistence.verdict(report, accepted: report.activeProxies.map(\.acceptanceKey)), .allowed)
+        let approved = report.activeProxies.compactMap(\.acceptanceKey)
+        XCTAssertEqual(ProxyCoexistence.verdict(report, accepted: approved), .allowed)
+        let replacement = appProxy("Other", app: "test", provider: "changed", team: "A")
+        try coexistenceArchive([(entries[0].0, replacement)], protocolClass: "FutureProtocol").write(to: file)
+        let changed = try XCTUnwrap(ProxyCoexistence.readResult(path: file.path).report)
+        XCTAssertEqual(ProxyCoexistence.verdict(changed, accepted: approved), .blocked)
     }
 
     func testUndecodableEntriesExcludeOurApplicationAndProvider() throws {
@@ -191,7 +216,7 @@ final class ProxyCoexistenceTests: XCTestCase {
         for data in [coexistenceArchive(entries, configClass: "FutureConfiguration"),
                      coexistenceArchive(entries, protocolClass: "FutureProtocol")] {
             let read = try XCTUnwrap(ProxyCoexistence.configurationRead(from: data))
-            XCTAssertEqual(read.unknownEntries, [entries[2].0])
+            XCTAssertEqual(read.unknownEntries.map { $0.id }, [entries[2].0])
         }
     }
 
@@ -200,7 +225,7 @@ final class ProxyCoexistenceTests: XCTestCase {
             (UUID().uuidString, appProxy("Product", app: "app", provider: $0.1, team: "T", tunnelType: $0.0))
         }
         let unknown = coexistenceArchive(entries, protocolClass: "FutureProtocol")
-        XCTAssertEqual(try XCTUnwrap(ProxyCoexistence.configurationRead(from: unknown)).unknownEntries, [entries[4].0])
+        XCTAssertEqual(try XCTUnwrap(ProxyCoexistence.configurationRead(from: unknown)).unknownEntries.map { $0.id }, [entries[4].0])
         for proto in ["NEVPNProtocolIKEv2", "NEVPNProtocolIPSec", "NETunnelProviderProtocol"] {
             let data = coexistenceArchive(Array(entries.prefix(3)), protocolClass: proto)
             let read = try XCTUnwrap(ProxyCoexistence.configurationRead(from: data))
@@ -215,7 +240,7 @@ final class ProxyCoexistenceTests: XCTestCase {
         }
         let data = coexistenceArchive(entries, configClass: "FutureConfiguration")
         let read = try XCTUnwrap(ProxyCoexistence.configurationRead(from: data))
-        XCTAssertEqual(read.unknownEntries, [entries[0].0])
+        XCTAssertEqual(read.unknownEntries.map { $0.id }, [entries[0].0])
     }
 
     func testKnownTeamWithAnotherProviderStillBlocks() {
@@ -232,9 +257,11 @@ final class ProxyCoexistenceTests: XCTestCase {
         let report = ProxyCoexistence.report(configurations, runningProviders: [proxifierProvider])
         XCTAssertEqual(report.extensions, [
             CoexistingExtension(kind: .appProxy, name: "Proxifier", application: "com.initex.proxifier.v3.macos",
-                                provider: proxifierProvider, team: "NXELXU5YLW", enabled: true, running: true),
+                                provider: proxifierProvider, team: "NXELXU5YLW", enabled: true, running: true,
+                                configurationID: "11111111-0000-0000-0000-000000000001"),
             CoexistingExtension(kind: .appProxy, name: "Made-up Split VPN", application: "test.madeup.split",
-                                provider: "test.madeup.split.extension", team: "SPLIT00001", enabled: true, running: false),
+                                provider: "test.madeup.split.extension", team: "SPLIT00001", enabled: true, running: false,
+                                configurationID: "11111111-0000-0000-0000-000000000003"),
             CoexistingExtension(kind: .dnsProxy, name: "Made-up DNS", application: "test.madeup.dns",
                                 provider: "test.madeup.dns.extension", team: "DNSDNS0001", enabled: true, running: false),
             CoexistingExtension(kind: .contentFilter, name: "Unknown network app", application: "test.madeup.filter",
@@ -287,16 +314,16 @@ final class ProxyCoexistenceTests: XCTestCase {
                        .clear, "a VPN client's own app proxy never holds it")
         XCTAssertTrue(globalProtect.diagnosticLine.contains("VPN client"), globalProtect.diagnosticLine)
         let proxifier = CoexistingExtension(kind: .appProxy, name: "Proxifier", provider: proxifierProvider,
-                                            team: "NXELXU5YLW", enabled: true, running: true)
+                                            team: "NXELXU5YLW", enabled: true, running: true, configurationID: UUID().uuidString)
         XCTAssertEqual(ProxyCoexistence.verdict(ProxyCoexistenceReport(extensions: [globalProtect, proxifier]), accepted: []),
                        .blocked, "Proxifier's team is protected from claims but is a transparent proxy, not a VPN client")
         let report = ProxyCoexistenceReport(extensions: [filter, proxifier])
         XCTAssertEqual(ProxyCoexistence.verdict(report, accepted: []), .blocked)
-        XCTAssertEqual(ProxyCoexistence.verdict(report, accepted: [proxifierProvider]), .allowed)
+        XCTAssertEqual(ProxyCoexistence.verdict(report, accepted: [proxifier].compactMap(\.acceptanceKey)), .allowed)
         let adguard = CoexistingExtension(kind: .appProxy, name: "AdGuard", provider: "test.adguard",
                                           enabled: true, running: true)
         XCTAssertEqual(ProxyCoexistence.verdict(ProxyCoexistenceReport(extensions: [proxifier, adguard]),
-                                                accepted: [proxifierProvider]),
+                                                accepted: [proxifier].compactMap(\.acceptanceKey)),
                        .blocked, "allowing one proxy does not allow another that appears later")
         XCTAssertEqual(ProxyCoexistenceReport(extensions: [proxifier, adguard]).activeNames, "AdGuard, Proxifier")
     }
@@ -335,9 +362,9 @@ final class CoexistenceGuardTests: XCTestCase {
     private let directID = UUID()
 
     private let proxifier = CoexistingExtension(kind: .appProxy, name: "Proxifier", application: "com.initex.proxifier.v3.macos",
-                                                provider: proxifierProvider, team: "NXELXU5YLW", enabled: true, running: true)
+                                                provider: proxifierProvider, team: "NXELXU5YLW", enabled: true, running: true, configurationID: UUID().uuidString)
     private let adguard = CoexistingExtension(kind: .appProxy, name: "AdGuard", provider: "test.adguard.extension",
-                                              team: "ADGUARD001", enabled: true, running: true)
+                                              team: "ADGUARD001", enabled: true, running: true, configurationID: UUID().uuidString)
 
     override func setUp() async throws {
         system = FakeFlowEngineSystem()
@@ -387,7 +414,7 @@ final class CoexistenceGuardTests: XCTestCase {
         await until("held") { engine.state == .blocked(.otherTransparentProxy) }
         engine.turnOnAnyway()
         await until("active beside Proxifier") { engine.state == .active }
-        XCTAssertEqual(allowed, [proxifierProvider])
+        XCTAssertEqual(allowed, [proxifier].compactMap(\.acceptanceKey))
         XCTAssertEqual(engine.coexistenceVerdict, .allowed)
         XCTAssertEqual(engine.status().coexistence, "allowed")
         XCTAssertEqual(system.sent.last?.declinedTeams, [],
@@ -410,10 +437,53 @@ final class CoexistenceGuardTests: XCTestCase {
         XCTAssertEqual(allowed, [], "nothing was allowed")
     }
 
+    func testWithdrawalStopsBeforeUnreadableScanAndWaitsForClearance() async {
+        engine.turnOnAnyway()
+        await until("active") { engine.state == .active }
+        var scans = 0
+        engine.readCoexistence = { [unowned self] in
+            scans += 1
+            XCTAssertEqual(self.system.configuration, false, "disable before looking again")
+            return .unreadable
+        }
+        engine.withdrawAllowance()
+        XCTAssertEqual(system.stops, 1)
+        await until("guard decision") { scans > 0 && engine.state != .starting }
+        XCTAssertEqual(engine.state, .blocked(.otherTransparentProxy))
+        XCTAssertEqual(engine.status().coexistence, "unreadable")
+        XCTAssertFalse(engine.status().textLines.joined().contains("routing continued"))
+        XCTAssertEqual(system.session, .disconnected)
+        XCTAssertEqual(system.activationRequests, 1)
+        engine.readCoexistence = { [proxifier] in .complete(.init(extensions: [proxifier])) }
+        engine.inputsChanged()
+        await until("proxy still present") { engine.coexistenceVerdict == .blocked }
+        engine.readCoexistence = { .unreadable }
+        engine.inputsChanged()
+        await until("unreadable again") { engine.coexistenceReadFailed }
+        XCTAssertEqual(engine.state, .blocked(.otherTransparentProxy))
+        engine.readCoexistence = { .complete(.init(extensions: [])) }
+        engine.inputsChanged()
+        await until("clear") { engine.state == .active }
+        XCTAssertEqual(system.starts, 2)
+    }
+
+    func testWithdrawalAllowsExplicitReapprovalAfterUnreadableScan() async {
+        engine.turnOnAnyway()
+        await until("active") { engine.state == .active }
+        let displayed = engine.coexistence
+        engine.readCoexistence = { .unreadable }
+        engine.withdrawAllowance()
+        await until("scan failed") { engine.coexistenceReadFailed }
+        XCTAssertEqual(engine.coexistence, displayed)
+        engine.turnOnAnyway(displayed: displayed)
+        await until("approved again") { engine.state == .active }
+        XCTAssertEqual(system.starts, 2)
+    }
+
     func testStopAllowingAndTurningOffTakeTheChoiceBack() async {
         engine.turnOnAnyway()
         await until("active") { engine.state == .active }
-        XCTAssertEqual(allowed, [proxifierProvider], "engine.on anyway=yes allows what the first look finds")
+        XCTAssertEqual(allowed, [proxifier].compactMap(\.acceptanceKey), "engine.on anyway=yes allows what the first look finds")
         engine.withdrawAllowance()
         await until("held again") { engine.state == .blocked(.otherTransparentProxy) }
         XCTAssertNotEqual(system.session, .connected, "Stop Allowing stops the running session")
@@ -445,7 +515,7 @@ final class CoexistenceGuardTests: XCTestCase {
         engine.turnOnAnyway()
         held?.resume()
         await until("active beside Proxifier") { engine.state == .active }
-        XCTAssertEqual(allowed, [proxifierProvider])
+        XCTAssertEqual(allowed, [proxifier].compactMap(\.acceptanceKey))
     }
 
     func testWithNothingElseRunningTheGuardChangesNothing() async {
@@ -505,7 +575,7 @@ final class CoexistenceGuardTests: XCTestCase {
         found = .init(extensions: [adguard])
         engine.turnOnAnyway()
         await until("new proxy") { engine.coexistence?.activeNames == "AdGuard" }
-        XCTAssertFalse(allowed.contains("test.adguard.extension"))
+        XCTAssertEqual(allowed, [proxifier].compactMap(\.acceptanceKey))
         XCTAssertEqual(engine.state, .blocked(.otherTransparentProxy))
         XCTAssertEqual(system.starts, 0)
     }
@@ -556,6 +626,73 @@ final class CoexistenceGuardTests: XCTestCase {
         engine.turnOnAnyway()
         await until("declined") { engine.state == .failed(.configurationDeclined) }
         XCTAssertTrue(allowed.isEmpty)
+    }
+
+    func testDeclinedWithdrawalWaitsForGuardCycleBeforeRetrying() async {
+        engine.turnOnAnyway()
+        await until("active") { engine.state == .active }
+        var waiting = false
+        engine.heartbeatWait = { _ in
+            waiting = true
+            try? await Task.sleep(nanoseconds: 30_000_000_000)
+        }
+        system.saveAnswer = .declined
+        engine.readCoexistence = { .unreadable }
+        engine.withdrawAllowance()
+        await until("retry scheduled") { waiting }
+        XCTAssertEqual(system.saves.filter { !$0 }.count, 1)
+        XCTAssertEqual(engine.status().shutdownUnconfirmed, true)
+        engine.setEnabled(false)
+    }
+
+    func testDeclineRemainsUnconfirmedEvenAfterSessionDisconnects() async {
+        system.configuration = true
+        system.sessionOnLoad = .connected
+        system.saveAnswer = .declined
+        engine.setEnabled(true)
+        await until("held") { engine.state == .blocked(.otherTransparentProxy) }
+        XCTAssertEqual(system.session, .disconnected)
+        let line = PerAppRouting.stateLine(engine.state, coexistence: engine.coexistence,
+                                           shutdownUnconfirmed: engine.shutdownUnconfirmed)
+        XCTAssertFalse(line.contains("has not started"), line)
+        XCTAssertTrue(line.contains("macOS") && line.contains("Proxifier"), line)
+        XCTAssertEqual(engine.status().shutdownUnconfirmed, true)
+        XCTAssertTrue(engine.status().textLines.joined().contains("shutdown unconfirmed"))
+    }
+
+    func testDeclinedGuardDisableWarnsAndRetriesUntilStopped() async {
+        var messages = [String]()
+        engine.log = { _, message in messages.append(message) }
+        var tick: CheckedContinuation<Void, Never>?
+        engine.heartbeatWait = { _ in await withCheckedContinuation { tick = $0 } }
+        system.configuration = true
+        system.sessionOnLoad = .connected
+        system.ignoreStop = true
+        system.saveAnswer = .declined
+        engine.setEnabled(true)
+        await until("guard retry scheduled") { tick != nil }
+        XCTAssertEqual(system.configuration, true)
+        XCTAssertEqual(engine.status().shutdownUnconfirmed, true)
+        XCTAssertTrue(engine.status().textLines.joined().contains("shutdown unconfirmed"))
+        XCTAssertFalse(engine.status().textLines.joined().contains("not started"))
+        for answer in [FlowEngineSaveResult.declined, .saved] {
+            let previous = tick
+            tick = nil
+            let saves = system.saves.count
+            system.saveAnswer = answer
+            system.ignoreStop = answer == .declined
+            previous?.resume()
+            await until("next guard retry") { tick != nil }
+            XCTAssertGreaterThan(system.saves.count, saves)
+        }
+        XCTAssertEqual(messages.filter { $0.contains("could not be turned off") }.count, 1)
+        XCTAssertEqual(system.configuration, false)
+        XCTAssertEqual(system.session, .disconnected)
+        XCTAssertNil(engine.status().shutdownUnconfirmed)
+        XCTAssertFalse(engine.status().textLines.joined().contains("shutdown unconfirmed"))
+        XCTAssertEqual(system.activationRequests, 0)
+        engine.setEnabled(false)
+        tick?.resume()
     }
 
     func testBlockedRetriesLogReadAndDisableErrorsOnlyOnChange() async {
@@ -617,7 +754,7 @@ final class CoexistenceGuardTests: XCTestCase {
         let net = engine.safetyNet
         engine.turnOnAnyway() // engine.on anyway=yes, with the latest heartbeat report
         XCTAssertEqual(engine.status().coexistence, "allowed")
-        XCTAssertEqual(allowed, ["test.adguard.extension"])
+        XCTAssertEqual(allowed, [adguard].compactMap(\.acceptanceKey))
         XCTAssertEqual(engine.safetyNet, net)
         XCTAssertEqual(system.starts, 1)
         XCTAssertEqual(system.stops, 0)

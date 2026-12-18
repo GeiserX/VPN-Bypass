@@ -469,12 +469,16 @@ stall after a crash.
     running processes. If another app's transparent or app proxy is enabled and its provider runs, the
     engine does not start (or stops) and shows `blocked` with the reason `otherTransparentProxy` and the
     proxy's name. "Turn On Anyway" (or `vpnb engine.on anyway=yes`) remembers the proxies found at that
-    moment in memory until VPN Bypass quits. A new proxy or a relaunch requires new approval.
+    moment by configuration UUID and provider ID in memory until VPN Bypass quits.
+    A replacement configuration or a relaunch requires new approval.
     Decoding ignores legacy `allowedProxies` entries. The next save omits them. "Stop Allowing"
     and all manual and automatic switch-offs clear approval without relying on a config write.
     The guard uses an exact allowlist of verified VPN-client providers and teams, such
     as GlobalProtect's split tunnel. Every other enabled and running TunnelType 2 provider counts as
-    another transparent proxy. An unreadable store is logged and shown in status without blocking.
+    another transparent proxy. An unreadable store is logged and shown in status. Normally the
+    engine can start. After "Stop Allowing" it requests a stop and disable before scanning and waits
+    for a clear scan or fresh approval. A refused disable or a session still up while blocked sets
+    `shutdownUnconfirmed` in status. The guard retries on the next cycle.
     An undecodable entry blocks only if the fallback reader finds an enabled type 2 section
     with a provider identifier and excludes our application and provider.
     The store is re-read on every heartbeat for current status, without automatically stopping a

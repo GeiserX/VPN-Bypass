@@ -112,8 +112,10 @@ VPN Bypass protects you from it in three ways:
 - **It waits instead of starting.** Before it starts, and every 30 seconds while it waits, the app
   reads the Mac's network extension settings and the running processes. If another app's transparent
   proxy is enabled and runs, per-app routing does not start. Settings > General shows "Another app's transparent proxy is active (Proxifier)", and `vpnb engine.status` shows the
-  state `blocked` with the reason `otherTransparentProxy`. On relaunch it stops and disables an
-  existing session if the guard blocks it. GlobalProtect's known split-tunnel provider is exempt.
+  state `blocked` with the reason `otherTransparentProxy`. On relaunch the guard asks macOS to stop
+  an existing session and disable its configuration. If macOS refuses or the session is still up,
+  status shows `shutdownUnconfirmed` and the guard retries every 30 seconds.
+  GlobalProtect's known split-tunnel provider is exempt.
   If the app cannot read the store, routing can start and status shows `unreadable`. An unreadable
   entry needs approval only when it identifies an enabled type 2 proxy with another provider.
   Built-in VPNs without a tunnel type do not block startup.
@@ -124,7 +126,9 @@ VPN Bypass protects you from it in three ways:
   the latest scan, even while routing is running, or the first scan if none is available yet.
   Approval lasts until you quit VPN Bypass. The app keeps it in memory and asks again
   if the same proxy is running when you reopen it. A different proxy needs its own approval.
-  **Stop Allowing** withdraws approval immediately.
+  Replacing a configuration requires fresh approval even if the provider stays the same.
+  **Stop Allowing** immediately requests a stop and disables the configuration. Routing waits
+  for a scan that finds no active proxy or for your approval, even if the store becomes unreadable.
   Turning the switch off also withdraws it, even when the app does so after repeated crashes.
 - **It turns itself off when connections stall.** While per-app routing runs, the app opens one TCP
   connection at a time to the configured safety-net targets. The defaults are `1.1.1.1:443` and

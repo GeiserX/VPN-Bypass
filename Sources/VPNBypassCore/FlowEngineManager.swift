@@ -111,7 +111,7 @@ final class FlowEngineManager: ObservableObject {
     private var probeTask: Task<Void, Never>?
     private var coexistenceRetryTask: Task<Void, Never>?
 
-    /// What the guard found at its last look; nil before it looked or when it could not read.
+    /// The latest report. During withdrawal an unreadable scan keeps the selection for reapproval.
     @Published private(set) var coexistence: ProxyCoexistenceReport?
     @Published private(set) var coexistenceReadFailed = false
     /// Only a CLI request made before the first report may approve that pending scan.
@@ -119,7 +119,9 @@ final class FlowEngineManager: ObservableObject {
     /// The names the guard last logged as blocking, so its 30 s looks do not log every time.
     private var blockedNamesLogged: String?
     private var readErrorLogged: Int?
-    private var disableErrorLogged: Int?
+    @Published private var disableErrorLogged: FlowEngineSaveResult?
+    /// An unreadable store cannot undo an explicit Stop Allowing.
+    private var awaitingClearScan = false
 
     /// The user wants it running and this manager is acting on that.
     private(set) var wantsOn = false
@@ -259,8 +261,11 @@ final class FlowEngineManager: ObservableObject {
     }
 
     private func approve(_ report: ProxyCoexistenceReport) {
-        guard !report.activeProxies.isEmpty else { return }
-        allowedProxies = Array(Set(report.activeProxies.map(\.acceptanceKey))).sorted()
+        let active = report.activeProxies
+        let keys = active.compactMap(\.acceptanceKey)
+        guard !keys.isEmpty, keys.count == active.count else { return }
+        awaitingClearScan = false
+        allowedProxies = Array(Set(keys)).sorted()
         safetyNet.approvalGranted()
         log(.warning, "Per-app routing: Turn On Anyway approved \(report.activeNames)")
     }
@@ -269,7 +274,9 @@ final class FlowEngineManager: ObservableObject {
     /// proxy runs per-app routing stops again and waits.
     func withdrawAllowance() {
         clearApproval()
-        if wantsOn { turnOn() }
+        guard wantsOn else { return }
+        awaitingClearScan = true
+        turnOn(withdrawing: true)
     }
 
     /// The guard's verdict on what it last found.
@@ -356,7 +363,7 @@ final class FlowEngineManager: ObservableObject {
         return networkAvailable == true ? .onNextChange : .waitingForNetwork
     }
 
-    private func turnOn() {
+    private func turnOn(withdrawing: Bool = false) {
         // A real turn-on (the switch, an import, a profile): the safety net starts over, so one
         // that tripped is not left latched while the session runs again.
         coexistenceRetryTask?.cancel()
@@ -368,6 +375,11 @@ final class FlowEngineManager: ObservableObject {
         networkUpsAtStart = networkUps
         let a = attempt
         beginActivity()
+        if withdrawing {
+            // Stop synchronously and queue the disable before the next preference read.
+            state = .blocked(.otherTransparentProxy)
+            standDownForGuard(a)
+        }
         // A look of the guard again keeps its line until it decides, so it does not flicker.
         if state != .blocked(.otherTransparentProxy) { state = .starting }
         removal = nil
@@ -402,7 +414,7 @@ final class FlowEngineManager: ObservableObject {
                     }
                 }
             }
-            guard await self.coexistenceAllows(a, needsDisable: needsDisable) else { return }
+            guard await self.coexistenceAllows(a, needsDisable: needsDisable, stopRequested: withdrawing) else { return }
             await self.baselineProbe(a)
             guard self.attempt == a else { return }
             self.fileActivation(a)
@@ -423,8 +435,8 @@ final class FlowEngineManager: ObservableObject {
 
     /// The guard (`ProxyCoexistence`): false when another app's transparent proxy runs and Turn
     /// On Anyway was not chosen for it. Then nothing starts, a session already up is stopped, and
-    /// it looks again in 30 s. True without a guard, or when nothing could be read.
-    private func coexistenceAllows(_ a: Int, needsDisable: Bool = true) async -> Bool {
+    /// it looks again in 30 s. Only an explicit withdrawal requires a readable scan.
+    private func coexistenceAllows(_ a: Int, needsDisable: Bool = true, stopRequested: Bool = false) async -> Bool {
         guard readCoexistence != nil else { return true }
         await refreshCoexistence(a)
         guard attempt == a else { return false }
@@ -432,35 +444,41 @@ final class FlowEngineManager: ObservableObject {
             approveFirstScan = false
             if let coexistence { approve(coexistence) }
         }
-        guard let report = coexistence, ProxyCoexistence.verdict(report, accepted: allowedProxies) == .blocked else {
+        let blocked = ProxyCoexistence.verdict(coexistence, accepted: allowedProxies) == .blocked
+        guard blocked || (awaitingClearScan && coexistenceReadFailed) else {
+            awaitingClearScan = false
             blockedNamesLogged = nil
             disableErrorLogged = nil
             if state == .blocked(.otherTransparentProxy) { state = .starting }
             return true
         }
         safetyNet.reset()
-        if needsDisable || established || system.session == .connected || system.session == .connecting {
-            established = false
-            confirmed = nil
-            reply = nil
-            heartbeatTask?.cancel()
-            heartbeatTask = nil
-            probeTask?.cancel()
-            probeTask = nil
-            stoppingOnPurpose = true
-            system.stopSession()
-            disableConfiguration(blockedAttempt: a)
-            await syncEgressRoute(claims: false, interface: nil)
+        if !stopRequested, needsDisable || established || system.session == .connected || system.session == .connecting {
+            standDownForGuard(a)
             await pendingTeardown?.value
             guard attempt == a else { return false }
         }
-        if blockedNamesLogged != report.activeNames {
+        if let report = coexistence, !coexistenceReadFailed, blockedNamesLogged != report.activeNames {
             blockedNamesLogged = report.activeNames
-            log(.warning, "Per-app routing: not started, because another app's transparent proxy is active (\(report.activeNames)); two on one Mac can stall every connection. Turn On Anyway starts it")
+            log(.warning, "Per-app routing: start blocked, because another app's transparent proxy is active (\(report.activeNames)); two on one Mac can stall every connection. Turn On Anyway starts it")
         }
         state = .blocked(.otherTransparentProxy)
         scheduleCoexistenceRetry(a)
         return false
+    }
+
+    private func standDownForGuard(_ a: Int) {
+        established = false
+        confirmed = nil
+        reply = nil
+        heartbeatTask?.cancel()
+        heartbeatTask = nil
+        probeTask?.cancel()
+        probeTask = nil
+        stoppingOnPurpose = true
+        system.stopSession()
+        disableConfiguration(blockedAttempt: a)
+        Task { await syncEgressRoute(claims: false, interface: nil) }
     }
 
     private func scheduleCoexistenceRetry(_ a: Int) {
@@ -577,20 +595,29 @@ final class FlowEngineManager: ObservableObject {
         pendingTeardown = Task { [weak self, system] in
             await previous?.value
             for try_ in 1...Self.disableTries {
-                guard case .failed(let code) = await system.saveConfiguration(enabled: false) else {
-                    self?.disableErrorLogged = nil
-                    return
-                }
+                let result = await system.saveConfiguration(enabled: false)
                 guard let self, !self.wantsOn || self.attempt == blockedAttempt else { return }
-                if try_ == Self.disableTries {
-                    if blockedAttempt != nil {
-                        guard self.disableErrorLogged != code else { return }
-                        self.disableErrorLogged = code
-                    }
-                    self.log(.warning, "Per-app routing: its configuration could not be turned off (code \(code)); Remove Extension takes it")
+                let reason: String
+                switch result {
+                case .saved:
+                    self.disableErrorLogged = nil
                     return
+                case .declined:
+                    // Retry a refusal on the next guard cycle, without rapid repeated prompts.
+                    reason = "declined"
+                case .failed(let code):
+                    if try_ < Self.disableTries {
+                        await self.sleep(2)
+                        continue
+                    }
+                    reason = "code \(code)"
                 }
-                await self.sleep(2)
+                if blockedAttempt != nil {
+                    guard self.disableErrorLogged != result else { return }
+                    self.disableErrorLogged = result
+                }
+                self.log(.warning, "Per-app routing: its configuration could not be turned off (\(reason)); Remove Extension takes it")
+                return
             }
         }
     }
@@ -1125,6 +1152,12 @@ final class FlowEngineManager: ObservableObject {
         return FlowEngineRuleCounters(ruleId: id, claimed: reply.claimedByRule[id] ?? 0, bound: reply.boundByRule[id] ?? 0)
     }
 
+    /// A denied start alone says nothing about an inherited session or its preferences.
+    var shutdownUnconfirmed: Bool {
+        state == .blocked(.otherTransparentProxy) &&
+            (disableErrorLogged != nil || (system.session != .none && system.session != .disconnected))
+    }
+
     /// The `status` and `engine.status` field.
     func status() -> FlowEngineStatus {
         let safety: String?
@@ -1143,6 +1176,7 @@ final class FlowEngineManager: ObservableObject {
         return FlowEngineStatus(enabled: isEnabled(), state: state, reply: reply, appVersion: appVersion, removal: removal,
                          retry: startRetry, safetyNet: safety,
                          safetyNetTargetWarning: wantsOn ? activeTargets.warning : nil,
+                         shutdownUnconfirmed: shutdownUnconfirmed,
                          // The guard's last look, so only while per-app routing is on: once off,
                          // that look and its allowance say nothing about now.
                          coexistence: wantsOn ? coexistenceVerdict : .clear,
@@ -1158,7 +1192,8 @@ final class FlowEngineManager: ObservableObject {
         if result.isUnreadable && !coexistenceReadFailed {
             log(.warning, "Per-app routing: couldn't check other proxies. The Network Extension store could not be read.")
         }
-        coexistence = result.report
+        // Keep the last known selection available for explicit reapproval during withdrawal.
+        if !awaitingClearScan || !result.isUnreadable { coexistence = result.report }
         coexistenceReadFailed = result.isUnreadable
     }
 

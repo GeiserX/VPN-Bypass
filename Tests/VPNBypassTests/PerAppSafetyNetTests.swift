@@ -429,7 +429,7 @@ final class SafetyNetManagerTests: XCTestCase {
     /// turn-on asks again instead of stalling the Mac once more.
     func testATripWithdrawsTurnOnAnyway() async {
         let proxy = CoexistingExtension(kind: .appProxy, name: "Proxifier", provider: "com.initex.proxifier.v3.macos.ProxifierExtension",
-                                        team: "NXELXU5YLW", enabled: true, running: true)
+                                        team: "NXELXU5YLW", enabled: true, running: true, configurationID: UUID().uuidString)
         engine.readCoexistence = { .complete(ProxyCoexistenceReport(extensions: [proxy])) }
         works = { sessionUp, _ in !sessionUp }
         engine.turnOnAnyway()
@@ -482,6 +482,20 @@ final class SafetyNetManagerTests: XCTestCase {
         let status = engine.status().textLines.joined()
         XCTAssertTrue(status.contains("1 invalid") && status.contains("1 extra"), status)
         XCTAssertEqual(engine.status().safetyNet, "watching")
+    }
+
+    func testNonPublicProbeTargetsCountAsInvalidWithoutUsingSlots() async {
+        let invalid = ["0.1.2.3", "10.0.0.1", "100.64.0.1", "100.127.255.255", "127.0.0.1",
+                       "169.254.0.1", "172.16.0.1", "172.31.255.255", "192.0.0.8", "192.0.0.170",
+                       "192.0.2.1", "192.88.99.2", "192.168.1.1", "198.18.0.1", "198.19.255.255",
+                       "198.51.100.1", "203.0.113.1", "224.0.0.1", "240.0.0.1", "255.255.255.255"]
+        let valid = ["1.1.1.1", "192.0.0.9", "192.0.0.10"]
+        engine.configuredTargets = { (invalid + valid).map { $0 + ":443" } }
+        engine.setEnabled(true)
+        await until("active") { engine.state == .active }
+        XCTAssertEqual(engine.activeTargets.targets.map(\.host), valid)
+        let status = engine.status().textLines.joined()
+        XCTAssertTrue(status.contains("\(invalid.count) invalid and 0 extra"), status)
     }
 
     func testInvalidTargetsDifferFromOptOut() async {
@@ -553,7 +567,8 @@ final class SafetyNetManagerTests: XCTestCase {
     }
 
     private func approveProxy() {
-        let proxy = CoexistingExtension(kind: .appProxy, name: "Proxy", provider: "test.proxy", enabled: true, running: true)
+        let proxy = CoexistingExtension(kind: .appProxy, name: "Proxy", provider: "test.proxy", enabled: true, running: true,
+                                        configurationID: UUID().uuidString)
         engine.readCoexistence = { .complete(.init(extensions: [proxy])) }
         engine.turnOnAnyway()
     }

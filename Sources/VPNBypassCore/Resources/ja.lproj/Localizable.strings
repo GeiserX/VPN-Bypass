@@ -1305,6 +1305,7 @@
 "Block the names of a hosts-format list" = "hosts 形式リストの名前をブロック";
 "It also unblocks the names your lists block, until routes are applied again." = "ルートが再適用されるまで、リストでブロックしている名前のブロックも解除されます。";
 "Another app's transparent proxy is active. macOS can stall every connection when two run together, so per-app routing has not started." = "別のアプリの透過プロキシが有効です。2 つが同時に動作すると macOS がすべての接続を止めることがあるため、アプリ別ルーティングは開始していません。";
+"Another proxy is active (%@). macOS hasn't confirmed that per-app routing stopped. Retrying." = "別のプロキシが有効です（%@）。アプリごとのルーティングの停止を macOS がまだ確認していません。再試行しています。";
 "Another app's transparent proxy is active (%@). macOS can stall every connection when two run together, so per-app routing has not started." = "別のアプリの透過プロキシが有効です（%@）。2 つが同時に動作すると macOS がすべての接続を止めることがあるため、アプリ別ルーティングは開始していません。";
 "Running beside %@ because you chose Turn On Anyway." = "「それでもオンにする」を選んだため、%@ と並行して動作しています。";
 "Turn On Anyway" = "それでもオンにする";

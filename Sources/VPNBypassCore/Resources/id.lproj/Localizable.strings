@@ -1305,6 +1305,7 @@
 "Block the names of a hosts-format list" = "Blokir nama dari daftar berformat hosts";
 "It also unblocks the names your lists block, until routes are applied again." = "Ini juga membuka blokir nama yang diblokir daftar Anda hingga rute diterapkan lagi.";
 "Another app's transparent proxy is active. macOS can stall every connection when two run together, so per-app routing has not started." = "Proxy transparan milik aplikasi lain sedang aktif. macOS dapat menghentikan setiap koneksi saat dua berjalan bersamaan, jadi perutean per aplikasi belum dimulai.";
+"Another proxy is active (%@). macOS hasn't confirmed that per-app routing stopped. Retrying." = "Proksi lain aktif (%@). macOS belum mengonfirmasi bahwa perutean per aplikasi telah berhenti. Mencoba lagi.";
 "Another app's transparent proxy is active (%@). macOS can stall every connection when two run together, so per-app routing has not started." = "Proxy transparan milik aplikasi lain sedang aktif (%@). macOS dapat menghentikan setiap koneksi saat dua berjalan bersamaan, jadi perutean per aplikasi belum dimulai.";
 "Running beside %@ because you chose Turn On Anyway." = "Berjalan bersama %@ karena Anda memilih Tetap Aktifkan.";
 "Turn On Anyway" = "Tetap Aktifkan";

@@ -258,16 +258,20 @@ public struct FlowEngineStatus: Codable, Equatable, Sendable {
     public var safetyNet: String? = nil
     /// Counts of ignored targets, never their values.
     public var safetyNetTargetWarning: String? = nil
+    /// The guard denied a start but the existing configuration or session may still be active.
+    public var shutdownUnconfirmed: Bool? = nil
     /// blocked or allowed at start, unapproved if a new proxy appears, unreadable if
     /// the store could not be checked. Omitted for a clear result or when switched off.
     public var coexistence: String? = nil
 
     public init(enabled: Bool, state: FlowEngineState, reply: FlowEngineReplySummary? = nil, appVersion: String? = nil,
                 removal: FlowEngineRemoval? = nil, retry: FlowEngineStartRetry? = nil, safetyNet: String? = nil,
-                safetyNetTargetWarning: String? = nil, coexistence: CoexistenceGuard = .clear, otherProxies: [String] = []) {
+                safetyNetTargetWarning: String? = nil, shutdownUnconfirmed: Bool = false,
+                coexistence: CoexistenceGuard = .clear, otherProxies: [String] = []) {
         self.enabled = enabled
         self.safetyNet = safetyNet
         self.safetyNetTargetWarning = safetyNetTargetWarning
+        self.shutdownUnconfirmed = shutdownUnconfirmed ? true : nil
         self.removal = removal?.rawValue
         self.retry = retry?.rawValue
         if coexistence != .clear {
@@ -307,15 +311,19 @@ public struct FlowEngineStatus: Codable, Equatable, Sendable {
         case nil: break
         }
         var out = [line]
+        if shutdownUnconfirmed == true {
+            out.append("  shutdown unconfirmed. The existing configuration or session may still be active. Retrying.")
+        }
         if let coexistence {
             let names = (otherProxies ?? []).joined(separator: ", ")
             switch coexistence {
             case CoexistenceGuard.blocked.rawValue:
-                out.append("  another app's transparent proxy runs (\(names)): not started, since two can stall every connection. vpnb engine.on anyway=yes approves them until VPN Bypass quits or routing turns off")
+                out.append("  another app's transparent proxy runs (\(names)): start blocked, since two can stall every connection. vpnb engine.on anyway=yes approves them until VPN Bypass quits or routing turns off")
             case CoexistenceGuard.unapproved.rawValue:
                 out.append("  another proxy is running without approval (\(names)). The next start will wait for approval.")
             case CoexistenceGuard.unreadable.rawValue:
-                out.append("  couldn't check other proxies; routing continued")
+                out.append(state == "blocked" ? "  couldn't check other proxies. Waiting for a clear scan or approval."
+                           : "  couldn't check other proxies; routing continued")
             default:
                 out.append("  started beside another app's transparent proxy (\(names)), allowed with turn on anyway")
             }

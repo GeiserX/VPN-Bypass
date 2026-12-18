@@ -62,8 +62,12 @@ enum PerAppRouting {
 
     /// The line under the switch: the state's, with the other proxies' names while the guard
     /// holds it (`ProxyCoexistence`).
-    static func stateLine(_ state: FlowEngineState, coexistence: ProxyCoexistenceReport?, in bundle: Bundle = .main) -> String {
+    static func stateLine(_ state: FlowEngineState, coexistence: ProxyCoexistenceReport?,
+                          shutdownUnconfirmed: Bool = false, in bundle: Bundle = .main) -> String {
         if state == .blocked(.otherTransparentProxy), let names = coexistence?.activeNames, !names.isEmpty {
+            if shutdownUnconfirmed {
+                return String(localized: "Another proxy is active (\(names)). macOS hasn't confirmed that per-app routing stopped. Retrying.", bundle: bundle)
+            }
             return FlowEngineState.otherProxyLine(names: names, in: bundle)
         }
         return state.line(in: bundle)
@@ -95,7 +99,8 @@ struct PerAppRoutingGroup: View {
     var body: some View {
         GroupSection(GeneralPage.Group.perAppRouting.title()) {
             GeneralRow(String(localized: "Use per-app routing"),
-                       detail: PerAppRouting.stateLine(engine.state, coexistence: engine.coexistence), detailLines: nil) {
+                       detail: PerAppRouting.stateLine(engine.state, coexistence: engine.coexistence,
+                                                       shutdownUnconfirmed: engine.shutdownUnconfirmed), detailLines: nil) {
                 Toggle(String(localized: "Use per-app routing"), isOn: Binding(
                     get: { routeManager.config.flowEngine.enabled },
                     set: { engine.setEnabled($0) }
