@@ -221,11 +221,12 @@ final class FlowEngineManager: ObservableObject {
     }
 
     /// Turn On Anyway (the General page) and `vpnb engine.on anyway=yes`: allows the other apps'
-    /// transparent proxies running now, and turns per-app routing on. Only a look of the guard
-    /// that follows takes the flag, so it never allows a proxy that appears later.
+    /// transparent proxies running now, and turns per-app routing on. The next look of the guard
+    /// takes the flag (one in flight, at login or after a failed start, too), so it never allows
+    /// a proxy that appears after that look. A session that runs already passed the guard.
     func turnOnAnyway() {
         guard case .supported = system.support else { return }
-        if !wantsOn || state == .blocked(.otherTransparentProxy) { allowNextFound = true }
+        if !established { allowNextFound = true }
         setEnabled(true)
     }
 
@@ -681,10 +682,6 @@ final class FlowEngineManager: ObservableObject {
             egressRouteStamp = nil
         }
         if let stamp = egressRouteStamp { policy.egressRoutes = [stamp.interface: stamp.stamp] }
-        // Never claim a connection another app's app or DNS proxy makes itself (issue #297).
-        if let teams = coexistence?.declinedTeams, !teams.isEmpty {
-            policy.declinedTeams = Array(Set(policy.declinedTeams + teams)).sorted()
-        }
         if !force, let confirmed, confirmed.matchers == policy.matchers, confirmed.declinedTeams == policy.declinedTeams,
            confirmed.egressRoutes == policy.egressRoutes {
             state = Self.state(after: input)
@@ -954,7 +951,9 @@ final class FlowEngineManager: ObservableObject {
     func status() -> FlowEngineStatus {
         FlowEngineStatus(enabled: isEnabled(), state: state, reply: reply, appVersion: appVersion, removal: removal,
                          retry: startRetry, safetyNet: probe == nil || !(wantsOn || safetyNet.phase == .tripped) ? nil : safetyNet.phase.rawValue,
-                         coexistence: coexistenceVerdict,
+                         // The guard's last look, so only while per-app routing is on: once off,
+                         // that look and its allowance say nothing about now.
+                         coexistence: wantsOn ? coexistenceVerdict : .clear,
                          otherProxies: Array(Set(coexistence?.activeProxies.map(\.name) ?? [])).sorted())
     }
 

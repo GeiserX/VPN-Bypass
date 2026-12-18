@@ -1,19 +1,22 @@
 // ProxyCoexistence.swift
 // Finds the other apps' Network Extensions that sit in the path of every connection: another
 // transparent proxy (an app proxy), a DNS proxy, a content filter. Per-app routing is itself a
-// transparent proxy that asks to see every outbound TCP connection, and two of those on one Mac
-// can stall every connection: on macOS 27.2.1 the kernel's flow_divert loses the wake-up of a
-// flow one proxy declines while another proxy is chained ahead of it (AdGuard for Mac #1839), and
-// the order between two transparent proxies is not under our control (design R2, L5). Issue #297:
-// with Proxifier running, turning per-app routing on stopped all traffic.
+// transparent proxy that asks to see every outbound TCP connection, and the order between two
+// transparent proxies is not under our control (design R2, L5). Issue #297: a user reported that
+// with Proxifier running, turning per-app routing on stopped all traffic on macOS 27.2.1. AdGuard
+// for Mac tracks a stall on the same build when two transparent proxies are chained (#1839, UDP
+// flows); we think it is the same macOS fault for TCP, but we have not reproduced it.
 //
 // Design: docs/design/NETWORK-EXTENSION-DESIGN.md, 3.7 and R2. The guard: before per-app routing
 // starts (the switch, and every start of its session), another vendor's app proxy that is enabled
 // and whose provider process is running stops it, until the user chooses Turn On Anyway for that
-// set of proxies (remembered in config.json, so a new proxy asks again). DNS proxies and content
-// filters never stop it (Microsoft Defender, SentinelOne and Apple's own firewall install filters
-// on many Macs); they are listed in the diagnostics only. Every enabled app or DNS proxy's team is
-// declined by the extension, so it never claims a connection such a proxy makes itself.
+// set of proxies (remembered in config.json, so a new proxy asks again). A VPN client's own app
+// proxy (a team in `FlowDecider.protectedTeams` that is not a transparent proxy vendor, such as
+// GlobalProtect's split tunnel) never stops it: per-app routing is made to run beside VPN clients.
+// DNS proxies and content filters never stop it either (Microsoft Defender, SentinelOne and
+// Apple's own firewall install filters on many Macs); they are listed in the diagnostics only.
+// The guard looks only when the session starts, not while it runs: a proxy that starts later is
+// left to the safety net.
 //
 // The source is the same world-readable archive `VPNKillSwitch` reads,
 // /Library/Preferences/com.apple.networkextension.plist: each NEConfiguration names its app
@@ -28,6 +31,7 @@
 
 import Darwin
 import Foundation
+import VPNBypassPolicy
 
 /// Another app's Network Extension configuration in the path of connections.
 public struct CoexistingExtension: Codable, Equatable, Sendable {
@@ -63,6 +67,13 @@ public struct CoexistingExtension: Codable, Equatable, Sendable {
         self.running = running
     }
 
+    /// An app proxy of a VPN client per-app routing is made to run beside (a VPN vendor's team
+    /// in `FlowDecider.protectedTeams`): the guard never stops per-app routing for it.
+    var isVPNClient: Bool {
+        guard kind == .appProxy, let team else { return false }
+        return FlowDecider.protectedTeams.contains(team) && !FlowDecider.transparentProxyTeams.contains(team)
+    }
+
     /// What Turn On Anyway remembers for it.
     var acceptanceKey: String { provider ?? application ?? name }
 
@@ -73,6 +84,7 @@ public struct CoexistingExtension: Codable, Equatable, Sendable {
         if let team { parts.append("team \(team)") }
         parts.append(enabled ? "enabled" : "disabled")
         if kind != .contentFilter { parts.append(running ? "running" : "not running") }
+        if isVPNClient { parts.append("VPN client, never holds per-app routing") }
         return parts.joined(separator: ", ")
     }
 }
@@ -85,14 +97,10 @@ public struct ProxyCoexistenceReport: Equatable, Sendable {
         self.extensions = extensions
     }
 
-    /// Other vendors' app proxies that are enabled and running: these stop per-app routing.
+    /// Other vendors' app proxies that are enabled and running, VPN clients' left out: these
+    /// stop per-app routing.
     public var activeProxies: [CoexistingExtension] {
-        extensions.filter { $0.kind == .appProxy && $0.enabled && $0.running }
-    }
-
-    /// The teams the extension declines: every enabled app or DNS proxy's, running or not.
-    public var declinedTeams: [String] {
-        Set(extensions.filter { $0.kind != .contentFilter && $0.enabled }.compactMap(\.team)).sorted()
+        extensions.filter { $0.kind == .appProxy && $0.enabled && $0.running && !$0.isVPNClient }
     }
 
     /// The active proxies' names, for the UI line ("Proxifier, AdGuard").

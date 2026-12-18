@@ -308,7 +308,7 @@ public struct FlowEngineStatus: Codable, Equatable, Sendable {
             let names = (otherProxies ?? []).joined(separator: ", ")
             out.append(coexistence == CoexistenceGuard.blocked.rawValue
                 ? "  another app's transparent proxy runs (\(names)): not started, since two can stall every connection. vpnb engine.on anyway=yes starts it anyway"
-                : "  running beside another app's transparent proxy (\(names)), allowed with turn on anyway")
+                : "  started beside another app's transparent proxy (\(names)), allowed with turn on anyway")
         }
         for r in rules ?? [] {
             out.append("  rule \(r.ruleId): \(r.claimed) around the VPN, \(r.bound) bound to an interface (not served)")

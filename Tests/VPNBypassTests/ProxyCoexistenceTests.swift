@@ -165,8 +165,6 @@ final class ProxyCoexistenceTests: XCTestCase {
                                 enabled: false),
         ], "VPN Bypass's own entry and the packet tunnel are not listed; a filter with no app name shows its bundle id")
         XCTAssertEqual(report.activeProxies.map(\.name), ["Proxifier"], "enabled and running app proxies only")
-        XCTAssertEqual(report.declinedTeams, ["DNSDNS0001", "NXELXU5YLW", "SPLIT00001"],
-                       "every enabled app or DNS proxy's team, running or not; never a filter's")
     }
 
     func testDataThatIsNotAnArchiveReadsAsNothing() {
@@ -203,8 +201,17 @@ final class ProxyCoexistenceTests: XCTestCase {
         let off = CoexistingExtension(kind: .appProxy, name: "Off", provider: "o", enabled: false, running: true)
         XCTAssertEqual(ProxyCoexistence.verdict(ProxyCoexistenceReport(extensions: [filter, dns, idle, off]), accepted: []),
                        .clear, "content filters, DNS proxies, and app proxies that are off or not running never hold it")
+        // GlobalProtect's split tunnel, connected: a VPN client per-app routing is made to run beside.
+        let globalProtect = CoexistingExtension(kind: .appProxy, name: "GlobalProtect",
+                                                provider: "com.paloaltonetworks.GlobalProtect.client.extension",
+                                                team: "PXPZ95SK77", enabled: true, running: true)
+        XCTAssertEqual(ProxyCoexistence.verdict(ProxyCoexistenceReport(extensions: [filter, globalProtect]), accepted: []),
+                       .clear, "a VPN client's own app proxy never holds it")
+        XCTAssertTrue(globalProtect.diagnosticLine.contains("VPN client"), globalProtect.diagnosticLine)
         let proxifier = CoexistingExtension(kind: .appProxy, name: "Proxifier", provider: proxifierProvider,
-                                            enabled: true, running: true)
+                                            team: "NXELXU5YLW", enabled: true, running: true)
+        XCTAssertEqual(ProxyCoexistence.verdict(ProxyCoexistenceReport(extensions: [globalProtect, proxifier]), accepted: []),
+                       .blocked, "Proxifier's team is protected from claims but is a transparent proxy, not a VPN client")
         let report = ProxyCoexistenceReport(extensions: [filter, proxifier])
         XCTAssertEqual(ProxyCoexistence.verdict(report, accepted: []), .blocked)
         XCTAssertEqual(ProxyCoexistence.verdict(report, accepted: [proxifierProvider]), .allowed)
@@ -308,7 +315,8 @@ final class CoexistenceGuardTests: XCTestCase {
         XCTAssertEqual(allowed, [proxifierProvider])
         XCTAssertEqual(engine.coexistenceVerdict, .allowed)
         XCTAssertEqual(engine.status().coexistence, "allowed")
-        XCTAssertEqual(system.sent.last?.declinedTeams, ["NXELXU5YLW"], "Proxifier's own connections are never claimed")
+        XCTAssertEqual(system.sent.last?.declinedTeams, [],
+                       "no vendor's whole team is declined: Proxifier's own connections are by FlowDecider.protectedTeams, and listed apps of an app proxy's team stay claimed")
 
         // A crash restarts the session; the guard looks again, and a proxy nobody allowed holds it.
         found = ProxyCoexistenceReport(extensions: [proxifier, adguard])
@@ -340,6 +348,29 @@ final class CoexistenceGuardTests: XCTestCase {
         await until("active again") { engine.state == .active }
         engine.setEnabled(false)
         XCTAssertEqual(allowed, [], "off by hand forgets Turn On Anyway")
+        XCTAssertNil(engine.status().coexistence, "off, the guard's last look says nothing about now")
+        XCTAssertNil(engine.status().otherProxies)
+    }
+
+    /// `engine.on anyway=yes` while a look of the guard is in flight (at login, after a failed
+    /// start) is kept for that look, not dropped.
+    func testTurnOnAnywayDuringALookIsKept() async {
+        var held: CheckedContinuation<Void, Never>?
+        var first = true
+        engine.readCoexistence = { [unowned self] in
+            if first {
+                first = false
+                await withCheckedContinuation { held = $0 }
+            }
+            return self.found
+        }
+        engine.setEnabled(true)
+        await until("a look in flight") { held != nil }
+        XCTAssertEqual(engine.state, .starting)
+        engine.turnOnAnyway()
+        held?.resume()
+        await until("active beside Proxifier") { engine.state == .active }
+        XCTAssertEqual(allowed, [proxifierProvider])
     }
 
     func testWithNothingElseRunningTheGuardChangesNothing() async {
@@ -350,6 +381,6 @@ final class CoexistenceGuardTests: XCTestCase {
         engine.setEnabled(true)
         await until("active") { engine.state == .active }
         XCTAssertEqual(engine.status().coexistence, nil)
-        XCTAssertEqual(system.sent.last?.declinedTeams, ["PXPZ95SK77"], "an enabled app proxy's team is declined even when idle")
+        XCTAssertEqual(system.sent.last?.declinedTeams, [], "an app proxy's team is not added to the policy")
     }
 }
