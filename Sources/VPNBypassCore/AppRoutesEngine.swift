@@ -1204,6 +1204,7 @@ final class AppRoutesEngine: ObservableObject {
         guard epoch == engineEpoch, state == .active else { return }
         await expire(at: now, openPeers: peers)
         forgetVanished()
+        forgetRelinquishedWeHold()
         backoffUntil = backoffUntil.filter { $0.value > now }
         // Rows nothing needs any more: an add whose route did not stay but whose removal was
         // pending when it returned, or a last-run row the launch cleanup left for an add.
@@ -1257,6 +1258,20 @@ final class AppRoutesEngine: ObservableObject {
         noteTakeovers(vanished.map(\.destination), ours: ours)
         ledgerDirty = true
         manager.log(.info, "Per-app routing (Routes): \(Set(vanished.map(\.destination)).count) route(s) no longer in the routing table, forgotten")
+    }
+
+    /// A relinquished address that an entry of ours now holds through the recorded gateway was
+    /// moved by this app after all (a listed or wildcard install that changed the route in place
+    /// and committed after the record): ours again, so the record goes. A listed commit writes no
+    /// per-app row, so `recordRow` would never clear it.
+    private func forgetRelinquishedWeHold() {
+        guard let relinquished = ledger.relinquished else { return }
+        var changed = false
+        for (ip, gw) in relinquished where manager.activeRoutes.contains(where: { $0.destination == ip && $0.gateway == gw }) {
+            WildcardLedger.update(&ledger.relinquished, ip, to: nil)
+            changed = true
+        }
+        if changed { ledgerDirty = true }
     }
 
     // MARK: - Ledger

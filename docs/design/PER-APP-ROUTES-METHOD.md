@@ -342,7 +342,10 @@ func addAppRoutes(ips: [String], gateway: String, context: [String: String],
 ///   the next drain, or the delete failed); and the kept ones for which nothing was written to the
 ///   routing socket (all but a failed delete). The app stamps a possible write before the call
 ///   and takes the stamp back only when the reply shows no write for any address of the request;
-///   no reply, an add in flight or an unreadable table keep it: conservative attribution.
+///   no reply, an add in flight or an unreadable table keep it: conservative attribution. An
+///   address absent at the read and installed before the helper's delete by an apply of ours
+///   carries that apply's own stamp; one the helper's wildcard forwarder installed is kept
+///   unwritten (its record waits for the drain).
 func removeAppRoutes(ips: [String], gateway: String,
                      withReply reply: @escaping ([String], [String], [String]) -> Void)
 ```
