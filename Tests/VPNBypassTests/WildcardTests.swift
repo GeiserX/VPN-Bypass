@@ -1165,9 +1165,11 @@ final class LearnedWildcardRouteTests: XCTestCase {
         let deleted = expectation(description: "the stray delete ran")
         rm.removeRoutesBatchOverrideForTests = { dests in
             removed += dests
-            // A listed entry starts relying on the address while the delete is out.
-            rm.activeRoutes.append(.init(destination: "34.3.3.3", gateway: "192.168.10.1", source: "late.example.org", timestamp: Date()))
-            deleted.fulfill()
+            // A listed entry starts relying on the address while the first delete is out.
+            if dests.contains("34.3.3.3") {
+                rm.activeRoutes.append(.init(destination: "34.3.3.3", gateway: "192.168.10.1", source: "late.example.org", timestamp: Date()))
+                deleted.fulfill()
+            }
             return (dests.count, 0, [], nil)
         }
         rm.reconcileTableForTests = { [] }
