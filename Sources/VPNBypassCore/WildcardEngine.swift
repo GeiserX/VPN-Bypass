@@ -977,7 +977,7 @@ final class WildcardEngine {
     }
 
     /// A kernel route's gateway as the helper names it: an address, or `iface:<name>`.
-    static func gatewayString(_ route: RouteKernel.KernelRoute) -> String? {
+    nonisolated static func gatewayString(_ route: RouteKernel.KernelRoute) -> String? {
         if let address = route.gatewayAddress { return WildcardIPv4.dotted(address) }
         if let index = route.gatewayInterfaceIndex {
             var name = [CChar](repeating: 0, count: Int(IF_NAMESIZE))

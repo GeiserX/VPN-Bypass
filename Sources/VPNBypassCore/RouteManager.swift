@@ -6510,7 +6510,7 @@ final class RouteManager: ObservableObject {
 
     /// Whether `table` has a host route of ours at one of `ips` that the guarded delete through
     /// `gateway` would remove (not a block, through that gateway); true when it could not be read.
-    static func anyOurHostRoute(at ips: [String], gateway: String, in table: [RouteKernel.KernelRoute]?) -> Bool {
+    nonisolated static func anyOurHostRoute(at ips: [String], gateway: String, in table: [RouteKernel.KernelRoute]?) -> Bool {
         guard let table else { return true }
         let wanted = Set(ips)
         return table.contains {
