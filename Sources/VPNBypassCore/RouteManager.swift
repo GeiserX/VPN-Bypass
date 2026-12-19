@@ -6527,7 +6527,7 @@ final class RouteManager: ObservableObject {
     ///
     /// An owner can also commit just after the delete returns: an apply or a wildcard drain whose
     /// helper call overlapped the delete (the helper keeps an address a wildcard learned only
-    /// until the app's receipt for it, R17). So every deleted address is watched for
+    /// until the drain hands it over, R17). So every deleted address is watched for
     /// `joinedOwnerWatch`; an entry that starts tracking one then gets the same restore at
     /// once, not after up to 30 seconds through the VPN.
     func restoreAfterAppDelete(_ deleted: Set<String>) {
