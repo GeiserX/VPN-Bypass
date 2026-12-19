@@ -519,7 +519,9 @@ final class WildcardEngine {
                 // Ungated (at quit) everything left goes in one call, as the helper finishes a
                 // call it has received even once the app is gone; later chunks would never go.
                 let stray = Array(self.pendingStrays.subtracting(tracked).sorted().prefix(gated ? Self.strayChunk : Int.max))
-                // Tracked ones are kept for good; the rest wait for the next chunk.
+                // Tracked ones are kept for good (their failed tries with them); the rest wait
+                // for the next chunk.
+                for ip in self.pendingStrays.intersection(tracked) { self.strayFailures[ip] = nil }
                 self.pendingStrays.subtract(tracked)
                 self.pendingStrays.subtract(stray)
                 var retrying = false
@@ -554,7 +556,9 @@ final class WildcardEngine {
         if tickDrainOut, let tick = tickTask { await tick.value }
         // A failed one is tried again at once while attempts are left: the app is going away.
         while !pendingStrays.isEmpty {
-            let stray = Array(pendingStrays.subtracting(strayOwners()))
+            let owners = strayOwners()
+            for ip in pendingStrays.intersection(owners) { strayFailures[ip] = nil }
+            let stray = Array(pendingStrays.subtracting(owners))
             pendingStrays = []
             guard !stray.isEmpty else { return }
             let result = await manager.removeRoutesBatchVia(stray)
