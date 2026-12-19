@@ -470,6 +470,44 @@ final class AppRoutesEngineTests: XCTestCase {
         XCTAssertNil(engine.ledger.seen[iinaID.uuidString]?["151.101.1.3"], "a row nothing needs stayed")
     }
 
+    /// A listed add still waiting for the helper is no owner yet: if it fails, nothing would
+    /// remove our route. The per-app entry stays until that add has finished.
+    func testAListedAddStillInFlightDoesNotTakeOverAPerAppRoute() async {
+        await learnOne()
+        rm.pendingKernelAdds = ["151.101.1.1"]
+        rm.isVPNConnected = false
+        await engine.syncForTests()
+        XCTAssertTrue(helper.removes.isEmpty, "no delete under an add in flight")
+        XCTAssertEqual(appRoutes().map(\.destination), ["151.101.1.1"], "the entry was dropped for an add that may fail")
+        XCTAssertNotNil(engine.ledger.seen[iinaID.uuidString]?["151.101.1.1"])
+        XCTAssertTrue(engine.retryScheduled)
+
+        // The listed add failed and left the route alone: now ours goes.
+        rm.pendingKernelAdds = []
+        await engine.syncForTests()
+        XCTAssertTrue(appRoutes().isEmpty)
+        XCTAssertNil(helper.ours["151.101.1.1"])
+        XCTAssertNil(engine.ledger.seen[iinaID.uuidString]?["151.101.1.1"])
+    }
+
+    /// An app turned off while its add waits for the helper: the policy pass must not prune the
+    /// row that add wrote ahead.
+    func testTurningAnAppOffDuringItsAddKeepsTheWrittenAheadRow() async {
+        processes = [.init(pid: 100, start: 1, uid: me, path: iinaPath), .init(pid: 101, start: 1, uid: me, path: vlcPath)]
+        await activate()
+        var rowAfterSync: Date?
+        helper.duringAdd = { [unowned self] in
+            self.rm.config.bypassApps[0].enabled = false
+            await self.engine.syncForTests()
+            rowAfterSync = self.engine.ledger.seen[self.iinaID.uuidString]?["151.101.1.1"]
+        }
+        connections = [conn("151.101.1.1", pid: 100)]
+        await engine.tickForTests()
+        XCTAssertNotNil(rowAfterSync, "the pass pruned the row of an add still in flight")
+        XCTAssertNil(helper.ours["151.101.1.1"], "the stale add's route was taken out")
+        XCTAssertNil(engine.ledger.seen[iinaID.uuidString]?["151.101.1.1"], "and its row went with it")
+    }
+
     func testAnIdleRouteWithNoOpenConnectionGoesAfterTenMinutes() async {
         await learnOne()
         clock = clock.addingTimeInterval(AppRoutesEngine.idleTTL - 1)

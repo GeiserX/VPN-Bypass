@@ -6461,8 +6461,12 @@ final class RouteManager: ObservableObject {
     func sweepPendingAppKernelAdds(engine: AppRoutesEngine? = nil) async {
         guard !pendingAppKernelAdds.isEmpty else { return }
         let engine = engine ?? appRoutes
-        let tracked = Set(activeRoutes.map(\.destination)).union(pendingKernelAdds)
-        let byGateway = Dictionary(grouping: pendingAppKernelAdds.filter { !tracked.contains($0.key) }, by: \.value)
+        let tracked = Set(activeRoutes.map(\.destination))
+        // A listed add still waiting for the helper is no owner yet: left pending for the next
+        // sweep, once that add has committed or failed.
+        let byGateway = Dictionary(grouping: pendingAppKernelAdds.filter {
+            !tracked.contains($0.key) && !pendingKernelAdds.contains($0.key)
+        }, by: \.value)
         // Held by another entry: no longer ours to remove, and no longer pending.
         for (ip, _) in pendingAppKernelAdds where tracked.contains(ip) { pendingAppKernelAdds[ip] = nil }
         let helper = engine.helper

@@ -373,7 +373,14 @@ final class AppRoutesEngine: ObservableObject {
         // a crash before the retry still finds it at the next launch.
         let stillHeldRules = Set(heldRoutes().compactMap { AppRouteSource.ruleID(of: $0.source) })
         let keptRules = directIDs.union(stillHeldRules).union(launchLedgerHandled ? [] : Set(ledger.seen.keys))
-        if ledger.keep(only: keptRules) { ledgerDirty = true }
+        // A row an add still waiting for the helper wrote ahead stays with its rule's: the route
+        // may land, and `install` or the maintenance forgets the row once it is not needed.
+        for (rule, ips) in ledger.seen where !keptRules.contains(rule) {
+            for ip in ips.keys where manager.pendingAppKernelAdds[ip] == nil {
+                ledger.remove(ip, suffix: rule)
+                ledgerDirty = true
+            }
+        }
         limiter.keep(only: Set(directIDs.map { AppRouteSource.source(for: $0) }))
         matched = matched.filter { directIDs.contains($0.value.ruleID) }
 
@@ -540,9 +547,12 @@ final class AppRoutesEngine: ObservableObject {
         guard !doomed.isEmpty else { return [] }
         let doomedIDs = Set(doomed.map(\.id))
         let stillNeeded = Set(manager.activeRoutes.filter { !doomedIDs.contains($0.id) }.map(\.destination))
-            .union(manager.pendingKernelAdds)
-        var failed: Set<String> = []
-        let deleting = doomed.filter { !stillNeeded.contains($0.destination) }
+        // A listed add still waiting for the helper is no owner yet: if it fails without taking
+        // the route over, nothing would remove ours. Its entry stays and is tried again once that
+        // add has committed (then the entry goes without a delete) or failed (then it is deleted).
+        let waiting = manager.pendingKernelAdds.subtracting(stillNeeded)
+        var failed = Set(doomed.map(\.destination)).intersection(waiting)
+        let deleting = doomed.filter { !stillNeeded.contains($0.destination) && !waiting.contains($0.destination) }
         // While these deletes wait for the helper, no other rule may start sharing one of these
         // addresses (`addCandidates`): its entry would outlive the kernel route.
         for ip in Set(deleting.map(\.destination)) { removing[ip, default: 0] += 1 }
@@ -607,11 +617,15 @@ final class AppRoutesEngine: ObservableObject {
     /// removal is not confirmed is (again) in `pendingAppKernelAdds` for the next sweep: a
     /// teardown's sweep may have cleared it while the add was still out.
     private func removeStrays(_ ips: [String], gateway: String) async {
-        let held = Set(manager.activeRoutes.map(\.destination)).union(manager.pendingKernelAdds)
+        let held = Set(manager.activeRoutes.map(\.destination))
         for ip in ips where held.contains(ip) && manager.pendingAppKernelAdds[ip] == gateway {
             manager.pendingAppKernelAdds[ip] = nil
         }
-        let strays = Array(Set(ips).subtracting(held)).sorted()
+        // A listed add still waiting for the helper is no owner yet: the address stays pending,
+        // and the sweep decides once that add has committed or failed.
+        let waiting = Set(ips).intersection(manager.pendingKernelAdds).subtracting(held)
+        for ip in waiting { manager.pendingAppKernelAdds[ip] = gateway }
+        let strays = Array(Set(ips).subtracting(held).subtracting(waiting)).sorted()
         guard !strays.isEmpty else { return }
         var confirmed = 0
         var pending = 0
@@ -703,11 +717,15 @@ final class AppRoutesEngine: ObservableObject {
                 let chunk = Array(list[start..<min(start + Self.maxPerCall, list.count)])
                 // After the apply commit a listed route (or a route adopted for another rule) at
                 // the same address is in activeRoutes: the kernel route is its now, and stays.
-                let held = Set(manager.activeRoutes.map(\.destination)).union(manager.pendingKernelAdds)
+                let held = Set(manager.activeRoutes.map(\.destination))
                 // An add that started during this cleanup owns its address and its row now.
                 let inFlight = Set(chunk.filter { manager.pendingAppKernelAdds[$0] != nil })
+                // A listed add still waiting for the helper is no owner yet: the row stays and the
+                // cleanup is tried again once that add has committed or failed.
+                let waiting = Set(chunk.filter { manager.pendingKernelAdds.contains($0) && !held.contains($0) })
+                if !waiting.isEmpty { failed = true }
                 var confirmed = Set(chunk.filter { held.contains($0) })
-                let free = chunk.filter { !held.contains($0) && !inFlight.contains($0) }
+                let free = chunk.filter { !held.contains($0) && !inFlight.contains($0) && !waiting.contains($0) }
                 if !free.isEmpty {
                     if let reply = await helper.removeAppRoutes(free, gateway: gw) {
                         let stuck = stillOurs(reply.kept, gateway: gw)
