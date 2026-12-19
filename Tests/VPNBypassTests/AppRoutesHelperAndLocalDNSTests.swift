@@ -22,6 +22,23 @@ final class AppRouteKernelDecisionTests: XCTestCase {
         XCTAssertEqual(RouteKernel.appRouteInstallStep(current: other, gateway: "192.168.1.1"), .refuse)
     }
 
+    /// The guarded delete counts as a kernel write only when the helper would delete something:
+    /// our host route, not a block, through the call's gateway. An unreadable table counts.
+    func testAGuardedDeleteIsStampedOnlyWhenTheHelperWouldWrite() {
+        let ip = "203.0.113.10"
+        let ours = route(flags: RTF_UP | RTF_HOST | RTF_PROTO1, gateway: "192.168.1.1")
+        XCTAssertTrue(RouteManager.anyOurHostRoute(at: [ip], gateway: "192.168.1.1", in: [ours]))
+        XCTAssertFalse(RouteManager.anyOurHostRoute(at: [ip], gateway: "192.168.1.2", in: [ours]),
+                       "a delete the helper refuses for another gateway was counted")
+        let block = route(flags: RTF_UP | RTF_HOST | RTF_PROTO1 | RTF_REJECT, gateway: "192.168.1.1")
+        XCTAssertFalse(RouteManager.anyOurHostRoute(at: [ip], gateway: "192.168.1.1", in: [block]),
+                       "a block the helper keeps was counted")
+        let other = route(flags: RTF_UP | RTF_HOST, gateway: "192.168.1.1")
+        XCTAssertFalse(RouteManager.anyOurHostRoute(at: [ip], gateway: "192.168.1.1", in: [other]))
+        XCTAssertFalse(RouteManager.anyOurHostRoute(at: ["203.0.113.11"], gateway: "192.168.1.1", in: [ours]))
+        XCTAssertTrue(RouteManager.anyOurHostRoute(at: [ip], gateway: "192.168.1.1", in: nil))
+    }
+
     func testBlocksAndNetworksCannotBeRemovedAsAppRoutes() {
         let block = route(flags: RTF_UP | RTF_HOST | RTF_PROTO1 | RTF_REJECT, gateway: "127.0.0.1")
         XCTAssertFalse(RouteKernel.appRouteMayGo(current: block, gateway: "127.0.0.1"))

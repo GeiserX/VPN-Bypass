@@ -1220,35 +1220,33 @@ final class AppRoutesEngine: ObservableObject {
         WildcardLedger.update(&ledger.relinquished, ip, to: nil)
     }
 
-    /// At most this many relinquished addresses are kept. Each is a route another program
-    /// changed in place, which is rare; past the cap the lowest addresses go, and the startup
-    /// sweep may then take that route, as it did before 6.7.0.
-    static let maxRelinquished = 1024
-
+    /// Never evicted by count: an address leaves only once no route of ours by tag is there any
+    /// more (`sweepKeeps`), so a live exemption never goes. The map stays no larger than the
+    /// tagged host routes in the kernel, plus what one launch cleanup forgets.
     private func relinquish(_ ip: String, gateway: String) {
         WildcardLedger.update(&ledger.relinquished, ip, to: gateway)
-        if let all = ledger.relinquished, all.count > Self.maxRelinquished {
-            for dropped in all.keys.sorted().prefix(all.count - Self.maxRelinquished) {
-                WildcardLedger.update(&ledger.relinquished, dropped, to: nil)
-            }
-        }
     }
 
     /// The addresses of the adds between their write-ahead save and their return.
     private var installing: Set<String> = []
 
     /// What the startup sweep must leave: every ledger address (the launch cleanup's to adopt or
-    /// remove through the guarded delete), and each relinquished one whose route still goes
-    /// through the other program's gateway. A relinquished address whose route went or moved
-    /// again is forgotten.
+    /// remove through the guarded delete), and each relinquished one while a route with our tag is
+    /// still there, through whatever gateway: the tag alone does not prove it ours, so a route
+    /// another program moved on again (G2 to G3) stays exempt. Only once it has gone is it
+    /// forgotten; a new row for the address (our own route again) clears it earlier.
     func sweepKeeps(table: [RouteKernel.KernelRoute]) -> Set<String> {
         var keep = ledgerAllDestinations()
         guard let relinquished = ledger.relinquished else { return keep }
         let ours = Self.ourHostRoutes(table)
         var changed = false
         for (ip, gw) in relinquished {
-            if let kernel = ours[ip], Self.gatewayString(kernel) == gw {
+            if let kernel = ours[ip] {
                 keep.insert(ip)
+                if let now = Self.gatewayString(kernel), now != gw {
+                    WildcardLedger.update(&ledger.relinquished, ip, to: now)
+                    changed = true
+                }
             } else {
                 WildcardLedger.update(&ledger.relinquished, ip, to: nil)
                 changed = true

@@ -6496,21 +6496,27 @@ final class RouteManager: ObservableObject {
     /// The guarded per-app delete (`removeAppRoutes`), stamped as a kernel write when it can write:
     /// every RTM write is broadcast to the routing sockets, so it counts toward apply-kill
     /// attribution as the batch funnels do. Stamped at submission, so a drop seen before the reply
-    /// still counts, but only when one of the addresses has a host route of ours now (or the table
-    /// cannot be read): the helper answers an address with no route as removed without writing,
+    /// still counts, but only when one of the addresses has a route the helper would delete now
+    /// (ours, not a block, through `gateway`), or the table cannot be read: the helper answers
+    /// any other address without writing (no route: removed; a block or another gateway: kept),
     /// and that must not count. Every guarded delete goes through here.
     func removeAppRoutesTracked(_ ips: [String], gateway: String, via helper: AppRoutesHelper) async -> AppRoutesRemoveReply? {
-        if !ips.isEmpty, Self.anyOurHostRoute(at: ips, in: (appDeleteTableForTests ?? RouteKernel.currentTable)()) {
+        if !ips.isEmpty, Self.anyOurHostRoute(at: ips, gateway: gateway,
+                                              in: (appDeleteTableForTests ?? RouteKernel.currentTable)()) {
             lastKernelBurstAt = Date()
         }
         return await helper.removeAppRoutes(ips, gateway: gateway)
     }
 
-    /// Whether `table` has a host route of ours at one of `ips`; true when it could not be read.
-    static func anyOurHostRoute(at ips: [String], in table: [RouteKernel.KernelRoute]?) -> Bool {
+    /// Whether `table` has a host route of ours at one of `ips` that the guarded delete through
+    /// `gateway` would remove (not a block, through that gateway); true when it could not be read.
+    static func anyOurHostRoute(at ips: [String], gateway: String, in table: [RouteKernel.KernelRoute]?) -> Bool {
         guard let table else { return true }
         let wanted = Set(ips)
-        return table.contains { $0.isHost && $0.isOurs && wanted.contains($0.destinationString) }
+        return table.contains {
+            $0.isHost && $0.isOurs && !$0.isOurBlock && wanted.contains($0.destinationString)
+                && WildcardEngine.gatewayString($0) == gateway
+        }
     }
 
     /// The table `removeAppRoutesTracked` reads, for tests.

@@ -73,6 +73,14 @@ final class WildcardEngine {
     private var planReady = false
     /// Stray selections made, for tests.
     private(set) var strayPassesForTests = 0
+    /// Tick drains sent, and the latest of them whose reply was recorded. A stray going by
+    /// destination is queued with `drainsSent` and waits until a drain sent after that is
+    /// recorded (`drainedThrough` above it): another wildcard the engine serves through the same
+    /// gateway may have answered from the route since its last drain, as the forwarder reuses a
+    /// route by address and gateway, and only that drain shows it as an owner.
+    private var drainsSent = 0
+    private var drainedThrough = 0
+    private var strayQueuedAtDrain: [String: Int] = [:]
     /// Failed deletes per stray address: retried up to `strayAttempts` times in all.
     private var strayFailures: [String: Int] = [:]
     static let strayAttempts = 3
@@ -248,6 +256,14 @@ final class WildcardEngine {
 
     /// Resumes the engine with `planned` as its plan, without a pass, for tests.
     /// Nil: resumed, with no pass yet to set the plan.
+    /// A tick's drain sent and its reply recorded, for tests.
+    func drainForTests(_ routes: [LearnedWildcardRoute]) {
+        drainsSent += 1
+        let sent = drainsSent
+        record(routes)
+        drainedThrough = max(drainedThrough, sent)
+    }
+
     func resumeForTests(planned: [WildcardSpec]?, guard g: WildcardSafetyGuard = WildcardSafetyGuard()) {
         suspended = false
         plannedSpecs = planned ?? []
@@ -463,6 +479,8 @@ final class WildcardEngine {
         draining = true
         defer { draining = false }
         let generation = drainGeneration
+        drainsSent += 1
+        let sent = drainsSent
         tickDrainOut = true
         let reply = await HelperManager.shared.drainWildcardRoutes()
         tickDrainOut = false
@@ -476,6 +494,7 @@ final class WildcardEngine {
             helperRestarted()
         }
         record(drained.routes)
+        drainedThrough = max(drainedThrough, sent)
         // A table read that failed at the last pass is tried again here, not only at the next
         // change that starts a pass.
         if !suspended && !adoptedLedger {
@@ -580,11 +599,13 @@ final class WildcardEngine {
         straySuffixes = straySuffixes.filter {
             pendingStrays[$0.key] != nil || strayInFlight.contains($0.key) || strayExhausted[$0.key] != nil
         }
+        strayQueuedAtDrain = strayQueuedAtDrain.filter { pendingStrays[$0.key] != nil }
         var waiting: Set<String> = []
         var givenUp = 0
+        var givenUpUndrained = 0
         // One more round in a row for a stray that cannot go yet; after `strayWaitLimit` it is
         // given up and reported, as after failed deletes, rather than polled for good.
-        func wait(_ ip: String, gateway: String, counted: Bool = true) {
+        func wait(_ ip: String, gateway: String, counted: Bool = true, undrained: Bool = false) {
             guard counted else {
                 waiting.insert(ip)
                 return
@@ -599,7 +620,7 @@ final class WildcardEngine {
             strayFailures[ip] = nil
             strayWaits[ip] = nil
             strayExhausted[ip] = gateway
-            givenUp += 1
+            if undrained { givenUpUndrained += 1 } else { givenUp += 1 }
         }
         var adopted: [LearnedWildcardRoute] = []
         let blocks = Set(manager.ruleBlocks.map(\.destination)).union(manager.blockedDestinations)
@@ -671,11 +692,26 @@ final class WildcardEngine {
                     adopted += keep.map { LearnedWildcardRoute(ip: ip, suffix: $0, gateway: gateway) }
                 }
                 forgetStray(ip)
+                continue
+            }
+            // A delete by destination (`iface:`, an older helper) would take the route whatever
+            // its owner. Another wildcard served now through the same gateway may have answered
+            // from it since its last drain (the forwarder reuses a route by address and gateway),
+            // which no owner shows yet: in VPN Only its traffic would then leave the tunnel. So
+            // it waits for a drain sent after it was queued; once that is recorded, such an
+            // answer is a committed owner (kept above), and the delete goes ahead. The guarded
+            // delete needs no wait: the helper keeps what was answered since the last drain.
+            if route != nil, !guardedDelete(gateway: gateway), sharesGateway(ip: ip, gateway: gateway),
+               drainedThrough <= strayQueuedAtDrain[ip, default: drainsSent] {
+                wait(ip, gateway: gateway, undrained: true)
             }
         }
         for ip in pendingStrays.keys where !waiting.contains(ip) { strayWaits[ip] = nil }
         if givenUp > 0 {
             manager.log(.warning, "Wildcards: \(givenUp) route(s) learned before Remove All were not removed: an add for the address stayed out; the next launch removes them")
+        }
+        if givenUpUndrained > 0 {
+            manager.log(.warning, "Wildcards: \(givenUpUndrained) route(s) learned before Remove All were left until quit: no drain showed whether a wildcard served now through the same gateway answered with them")
         }
         if !adopted.isEmpty {
             record(adopted)
@@ -696,6 +732,7 @@ final class WildcardEngine {
         strayExhausted[ip] = nil
         straySuffixes[ip] = nil
         strayWaits[ip] = nil
+        strayQueuedAtDrain[ip] = nil
     }
 
     /// The engine runs and its plan learns `ip` under `suffix` through `gateway`
@@ -705,6 +742,13 @@ final class WildcardEngine {
               let spec = plannedSpecs.first(where: { $0.suffix == suffix && $0.gateway == gateway }), !spec.block
         else { return false }
         return plannedGuard.refusal(for: ip, spec: spec) == nil
+    }
+
+    /// The engine runs and serves a wildcard through `gateway` (not a block) whose planned guard
+    /// accepts `ip`: that wildcard may answer from the route, whatever wildcard learned it.
+    private func sharesGateway(ip: String, gateway: String) -> Bool {
+        guard !suspended, planReady, !manager.isShuttingDown else { return false }
+        return plannedSpecs.contains { $0.gateway == gateway && !$0.block && plannedGuard.refusal(for: ip, spec: $0) == nil }
     }
 
     /// Unreadable routing tables in a row while strays wait, and how many give them up.
@@ -818,6 +862,7 @@ final class WildcardEngine {
             // A handover through another gateway replaces the earlier one (queued, in flight or
             // given up), its wildcards too.
             pendingStrays[route.ip] = route.gateway
+            strayQueuedAtDrain[route.ip] = drainsSent
             if let earlier = straySuffixes[route.ip], earlier.gateway == route.gateway {
                 straySuffixes[route.ip] = (route.gateway, earlier.suffixes.union([route.suffix]))
             } else {
@@ -931,7 +976,8 @@ final class WildcardEngine {
         }
     }
 
-    private static func gatewayString(_ route: RouteKernel.KernelRoute) -> String? {
+    /// A kernel route's gateway as the helper names it: an address, or `iface:<name>`.
+    static func gatewayString(_ route: RouteKernel.KernelRoute) -> String? {
         if let address = route.gatewayAddress { return WildcardIPv4.dotted(address) }
         if let index = route.gatewayInterfaceIndex {
             var name = [CChar](repeating: 0, count: Int(IF_NAMESIZE))

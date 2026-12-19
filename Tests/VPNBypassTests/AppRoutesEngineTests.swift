@@ -1201,10 +1201,34 @@ final class AppRoutesEngineTests: XCTestCase {
         XCTAssertEqual(WildcardLedger.load(from: ledgerURL).relinquished, ["151.101.1.2": "192.168.1.1"])
         XCTAssertTrue(engine.sweepKeeps(table: helper.table).contains("151.101.1.2"),
                       "the startup sweep would delete another program's route")
-        // Moved again (or gone): no longer kept, and forgotten.
+        // Moved again (G2 to G3), tag kept: still not ours, still kept, the gateway followed.
         helper.ours["151.101.1.2"] = "192.168.1.7"
+        XCTAssertTrue(engine.sweepKeeps(table: helper.table).contains("151.101.1.2"),
+                      "a second move made the startup sweep delete another program's route")
+        XCTAssertEqual(WildcardLedger.load(from: ledgerURL).relinquished, ["151.101.1.2": "192.168.1.7"])
+        // Gone: no longer kept, and forgotten.
+        helper.ours["151.101.1.2"] = nil
         XCTAssertFalse(engine.sweepKeeps(table: helper.table).contains("151.101.1.2"))
         XCTAssertNil(WildcardLedger.load(from: ledgerURL).relinquished)
+    }
+
+    /// Many relinquished addresses whose routes are all still there: none is evicted, so the
+    /// startup sweep keeps every one; the ones whose route has gone are the only ones forgotten.
+    func testRelinquishedAddressesAreNeverEvictedWhileTheirRoutesRemain() async throws {
+        let ips = (0..<1100).map { "151.\(101 + $0 / 250).\($0 % 250).9" }
+        for ip in ips { helper.ours[ip] = "192.168.1.1" }
+        try seedLedger(ips.map { (iinaID.uuidString, $0, clock) },
+                       gateways: Dictionary(uniqueKeysWithValues: ips.map { ($0, gw) }))
+        await activate()
+        for _ in 0..<200 where !engine.launchLedgerHandled { await Task.yield() }
+        XCTAssertTrue(engine.launchLedgerHandled)
+        XCTAssertTrue(helper.removes.isEmpty)
+        XCTAssertEqual(WildcardLedger.load(from: ledgerURL).relinquished?.count, ips.count, "a live exemption was evicted")
+        helper.ours[ips[0]] = nil
+        let keep = engine.sweepKeeps(table: helper.table)
+        XCTAssertTrue(Set(ips.dropFirst()).isSubset(of: keep), "the startup sweep would delete another program's route")
+        XCTAssertFalse(keep.contains(ips[0]))
+        XCTAssertEqual(WildcardLedger.load(from: ledgerURL).relinquished?.count, ips.count - 1)
     }
 
     /// A crash after the add but before the confirmation's save: the row names the old gateway
