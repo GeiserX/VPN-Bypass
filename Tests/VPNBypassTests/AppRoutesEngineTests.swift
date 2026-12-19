@@ -1310,6 +1310,23 @@ final class AppRoutesEngineTests: XCTestCase {
         XCTAssertTrue(engine.sweepKeeps(table: helper.table).contains("151.101.1.1"))
     }
 
+    /// Moved onto an interface route (a VPN client's link gateway), our tag kept: relinquished
+    /// with that interface, so the startup sweep keeps it too.
+    func testALiveRouteMovedOntoAnInterfaceIsRelinquished() async {
+        await learnOne("151.101.1.5")
+        helper.ours["151.101.1.5"] = nil
+        let link = RouteKernel.KernelRoute(destination: WildcardIPv4.parse("151.101.1.5")!, prefix: nil, gatewayAddress: nil,
+                                           gatewayInterfaceIndex: UInt16(if_nametoindex("lo0")),
+                                           flags: Int32(RTF_UP | RTF_STATIC | RTF_HOST | RTF_PROTO1))
+        engine.kernelTable = { [helper] in helper!.table + [link] }
+        await engine.maintenanceForTests()
+        XCTAssertTrue(appRoutes().isEmpty)
+        XCTAssertTrue(helper.removes.isEmpty)
+        XCTAssertEqual(engine.ledger.relinquished, ["151.101.1.5": "iface:lo0"])
+        XCTAssertTrue(engine.sweepKeeps(table: helper.table + [link]).contains("151.101.1.5"),
+                      "the startup sweep would delete a route moved onto an interface")
+    }
+
     /// A relinquished route moved on to the current gateway: a listed app's connection to it does
     /// not claim it (an add would find it in place), so turning Routes off cannot delete it. Once
     /// it has gone, a fresh install goes ahead and the address is ours again.

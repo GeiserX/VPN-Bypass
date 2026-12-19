@@ -608,8 +608,15 @@ final class AppRoutesEngine: ObservableObject {
                    uniquingKeysWith: { first, _ in first })
     }
 
+    /// An address, or `iface:<name>` for an interface route (another program may change ours to
+    /// one); nil only when the interface index no longer resolves.
     static func gatewayString(_ route: RouteKernel.KernelRoute) -> String? {
-        route.gatewayAddress.map(WildcardIPv4.dotted)
+        WildcardEngine.gatewayString(route)
+    }
+
+    /// The gateway to record for a relinquished route: an unresolvable one still counts.
+    private static func relinquishedGateway(_ route: RouteKernel.KernelRoute) -> String {
+        gatewayString(route) ?? "unknown"
     }
 
     /// Addresses an add installed that nothing may keep: removed at once through the guarded
@@ -685,9 +692,17 @@ final class AppRoutesEngine: ObservableObject {
                 // An add still waiting for the helper wrote this row ahead (`install`): it is that
                 // add's to keep or forget, and the kernel may not show its route yet.
                 if manager.pendingAppKernelAdds[ip] != nil { continue }
-                guard let kernel = ours[ip], let kernelGateway = Self.gatewayString(kernel) else {
+                guard let kernel = ours[ip] else {
                     // Not ours in the kernel: nothing to remove.
                     ledger.remove(ip, suffix: rule)
+                    ledgerDirty = true
+                    continue
+                }
+                // Ours by tag through a gateway that no longer resolves (an interface gone): not
+                // the route we installed through an address. Left alone, as below.
+                guard let kernelGateway = Self.gatewayString(kernel) else {
+                    ledger.remove(ip, suffix: rule)
+                    relinquish(ip, gateway: Self.relinquishedGateway(kernel))
                     ledgerDirty = true
                     continue
                 }
@@ -1218,8 +1233,9 @@ final class AppRoutesEngine: ObservableObject {
         // gateway there, or an add is out for the address: then this app moved it (a listed
         // route's install changes a route in place).
         for ip in Set(vanished.map(\.destination)) {
-            guard let kernel = ours[ip], let moved = Self.gatewayString(kernel),
-                  !manager.activeRoutes.contains(where: { $0.destination == ip && $0.gateway == moved }),
+            guard let kernel = ours[ip] else { continue }
+            let moved = Self.relinquishedGateway(kernel)
+            guard !manager.activeRoutes.contains(where: { $0.destination == ip && $0.gateway == moved }),
                   !manager.pendingKernelAdds.contains(ip), manager.pendingAppKernelAdds[ip] == nil else { continue }
             relinquish(ip, gateway: moved)
         }
