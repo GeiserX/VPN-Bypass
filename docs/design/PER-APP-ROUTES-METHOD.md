@@ -525,7 +525,7 @@ public enum AppRoutesState: Equatable, Sendable {
    - Used in the `.physical` branch (`:337-344`) **and** for the Block branch's upstream for excluded names (`:302-304`), but only when every excluded name's first claim is a Direct (or Block) rule (`Configured.excludedLeavePhysical`). An exception an earlier rule sends into a tunnel or to a proxy is never asked of the resolver on this Mac: it stays unanswered, as before 6.7.0, and the block holds. **Never** for `.vpn` or `.pinned`.
    - When `local` holds and `localUpstreamSupported` holds → `WildcardSpec(..., upstream: servers.prefix(4), localUpstream: true, localRefuseTeams:)`.
    - Users whose wildcards work today keep the same upstream.
-2. **Spec validation** (`WildcardDNS.swift:1077-1082`): a `127.` upstream is accepted **only** when `local == "1"`, **every** upstream is in 127/8 and not `127.0.0.0`, and the spec is not `intoTunnel` (a Block spec with an upstream for its excluded names may carry it). Without `local`, today's refusal stays.
+2. **Spec validation** (`WildcardDNS.swift:1098-1117`): a `127.` upstream is accepted **only** when `local == "1"`, **every** upstream is in 127/8 and not `127.0.0.0`, and the spec is not `intoTunnel` (a Block spec with an upstream for its excluded names may carry it). Without `local`, today's refusal stays.
 3. **Skip texts** (English log, `WildcardEngine.swift:184-189`):
    - helper too old: `"en3's only DNS server is on this Mac (127.0.0.54); the helper needs an update to ask it"`
    - nothing at all: `"no DNS server is known for en3, and Fallback DNS has no IPv4 server (DoH and DoT entries can't serve wildcards)"`
@@ -696,7 +696,7 @@ Profiles: 2, one in use (the Apps list belongs to each profile)
 - `WildcardSpecLocalTests`:
   - local round trip incl. `localRefuseTeams`;
   - local mixing loopback and public → nil;
-  - local + block → nil; local + intoTunnel → nil;
+  - local + bare block (no upstream) → nil; local + intoTunnel → nil; a block with an upstream for its excluded names may be local;
   - non-local `127.x` → nil; `127.0.0.0` → nil.
 - `WildcardDelegationTests` stay green. `HelperVersionDriftTests` passes at 2.12.0. `scripts/check-helper-version.py` passes.
 - Forwarder loop cap and owner check: covered by a pure `LocalUpstreamGate.admit(name:type:inFlight:)` and `LocalUpstreamGate.verdict(team:refuse:)` in `WildcardDNS.swift`, tested from the app target. `Helper/` is not in the SPM test targets (`Package.swift:57-64`).
