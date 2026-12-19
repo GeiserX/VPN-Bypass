@@ -483,6 +483,10 @@ enum ClassicControl {
         if strays > 0 {
             message += "; \(strays) wildcard route\(strays == 1 ? "" : "s") learned just before the clear \(strays == 1 ? "is" : "are") still being removed"
         }
+        let exhausted = rm.wildcards.exhaustedStrayCount
+        if exhausted > 0 {
+            message += "; \(exhausted) wildcard route\(exhausted == 1 ? "" : "s") could not be removed and \(exhausted == 1 ? "is" : "are") left for the next launch"
+        }
         return ok(ControlResult(message: message))
     }
 
