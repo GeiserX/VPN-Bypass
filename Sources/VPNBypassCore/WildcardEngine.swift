@@ -683,7 +683,13 @@ final class WildcardEngine {
             // after `strayWaitLimit` rounds it is given up and reported, and the quit, when the
             // forwarder stops, gives it its last delete. The guarded delete needs no wait: the
             // helper keeps what was answered since the last drain.
-            if route != nil, !guardedDelete(gateway: gateway), sharesGateway(ip: ip, gateway: gateway) {
+            // A readable table with no host route there: nothing left to delete. A delete now could
+            // only take a route installed since the read (a served wildcard's new one, say).
+            if table != nil, route == nil {
+                forgetStray(ip)
+                continue
+            }
+            if !guardedDelete(gateway: gateway), sharesGateway(ip: ip, gateway: gateway) {
                 wait(ip, gateway: gateway, shared: true)
             }
         }
@@ -923,6 +929,8 @@ final class WildcardEngine {
 
     /// The stray removal running now, for tests to wait on.
     var strayRemovalForTests: Task<Void, Never>? { strayRemoval }
+    /// The strays waiting, with their gateways, for tests.
+    var pendingStraysForTests: [String: String] { pendingStrays }
 
     // MARK: - Keeping learned routes right
 

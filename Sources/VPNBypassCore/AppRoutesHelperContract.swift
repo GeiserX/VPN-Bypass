@@ -18,8 +18,12 @@ struct AppRoutesInstallReply: Equatable {
 struct AppRoutesRemoveReply: Equatable {
     /// Gone, or never there.
     var removed: [String]
-    /// Not ours, another gateway, a block, or the delete failed.
+    /// Not ours, another gateway, a block, a wildcard's record waiting for the next drain, or the
+    /// delete failed.
     var kept: [String]
+    /// The kept ones for which the helper wrote nothing to the routing socket (all but a failed
+    /// delete).
+    var unwritten: [String] = []
 }
 
 @MainActor

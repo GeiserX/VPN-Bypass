@@ -1076,9 +1076,23 @@ final class LearnedWildcardRouteTests: XCTestCase {
 
     private var savedConfig = Config()
 
+    private var savedKernelTable: (() -> [RouteKernel.KernelRoute]?)?
+
     override func setUp() {
         super.setUp()
         let rm = RouteManager.shared
+        // A routing table where every stray waiting still has its route of ours through its
+        // gateway (a stray with no route left is forgotten, not deleted); a test that needs
+        // another table sets its own.
+        let engine = rm.wildcards
+        savedKernelTable = engine.kernelTable
+        engine.kernelTable = { [weak engine] in
+            (engine?.pendingStraysForTests ?? [:]).compactMap { ip, gw in
+                guard let d = WildcardIPv4.parse(ip), let g = WildcardIPv4.parse(gw) else { return nil }
+                return RouteKernel.KernelRoute(destination: d, prefix: nil, gatewayAddress: g,
+                                               gatewayInterfaceIndex: nil, flags: RTF_PROTO1 | RTF_HOST)
+            }
+        }
         savedConfig = rm.config
         rm.config.manageHostsFile = false
         // The wildcard stays configured, so an engine pass the commit starts keeps its routes.
@@ -1089,6 +1103,7 @@ final class LearnedWildcardRouteTests: XCTestCase {
 
     override func tearDown() {
         let rm = RouteManager.shared
+        if let savedKernelTable { rm.wildcards.kernelTable = savedKernelTable }
         rm.removeRoutesBatchOverrideForTests = nil
         rm.isVPNConnected = false
         rm.activeRoutes = []
@@ -1287,8 +1302,9 @@ final class LearnedWildcardRouteTests: XCTestCase {
 
     /// A stray's route of ours that now goes through another gateway was installed by a
     /// successor (a tunnel wildcard, say): a delete by destination would take it, so it stays.
-    /// One through its own gateway, or with no route of ours, is deleted. A delete still out is
-    /// counted as pending.
+    /// One through its own gateway is deleted; one with no host route left is forgotten (a delete
+    /// could only take a route installed since the read). A delete still out is counted as
+    /// pending.
     func testAStrayWhoseRouteMovedToAnotherGatewayIsLeftAlone() async {
         let rm = RouteManager.shared
         let engine = rm.wildcards
@@ -1312,8 +1328,8 @@ final class LearnedWildcardRouteTests: XCTestCase {
             LearnedWildcardRoute(ip: $0, suffix: "example.com", gateway: "192.168.10.1")
         })
         await engine.strayRemovalForTests?.value
-        XCTAssertEqual(calls, [["34.9.9.2", "34.9.9.3"]], "a successor's route through another gateway was deleted")
-        XCTAssertEqual(pendingDuringDelete, 2, "a delete still out was not counted as pending")
+        XCTAssertEqual(calls, [["34.9.9.2"]], "a successor's route through another gateway, or an absent one, was deleted")
+        XCTAssertEqual(pendingDuringDelete, 1, "a delete still out was not counted as pending")
         XCTAssertEqual(engine.pendingStrayCount, 0)
     }
 
@@ -1385,7 +1401,10 @@ final class LearnedWildcardRouteTests: XCTestCase {
         XCTAssertEqual(engine.exhaustedStrayCount, 2)
         rm.activeRoutes = [.init(destination: "34.9.7.2", gateway: "192.168.10.1", source: "listed.example.org", timestamp: Date())]
         // The table reads again by the quit (an unreadable one at quit: the next test).
-        engine.kernelTable = { [] }
+        let left = RouteKernel.KernelRoute(destination: WildcardIPv4.parse("34.9.7.1")!, prefix: nil,
+                                           gatewayAddress: WildcardIPv4.parse("192.168.10.1")!,
+                                           gatewayInterfaceIndex: nil, flags: RTF_PROTO1 | RTF_HOST)
+        engine.kernelTable = { [left] }
         rm.beginShutdown()
         await engine.removeStraysForQuit()
         XCTAssertEqual(calls, [["34.9.7.1"]], "a stray given up earlier was not tried at quit, or an owned one was")
@@ -1453,7 +1472,11 @@ final class LearnedWildcardRouteTests: XCTestCase {
         let untagged = RouteKernel.KernelRoute(destination: WildcardIPv4.parse("34.9.6.4")!, prefix: nil,
                                                gatewayAddress: WildcardIPv4.parse("192.168.10.1")!,
                                                gatewayInterfaceIndex: nil, flags: RTF_HOST)
-        engine.kernelTable = { fake.table + [untagged] }
+        // An interface route of ours (lo0 exists on every Mac, so its name resolves).
+        let viaInterface = RouteKernel.KernelRoute(destination: WildcardIPv4.parse("34.9.6.3")!, prefix: nil,
+                                                   gatewayAddress: nil, gatewayInterfaceIndex: UInt16(if_nametoindex("lo0")),
+                                                   flags: RTF_PROTO1 | RTF_HOST)
+        engine.kernelTable = { fake.table + [untagged, viaInterface] }
         var byDestination: [[String]] = []
         rm.removeRoutesBatchOverrideForTests = { dests in
             byDestination.append(dests.sorted())
@@ -1462,7 +1485,7 @@ final class LearnedWildcardRouteTests: XCTestCase {
         engine.record([
             LearnedWildcardRoute(ip: "34.9.6.1", suffix: "example.com", gateway: "192.168.10.1"),
             LearnedWildcardRoute(ip: "34.9.6.2", suffix: "example.com", gateway: "192.168.10.1"),
-            LearnedWildcardRoute(ip: "34.9.6.3", suffix: "example.com", gateway: "iface:utun4"),
+            LearnedWildcardRoute(ip: "34.9.6.3", suffix: "example.com", gateway: "iface:lo0"),
             LearnedWildcardRoute(ip: "34.9.6.4", suffix: "example.com", gateway: "192.168.10.1"),
         ])
         for _ in 0..<100 where engine.strayRemovalForTests != nil {
@@ -1608,7 +1631,12 @@ final class LearnedWildcardRouteTests: XCTestCase {
             LearnedWildcardRoute(ip: "34.9.6.3", suffix: "old.net", gateway: "192.168.10.1"),
         ])
         engine.resumeForTests(planned: [tunnel])
+        let passes = engine.strayPassesForTests
         rm.releaseRouteOperation()
+        // After two selections both still wait in the queue: not deleted, not given up yet.
+        for _ in 0..<300 where engine.strayPassesForTests < passes + 2 { try? await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(Set(engine.pendingStraysForTests.keys), ["34.9.6.1", "34.9.6.2"], "a shared stray left the queue at once")
+        XCTAssertEqual(engine.exhaustedStrayCount, 0)
         await engine.strayRemovalForTests?.value
         XCTAssertEqual(calls, [["34.9.6.3"]], "a stray the served tunnel wildcard may answer from was deleted by destination")
         XCTAssertEqual(engine.pendingStrayCount, 0)

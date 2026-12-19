@@ -213,16 +213,19 @@ enum WildcardPlanner {
                 defer {
                     // A claim an earlier rule's suffix already covers whole can never win: it sends
                     // nothing another way, so it is no away claim (it still counts as a claim).
-                    let covered = claimedSuffixes
+                    // Decided against the earlier rules only, before this rule's suffixes go in.
+                    let shadowed: Set<String> = away
+                        ? Set((suffixes + blockedNames + names).filter { domains(of: $0).contains(where: claimedSuffixes.contains) })
+                        : []
                     for suffix in suffixes + blockedNames {
                         claimedSuffixes.insert(suffix)
                         guard claimedEntries.insert(suffix).inserted else { continue }
                         let entry = WildcardDomain.entry(for: suffix)
-                        if away, !domains(of: suffix).contains(where: covered.contains) { claimedAway.insert(entry) }
+                        if away, !shadowed.contains(suffix) { claimedAway.insert(entry) }
                         for above in domains(of: suffix) { wildcardsUnder[above, default: []].append(entry) }
                     }
                     for name in names where claimedNameSet.insert(name).inserted {
-                        if away, !domains(of: name).contains(where: covered.contains) { claimedAway.insert(name) }
+                        if away, !shadowed.contains(name) { claimedAway.insert(name) }
                         for above in domains(of: name) { namesUnder[above, default: []].append(name) }
                     }
                 }

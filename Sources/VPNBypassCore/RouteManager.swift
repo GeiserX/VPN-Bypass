@@ -6501,9 +6501,10 @@ final class RouteManager: ObservableObject {
     /// may install the route after this read, and the delete then takes it), or the table cannot be
     /// read. The helper answers any other address without writing (no route: removed; a block or
     /// another gateway: kept), and that must not count. A reply that kept every route it could
-    /// have deleted (a running wildcard answered from it since its last drain, or the delete
-    /// failed) confirms no write: the stamp is taken back, unless something else stamped since or
-    /// a drop already used it. Every guarded delete goes through here.
+    /// have deleted without writing (`unwritten`: a running wildcard answered from it since its
+    /// last drain) confirms no write: the stamp is taken back, unless something else stamped since
+    /// or a drop already used it. A failed delete was written, and keeps it. Every guarded delete
+    /// goes through here.
     func removeAppRoutesTracked(_ ips: [String], gateway: String, via helper: AppRoutesHelper) async -> AppRoutesRemoveReply? {
         guard !ips.isEmpty else { return await helper.removeAppRoutes(ips, gateway: gateway) }
         let table = (appDeleteTableForTests ?? RouteKernel.currentTable)()
@@ -6516,7 +6517,7 @@ final class RouteManager: ObservableObject {
         let stamp = Date()
         lastKernelBurstAt = stamp
         let reply = await helper.removeAppRoutes(ips, gateway: gateway)
-        if let reply, !inFlight, let deletable, deletable.isSubset(of: Set(reply.kept)) {
+        if let reply, !inFlight, let deletable, deletable.isSubset(of: Set(reply.unwritten)) {
             // Confirmed no write: this stamp is withdrawn, also for a later call that saved it as
             // its own `before` (overlapping no-ops), which then goes back past it.
             withdrawnBursts = withdrawnBursts.filter { stamp.timeIntervalSince($0.key) < 120 }

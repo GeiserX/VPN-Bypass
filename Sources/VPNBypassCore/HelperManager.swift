@@ -572,8 +572,8 @@ final class HelperManager: ObservableObject {
                 once.complete(nil)
                 return
             }
-            helper.removeAppRoutes(ips: ips, gateway: gateway) { removed, kept in
-                once.complete(AppRoutesRemoveReply(removed: removed, kept: kept))
+            helper.removeAppRoutes(ips: ips, gateway: gateway) { removed, kept, unwritten in
+                once.complete(AppRoutesRemoveReply(removed: removed, kept: kept, unwritten: unwritten))
             }
         }
     }

@@ -766,27 +766,30 @@ class HelperTool: NSObject, HelperProtocol {
     }
 
     func removeAppRoutes(ips: [String], gateway: String,
-                         withReply reply: @escaping ([String], [String]) -> Void) {
+                         withReply reply: @escaping ([String], [String], [String]) -> Void) {
         guard ips.count <= 64, isValidGateway(gateway) else {
-            reply([], ips)
+            reply([], ips, ips)
             return
         }
         Self.priorityLane.submit(on: Self.routeQueue) { [weak self] in
-            guard let self else { reply([], ips); return }
+            guard let self else { reply([], ips, ips); return }
             var removed: [String] = []
             var kept: [String] = []
+            // Kept with no write to the routing socket: the app does not count these as a burst.
+            var unwritten: [String] = []
             var seen = Set<String>()
             for ip in ips where seen.insert(ip).inserted {
-                guard isValidIP(ip) else { kept.append(ip); continue }
+                guard isValidIP(ip) else { kept.append(ip); unwritten.append(ip); continue }
                 // The route table can change while this paced batch is running. Re-read ownership
                 // immediately before each delete so a replacement by another program is kept.
-                guard let snapshot = self.appRouteSnapshot() else { kept.append(ip); continue }
+                guard let snapshot = self.appRouteSnapshot() else { kept.append(ip); unwritten.append(ip); continue }
                 guard let current = snapshot[ip] else {
                     removed.append(ip)
                     continue
                 }
                 guard RouteKernel.appRouteMayGo(current: current, gateway: gateway) else {
                     kept.append(ip)
+                    unwritten.append(ip)
                     continue
                 }
                 // A wildcard answered with this route and its record waits for the app's next
@@ -794,12 +797,14 @@ class HelperTool: NSObject, HelperProtocol {
                 // drain lists the wildcard as an owner it drops its own entry without a delete.
                 if WildcardForwarder.shared.learnedSinceDrain(ip: ip, gateway: gateway) {
                     kept.append(ip)
+                    unwritten.append(ip)
                     continue
                 }
+                // A failed delete was still written to the routing socket: kept, not unwritten.
                 let result = self.deleteRoute(destination: ip)
                 result.success ? removed.append(ip) : kept.append(ip)
             }
-            reply(removed, kept)
+            reply(removed, kept, unwritten)
         }
     }
 

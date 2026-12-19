@@ -56,19 +56,25 @@ final class FakeAppRoutesHelper: AppRoutesHelper {
         guard answerRemoves else { return nil }
         var removed: [String] = []
         var kept: [String] = []
+        var unwritten: [String] = []
         for ip in ips {
             if keepOnce.remove(ip) != nil {
                 kept.append(ip)
+                unwritten.append(ip)
                 continue
             }
-            if others[ip] != nil || (ours[ip] != nil && ours[ip] != gateway) || stuck.contains(ip) {
+            if others[ip] != nil || (ours[ip] != nil && ours[ip] != gateway) {
+                kept.append(ip)
+                unwritten.append(ip)
+            } else if stuck.contains(ip) {
+                // A failed delete: written, then kept.
                 kept.append(ip)
             } else {
                 ours[ip] = nil
                 removed.append(ip)
             }
         }
-        return AppRoutesRemoveReply(removed: removed, kept: kept)
+        return AppRoutesRemoveReply(removed: removed, kept: kept, unwritten: unwritten)
     }
 
     var removedIPs: [String] { removes.flatMap(\.ips) }
@@ -1172,12 +1178,27 @@ final class AppRoutesEngineTests: XCTestCase {
         helper.ours = ["151.101.9.1": gw]
         helper.keepOnce = ["151.101.9.1"]
         rm.lastKernelBurstAtForTests = nil
-        // Kept (a wildcard answered from it since its last drain): no write, the stamp goes back.
+        // Stamped before the reply (a drop seen during the call counts); kept without a write (a
+        // wildcard answered from it since its last drain): the stamp goes back.
+        var stampedDuring: Date?
+        helper.duringRemove = { [unowned self] in stampedDuring = self.rm.lastKernelBurstAtForTests }
         _ = await rm.removeAppRoutesTracked(["151.101.9.1"], gateway: gw, via: helper)
+        XCTAssertNotNil(stampedDuring, "a possible write was not stamped before the reply")
         XCTAssertNil(rm.lastKernelBurstAtForTests, "a delete the helper kept counted as a write")
-        // Removed: a write.
+        // Removed: a write, stamped before the reply.
+        stampedDuring = nil
+        helper.duringRemove = { [unowned self] in stampedDuring = self.rm.lastKernelBurstAtForTests }
         _ = await rm.removeAppRoutesTracked(["151.101.9.1"], gateway: gw, via: helper)
+        XCTAssertNotNil(stampedDuring)
         XCTAssertNotNil(rm.lastKernelBurstAtForTests)
+        // A failed delete was written: the stamp stays.
+        rm.lastKernelBurstAtForTests = nil
+        helper.ours["151.101.9.1"] = gw
+        helper.stuck = ["151.101.9.1"]
+        _ = await rm.removeAppRoutesTracked(["151.101.9.1"], gateway: gw, via: helper)
+        XCTAssertNotNil(rm.lastKernelBurstAtForTests, "a failed delete, which was written, was not counted")
+        helper.stuck = []
+        helper.ours["151.101.9.1"] = nil
         // No route of ours now and nothing in flight: no write.
         rm.lastKernelBurstAtForTests = nil
         _ = await rm.removeAppRoutesTracked(["151.101.9.1"], gateway: gw, via: helper)
@@ -1195,11 +1216,11 @@ final class AppRoutesEngineTests: XCTestCase {
         defer {
             rm.appDeleteTableForTests = nil
             rm.lastKernelBurstAtForTests = nil
-            helper.stuck = []
+            helper.keepOnce = []
         }
         rm.appDeleteTableForTests = { [helper] in helper!.table }
         helper.ours = ["151.101.9.3": gw]
-        helper.stuck = ["151.101.9.3"]
+        helper.keepOnce = ["151.101.9.3"]
         rm.lastKernelBurstAtForTests = nil
         var release = false
         var secondIn = false
@@ -1211,6 +1232,8 @@ final class AppRoutesEngineTests: XCTestCase {
             while !secondIn { await Task.yield() }
         }
         _ = await rm.removeAppRoutesTracked(["151.101.9.3"], gateway: gw, via: helper)
+        // The second is kept without a write too.
+        helper.keepOnce = ["151.101.9.3"]
         release = true
         await second?.value
         XCTAssertNil(rm.lastKernelBurstAtForTests, "an overlapping no-op went back to a withdrawn stamp")
@@ -1267,6 +1290,24 @@ final class AppRoutesEngineTests: XCTestCase {
         helper.ours["151.101.1.2"] = nil
         XCTAssertFalse(engine.sweepKeeps(table: helper.table).contains("151.101.1.2"))
         XCTAssertNil(WildcardLedger.load(from: ledgerURL).relinquished)
+    }
+
+    /// Another program changes a live per-app route in place (another gateway, our tag kept): the
+    /// maintenance forgets the entry without a delete and records the address as relinquished, so
+    /// the next launch's startup sweep keeps it. One that simply went is not recorded.
+    func testALiveRouteAnotherProgramMovedIsRelinquished() async {
+        await activate()
+        connections = [conn("151.101.1.1"), conn("151.101.1.4")]
+        await engine.tickForTests()
+        XCTAssertEqual(appRoutes().count, 2)
+        connections = []
+        helper.ours["151.101.1.1"] = "192.168.1.7"
+        helper.ours["151.101.1.4"] = nil
+        await engine.maintenanceForTests()
+        XCTAssertTrue(appRoutes().isEmpty)
+        XCTAssertTrue(helper.removes.isEmpty, "a route another program changed was deleted")
+        XCTAssertEqual(engine.ledger.relinquished, ["151.101.1.1": "192.168.1.7"], "a gone route was recorded, or a moved one was not")
+        XCTAssertTrue(engine.sweepKeeps(table: helper.table).contains("151.101.1.1"))
     }
 
     /// A relinquished route moved on to the current gateway: a listed app's connection to it does

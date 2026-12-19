@@ -177,9 +177,11 @@ protocol HelperProtocol {
     /// Removes the host routes at `ips` that are ours (RTF_PROTO1), not blocks, and go to `gateway`;
     /// leaves every other route alone. An absent route counts as removed. On `routeQueue`, one table
     /// read. At most 64. Since 2.12.0.
-    /// - reply: removed; kept (not ours, another gateway, a block, or the delete failed).
+    /// - reply: removed; kept (not ours, another gateway, a block, a wildcard's record waiting for
+    ///   the next drain, or the delete failed); and the kept ones for which nothing was written to
+    ///   the routing socket (every kept one but a failed delete).
     func removeAppRoutes(ips: [String], gateway: String,
-                         withReply reply: @escaping ([String], [String]) -> Void)
+                         withReply reply: @escaping ([String], [String], [String]) -> Void)
 }
 
 // MARK: - Helper Constants

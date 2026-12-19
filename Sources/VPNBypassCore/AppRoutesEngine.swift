@@ -1195,7 +1195,9 @@ final class AppRoutesEngine: ObservableObject {
     }
 
     /// An entry whose route left the kernel (the network changed under it) is forgotten without
-    /// a delete; the next sighting learns it again through the guarded add.
+    /// a delete; the next sighting learns it again through the guarded add. One whose route is
+    /// still there with our tag through another gateway was changed in place by another program:
+    /// relinquished, as at launch, so the startup sweep and a later add leave it alone.
     private func forgetVanished() {
         let held = heldRoutes()
         guard !held.isEmpty, let table = kernelTable() else { return }
@@ -1211,6 +1213,15 @@ final class AppRoutesEngine: ObservableObject {
             guard let rule = AppRouteSource.ruleID(of: route.source) else { continue }
             ledger.remove(route.destination, suffix: rule)
             firstSeen[Self.key(rule, route.destination)] = nil
+        }
+        // After the rows go (a row clears the record). Not when an entry of ours goes through that
+        // gateway there, or an add is out for the address: then this app moved it (a listed
+        // route's install changes a route in place).
+        for ip in Set(vanished.map(\.destination)) {
+            guard let kernel = ours[ip], let moved = Self.gatewayString(kernel),
+                  !manager.activeRoutes.contains(where: { $0.destination == ip && $0.gateway == moved }),
+                  !manager.pendingKernelAdds.contains(ip), manager.pendingAppKernelAdds[ip] == nil else { continue }
+            relinquish(ip, gateway: moved)
         }
         ledgerDirty = true
         manager.log(.info, "Per-app routing (Routes): \(Set(vanished.map(\.destination)).count) route(s) no longer in the routing table, forgotten")
