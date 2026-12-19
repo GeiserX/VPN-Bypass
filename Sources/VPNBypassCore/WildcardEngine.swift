@@ -153,10 +153,7 @@ final class WildcardEngine {
     /// has taken over since is that owner's now, and is forgotten here.
     var exhaustedStrayCount: Int {
         guard !strayExhausted.isEmpty else { return 0 }
-        // Committed owners only: an add still out may fail and leave the route ours again.
-        let owners = Set(manager.activeRoutes.map(\.destination))
-            .union(manager.ruleBlocks.map(\.destination))
-            .union(manager.blockedDestinations)
+        let owners = committedStrayOwners()
         for ip in strayExhausted.keys where owners.contains(ip) { strayExhausted[ip] = nil }
         return strayExhausted.count
     }
@@ -477,9 +474,15 @@ final class WildcardEngine {
     /// The addresses something other than a stray holds: a tracked route (listed, per-app or
     /// learned), an add still out, or a block (a delete by destination would open it).
     private func strayOwners() -> Set<String> {
-        Set(manager.activeRoutes.map(\.destination))
+        committedStrayOwners()
             .union(manager.pendingKernelAdds)
             .union(manager.pendingAppKernelAdds.keys)
+    }
+
+    /// The owners that hold an address for good: a tracked route or a block. An add still out
+    /// may fail and leave the route ours again, so only these clear a stray that was given up.
+    private func committedStrayOwners() -> Set<String> {
+        Set(manager.activeRoutes.map(\.destination))
             .union(manager.ruleBlocks.map(\.destination))
             .union(manager.blockedDestinations)
     }
@@ -499,7 +502,10 @@ final class WildcardEngine {
             strayUnreadableTables += 1
             guard strayUnreadableTables >= Self.strayUnreadableLimit else { return nil }
             strayUnreadableTables = 0
-            let left = pendingStrays.filter { !owners.contains($0.key) }
+            // An add still out protects an address from a delete but may fail: such an address
+            // stays reported until its add commits (`exhaustedStrayCount`).
+            let committed = committedStrayOwners()
+            let left = pendingStrays.filter { !committed.contains($0.key) }
             for ip in pendingStrays.keys { strayFailures[ip] = nil }
             pendingStrays = [:]
             if !left.isEmpty {
@@ -671,9 +677,7 @@ final class WildcardEngine {
         // Strays given up earlier (failed deletes, an unreadable table) get a last try: no
         // successor exists at quit, and otherwise they stay until the next launch.
         if !strayExhausted.isEmpty {
-            let committed = Set(manager.activeRoutes.map(\.destination))
-                .union(manager.ruleBlocks.map(\.destination))
-                .union(manager.blockedDestinations)
+            let committed = committedStrayOwners()
             for (ip, gateway) in strayExhausted where !committed.contains(ip) && pendingStrays[ip] == nil {
                 pendingStrays[ip] = gateway
             }

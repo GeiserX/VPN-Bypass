@@ -1325,10 +1325,16 @@ final class LearnedWildcardRouteTests: XCTestCase {
             calls += 1
             return (dests.count, 0, [], nil)
         }
-        engine.record([LearnedWildcardRoute(ip: "34.9.8.1", suffix: "example.com", gateway: "192.168.10.1")])
+        // 34.9.8.2 has a listed add still out when the strays are given up: it protects the
+        // address from a delete but may fail, so the address is still reported.
+        rm.pendingKernelAdds = ["34.9.8.2"]
+        engine.record(["34.9.8.1", "34.9.8.2"].map { LearnedWildcardRoute(ip: $0, suffix: "example.com", gateway: "192.168.10.1") })
         await engine.strayRemovalForTests?.value
         XCTAssertEqual(calls, 0, "a stray was deleted with no gateway check")
         XCTAssertEqual(engine.pendingStrayCount, 0)
+        XCTAssertEqual(engine.exhaustedStrayCount, 2, "a stray with only an add still out was dropped unreported")
+        rm.pendingKernelAdds = []
+        rm.activeRoutes = [.init(destination: "34.9.8.2", gateway: "192.168.10.1", source: "listed.example.org", timestamp: Date())]
         XCTAssertEqual(engine.exhaustedStrayCount, 1)
         // A listed add still out for the address protects it from a delete, but may fail:
         // the address stays reported until the add commits.
