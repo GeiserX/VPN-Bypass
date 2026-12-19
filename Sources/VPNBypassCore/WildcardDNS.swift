@@ -727,8 +727,10 @@ public struct WildcardLearnLimiter {
 /// the stub can otherwise create a tight recursion loop, so identical questions are capped.
 public enum LocalUpstreamGate {
     public static let maxIdenticalInFlight = 4
-    /// Recursive local resolvers get their own small pool, so they cannot consume every helper
-    /// listener slot while other wildcard upstreams are healthy.
+    /// The cap on forwarding work to a recursive local resolver: 8 exchanges in all, 4 identical.
+    /// It bounds that work only, not listener admission: a lookup takes a shared UDP slot (or,
+    /// over TCP, holds a shared slot for the connection) before this gate, so heavy recursion
+    /// can still delay other wildcard lookups until slots free up (design R11).
     public static let maxInFlight = 8
 
     public static func admit(name: String, type: UInt16, inFlight: [String: Int], totalInFlight: Int? = nil) -> Bool {

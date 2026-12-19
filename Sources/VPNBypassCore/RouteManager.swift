@@ -40,6 +40,7 @@ final class RouteManager: ObservableObject {
                left != routedAddressCount || direct != everythingElseDirect {
                 lastOutsideChange = nil
             }
+            if !recentAppDeletes.isEmpty { scheduleJoinedOwnerCheck() }
         }
     }
     /// VPN Only's listed addresses held back by blocks (reject routes) while the VPN is down,
@@ -3288,6 +3289,9 @@ final class RouteManager: ObservableObject {
                 removeFailures.removeAll { released.contains($0.target) }
             }
         }
+        // Nothing is tracked now: a late owner of one of these addresses is a fresh apply, which
+        // adds its own route.
+        recentAppDeletes = [:]
 
         // A removal with nothing installed is a no-op and must not hide the last apply's result.
         // Per-app routes count as installed: removing only those is an operation too. After the
@@ -6507,16 +6511,59 @@ final class RouteManager: ObservableObject {
     /// if a route that is not per-app now relies on one of these addresses, an apply or a
     /// wildcard drain joined it while the delete was out and its kernel route is gone, so put it
     /// back now (`reconcileMissingRoutes`). The 30-second restore does it when the lock is busy.
+    ///
+    /// An owner can also commit just after the delete returns: an apply or a wildcard drain whose
+    /// helper call overlapped the delete (the helper keeps an address a wildcard learned only
+    /// until the drain hands it over, R17). So a deleted address no entry tracked yet is watched
+    /// for `joinedOwnerWatch`; an entry that starts tracking it then gets the same restore at
+    /// once, not after up to 30 seconds through the VPN.
     func restoreAfterAppDelete(_ deleted: Set<String>) {
-        guard !deleted.isEmpty, activeRoutes.contains(where: {
-            deleted.contains($0.destination) && !AppRouteSource.isAppRoute($0.source)
-        }) else { return }
+        guard !deleted.isEmpty else { return }
+        let owned = Set(activeRoutes.lazy
+            .filter { deleted.contains($0.destination) && !AppRouteSource.isAppRoute($0.source) }
+            .map(\.destination))
+        let now = Date()
+        recentAppDeletes = recentAppDeletes.filter { now.timeIntervalSince($0.value) < Self.joinedOwnerWatch }
+        for ip in deleted.subtracting(owned) { recentAppDeletes[ip] = now }
+        guard !owned.isEmpty else { return }
         log(.warning, "Per-app routing (Routes): a listed route started using an address while Routes removed it; restoring it")
         appDeleteRestore = Task { await reconcileMissingRoutes() }
     }
 
-    /// The restore `restoreAfterAppDelete` started last, for tests to wait on.
+    /// The restore `restoreAfterAppDelete` or `checkJoinedOwners` started last, for tests to wait on.
     private(set) var appDeleteRestore: Task<Void, Never>?
+
+    /// How long an address a per-app delete removed is watched for an owner that joins late.
+    static let joinedOwnerWatch: TimeInterval = 30
+    /// Addresses a guarded per-app delete removed while no other entry tracked them, with when.
+    var recentAppDeletes: [String: Date] = [:]
+    private var joinedOwnerCheckScheduled = false
+
+    /// One check per run of the main actor, however many changes `activeRoutes` sees in it.
+    private func scheduleJoinedOwnerCheck() {
+        guard !joinedOwnerCheckScheduled else { return }
+        joinedOwnerCheckScheduled = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.joinedOwnerCheckScheduled = false
+            self.checkJoinedOwners()
+        }
+    }
+
+    /// An entry that is not per-app now tracks an address a per-app delete removed moments ago:
+    /// the route it relies on is gone, so put it back (`restoreAfterAppDelete`).
+    func checkJoinedOwners() {
+        let now = Date()
+        recentAppDeletes = recentAppDeletes.filter { now.timeIntervalSince($0.value) < Self.joinedOwnerWatch }
+        guard !recentAppDeletes.isEmpty else { return }
+        let joined = Set(activeRoutes.lazy
+            .filter { self.recentAppDeletes[$0.destination] != nil && !AppRouteSource.isAppRoute($0.source) }
+            .map(\.destination))
+        guard !joined.isEmpty else { return }
+        for ip in joined { recentAppDeletes[ip] = nil }
+        log(.warning, "Per-app routing (Routes): a route started using an address Routes had just removed; restoring it")
+        appDeleteRestore = Task { await reconcileMissingRoutes() }
+    }
 
     /// Acquire exclusive route operation lock. Returns false if another operation is running.
     /// @MainActor guarantees atomic check-and-set between await suspension points.

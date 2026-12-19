@@ -158,6 +158,7 @@ final class AppRoutesEngineTests: XCTestCase {
         rm.pendingAppKernelAdds = saved.pendingApp
         rm.setPauseStateForTests(nil)
         rm.reconcileTableForTests = nil
+        rm.recentAppDeletes = [:]
         rm.addRoutesBatchOverrideForTests = nil
         rm.removeRoutesBatchOverrideForTests = nil
         try? FileManager.default.removeItem(at: ledgerURL)
@@ -748,6 +749,47 @@ final class AppRoutesEngineTests: XCTestCase {
         await rm.appDeleteRestore?.value
         XCTAssertTrue(appRoutes().isEmpty)
         XCTAssertEqual(added, 0)
+    }
+
+    /// A wildcard drain (or an apply) whose helper call overlapped the delete can commit its
+    /// owner only after the delete returned: the route it relies on is gone, so it is put back at
+    /// once, not after up to 30 seconds through the VPN.
+    func testAnOwnerThatJoinsJustAfterTheDeleteIsRestored() async {
+        await learnOne()
+        var added: [String] = []
+        rm.reconcileTableForTests = { [unowned self] in self.helper.table }
+        rm.addRoutesBatchOverrideForTests = { batch in
+            added += batch.map { "\($0.destination) via \($0.gateway)" }
+            return (batch.count, 0, [], nil)
+        }
+        rm.isVPNConnected = false
+        await engine.syncForTests()
+        await rm.appDeleteRestore?.value
+        XCTAssertNil(helper.ours["151.101.1.1"], "the guarded delete took the kernel route")
+        XCTAssertTrue(added.isEmpty, "nothing relied on the address when the delete returned")
+
+        rm.activeRoutes.append(RouteManager.ActiveRoute(destination: "151.101.1.1", gateway: gw,
+                                                        source: "*.cdn.example", timestamp: clock))
+        for _ in 0..<50 where added.isEmpty {
+            await Task.yield()
+            await rm.appDeleteRestore?.value
+        }
+        XCTAssertEqual(added, ["151.101.1.1 via \(gw)"], "the late owner's route was not put back")
+        XCTAssertNil(rm.recentAppDeletes["151.101.1.1"], "the address stays watched after its restore")
+    }
+
+    /// An owner that joins long after the delete is a new route like any other: no restore.
+    func testAnOwnerThatJoinsAfterTheWatchRestoresNothing() async {
+        var added = 0
+        rm.reconcileTableForTests = { [] }
+        rm.addRoutesBatchOverrideForTests = { batch in added += batch.count; return (batch.count, 0, [], nil) }
+        rm.recentAppDeletes = ["151.101.1.1": Date().addingTimeInterval(-RouteManager.joinedOwnerWatch - 1)]
+        rm.activeRoutes.append(RouteManager.ActiveRoute(destination: "151.101.1.1", gateway: gw,
+                                                        source: "*.cdn.example", timestamp: clock))
+        rm.checkJoinedOwners()
+        await rm.appDeleteRestore?.value
+        XCTAssertEqual(added, 0)
+        XCTAssertTrue(rm.recentAppDeletes.isEmpty, "an expired watch was kept")
     }
 
     /// A restore that starts while Remove All runs would capture Remove All's epoch, put back a
