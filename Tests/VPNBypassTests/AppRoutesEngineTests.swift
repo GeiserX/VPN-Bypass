@@ -999,9 +999,11 @@ final class AppRoutesEngineTests: XCTestCase {
 
     // MARK: - Ledger: launch adoption and cleanup
 
-    private func seedLedger(_ entries: [(rule: String, ip: String, seen: Date)]) throws {
+    private func seedLedger(_ entries: [(rule: String, ip: String, seen: Date)],
+                            gateways: [String: String]? = nil) throws {
         var ledger = WildcardLedger()
         for e in entries { ledger.record(e.ip, suffix: e.rule, at: e.seen) }
+        ledger.gateways = gateways
         try ledger.save(to: ledgerURL)
         engine = makeEngine()
     }
@@ -1016,6 +1018,32 @@ final class AppRoutesEngineTests: XCTestCase {
         XCTAssertNil(helper.ours["151.101.1.2"])
         XCTAssertEqual(helper.removes.first?.gateway, "192.168.1.1")
         XCTAssertTrue(engine.launchLedgerHandled)
+    }
+
+    /// Another program changed our route in place (another gateway, our tag kept): the row says
+    /// which gateway we installed, so the launch cleanup forgets the row and leaves the route.
+    func testALastRunsRouteAnotherProgramMovedToAnotherGatewayIsLeftAlone() async throws {
+        helper.ours = ["151.101.1.2": "192.168.1.1"]
+        try seedLedger([(iinaID.uuidString, "151.101.1.2", clock)], gateways: ["151.101.1.2": gw])
+        await activate()
+        for _ in 0..<20 where !engine.launchLedgerHandled { await Task.yield() }
+        XCTAssertTrue(engine.launchLedgerHandled)
+        XCTAssertTrue(helper.removes.isEmpty, "the cleanup deleted a route another program changed")
+        XCTAssertEqual(helper.ours["151.101.1.2"], "192.168.1.1")
+        XCTAssertTrue(appRoutes().isEmpty)
+        XCTAssertNil(engine.ledger.seen[iinaID.uuidString]?["151.101.1.2"])
+        XCTAssertNil(WildcardLedger.load(from: ledgerURL).gateways, "the gateway outlived its row")
+    }
+
+    /// Each row records the gateway its route went in through, on disk before the add.
+    func testAnInstallRecordsItsGatewayInTheLedger() async {
+        var onDiskDuringAdd: String?
+        helper.duringAdd = { [unowned self] in
+            onDiskDuringAdd = WildcardLedger.load(from: self.ledgerURL).gateways?["151.101.1.1"]
+        }
+        await learnOne()
+        XCTAssertEqual(onDiskDuringAdd, gw)
+        XCTAssertEqual(engine.ledger.gateways?["151.101.1.1"], gw)
     }
 
     func testTheLastRunsRoutesAreCleanedUpWhenRoutesIsOff() async throws {

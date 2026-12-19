@@ -104,4 +104,14 @@ final class ServiceBatchApplyTests: RouteManagerTestCase {
         XCTAssertEqual(batches, [["203.0.113.0/24"]], "198.51.100.0/24 is already routed for Alpha")
         XCTAssertEqual(owned(by: "Beta"), ["203.0.113.0/24", "198.51.100.0/24"])
     }
+
+    /// A committed add is tracked in activeRoutes and no longer pending: a stale marker reads as
+    /// a listed add still in flight, which keeps a per-app route from ever going (design R9).
+    func testACommittedServiceAddIsNoLongerPending() async {
+        rm.toggleService("b")
+        await waitForTheGate()
+        XCTAssertEqual(owned(by: "Beta"), ["203.0.113.0/24", "198.51.100.0/24"])
+        XCTAssertTrue(rm.pendingKernelAdds.isDisjoint(with: ["203.0.113.0/24", "198.51.100.0/24"]),
+                      "committed routes left pending: \(rm.pendingKernelAdds)")
+    }
 }

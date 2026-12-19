@@ -445,6 +445,10 @@ struct WildcardLedger: Codable, Equatable {
     var version = 1
     /// Suffix, then address, then the last time the forwarder handed the address out.
     var seen: [String: [String: Date]] = [:]
+    /// The Routes method's ledger only: the gateway each address's route was installed through,
+    /// so the launch cleanup never deletes a route another program changed in place (another
+    /// gateway, our tag kept). Nil in the wildcard ledger and in a file without it.
+    var gateways: [String: String]?
 
     mutating func record(_ ip: String, suffix: String, at date: Date) {
         seen[suffix, default: [:]][ip] = date

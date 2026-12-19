@@ -3277,11 +3277,12 @@ final class RouteManager: ObservableObject {
         if activeRoutes.contains(where: { AppRouteSource.isAppRoute($0.source) }) {
             let appBefore = Set(activeRoutes.filter { AppRouteSource.isAppRoute($0.source) }.map(\.destination))
             await appRoutes.releaseForRemoveAll()
-            // An address whose per-app entry went here was free of any other entry (a committed
-            // owner would have taken it at the first release), so the guarded delete confirmed
-            // it holds no route of ours. A generic delete that failed there before (the address
-            // of a listed add still in flight, left to it by the first release) is moot now.
-            let released = appBefore.subtracting(activeRoutes.filter { AppRouteSource.isAppRoute($0.source) }.map(\.destination))
+            // An address whose per-app entry went here and that no entry tracks now went through
+            // the guarded delete, which confirmed it holds no route of ours. A generic delete that
+            // failed there before (the address of a listed add still in flight, left to it by the
+            // first release) is moot then. One another entry holds (a service enabled during the
+            // wait) lost only the per-app entry, without a delete: its failure stays.
+            let released = appBefore.subtracting(activeRoutes.map(\.destination))
             if !released.isEmpty {
                 failedDests.subtract(released)
                 removeFailures.removeAll { released.contains($0.target) }
@@ -4196,6 +4197,8 @@ final class RouteManager: ObservableObject {
                             timestamp: Date()
                         ))
                     }
+                    // Committed: no longer pending (a stale marker would hold a per-app route, R9).
+                    pendingKernelAdds.subtract(routes.map(\.destination))
                 }
             }
             
@@ -5981,6 +5984,9 @@ final class RouteManager: ObservableObject {
 
         await MainActor.run {
             activeRoutes.append(contentsOf: confirmedRoutes)
+            // Committed: tracked in activeRoutes now, no longer pending. A stale marker would
+            // read as an add still in flight, which keeps a per-app route from going (design R9).
+            pendingKernelAdds.subtract(routesToAdd.map(\.destination))
         }
 
         for route in confirmedRoutes { addedFor[route.source, default: 0] += 1 }

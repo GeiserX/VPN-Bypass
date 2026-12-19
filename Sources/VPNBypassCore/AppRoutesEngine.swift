@@ -691,9 +691,19 @@ final class AppRoutesEngine: ObservableObject {
                     ledgerDirty = true
                     continue
                 }
+                // Another program changed our route in place (another gateway, our tag kept): it
+                // is that program's route now, a VPN client's server pin say. Never deleted here.
+                if let installed = ledger.gateways?[ip], installed != kernelGateway {
+                    ledger.remove(ip, suffix: rule)
+                    ledgerDirty = true
+                    continue
+                }
                 if wanted.contains(rule), kernelGateway == gateway, now.timeIntervalSince(seen) <= Self.unownedCap,
                    safetyGuard.refusal(for: ip) == nil {
                     if !manager.activeRoutes.contains(where: { $0.destination == ip && $0.source == source }) {
+                        var gateways = ledger.gateways ?? [:]
+                        gateways[ip] = kernelGateway
+                        ledger.gateways = gateways
                         manager.activeRoutes.append(RouteManager.ActiveRoute(destination: ip, gateway: kernelGateway,
                                                                              source: source, timestamp: seen))
                         firstSeen[Self.key(rule, ip)] = seen
@@ -975,7 +985,7 @@ final class AppRoutesEngine: ObservableObject {
                 if removing[ip] != nil { continue }
                 if heldKeys.insert(source + "|" + ip).inserted {
                     manager.activeRoutes.append(RouteManager.ActiveRoute(destination: ip, gateway: gateway, source: source, timestamp: now))
-                    ledger.record(ip, suffix: rule, at: now)
+                    recordRow(ip, rule: rule, gateway: gateway, at: now)
                     firstSeen[Self.key(rule, ip)] = now
                     shared = true
                 }
@@ -1028,7 +1038,7 @@ final class AppRoutesEngine: ObservableObject {
         // delete and `engine.off` counts until then. With the usual delayed save a crash could
         // leave a route nothing records (design R10). No add when the save fails.
         let writtenAhead = batch.filter { ledger.seen[$0.rule]?[$0.ip] == nil }
-        for entry in writtenAhead { ledger.record(entry.ip, suffix: entry.rule, at: now()) }
+        for entry in writtenAhead { recordRow(entry.ip, rule: entry.rule, gateway: gateway, at: now(), confirmed: false) }
         if !writtenAhead.isEmpty {
             ledgerDirty = true
             saveLedger()
@@ -1065,7 +1075,7 @@ final class AppRoutesEngine: ObservableObject {
                     manager.activeRoutes.append(RouteManager.ActiveRoute(destination: ip, gateway: gateway, source: source, timestamp: now))
                 }
                 if manager.pendingAppKernelAdds[ip] == gateway { manager.pendingAppKernelAdds[ip] = nil }
-                ledger.record(ip, suffix: rule, at: now)
+                recordRow(ip, rule: rule, gateway: gateway, at: now)
                 firstSeen[Self.key(rule, ip)] = now
                 directWatch[ip] = Watch(installedAt: now)
                 lastLearnedAt = now
@@ -1187,7 +1197,24 @@ final class AppRoutesEngine: ObservableObject {
         }
     }
 
+    /// A ledger row with the gateway its route goes through (`WildcardLedger.gateways`). A row
+    /// written ahead of an add (`confirmed` false) leaves the gateway another rule's row records
+    /// for the address: its route is the one in the kernel until the add confirms its own.
+    private func recordRow(_ ip: String, rule: String, gateway: String, at date: Date, confirmed: Bool = true) {
+        ledger.record(ip, suffix: rule, at: date)
+        var gateways = ledger.gateways ?? [:]
+        let otherRows = ledger.seen.contains { $0.key != rule && $0.value[ip] != nil }
+        if confirmed || !otherRows || gateways[ip] == nil { gateways[ip] = gateway }
+        ledger.gateways = gateways
+    }
+
     private func saveLedger() {
+        // A gateway goes with the last row of its address.
+        if let gateways = ledger.gateways {
+            let rows = Set(ledger.seen.values.flatMap(\.keys))
+            let kept = gateways.filter { rows.contains($0.key) }
+            ledger.gateways = kept.isEmpty ? nil : kept
+        }
         do {
             try ledger.save(to: ledgerURL)
             ledgerDirty = false
