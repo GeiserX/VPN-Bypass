@@ -52,8 +52,10 @@ final class WildcardEngine {
     /// Addresses waiting to be taken out as strays (`removeStrays`), and the task doing it.
     private var pendingStrays: Set<String> = []
     private var strayRemoval: Task<Void, Never>?
-    /// The tick running now, so the quit can wait for a drain reply still out.
+    /// The tick running now, and whether its drain reply is still out, so the quit can wait
+    /// for that reply (and only for it: the rest of a tick may delete for minutes).
     private var tickTask: Task<Void, Never>?
+    private var tickDrainOut = false
     /// The kernel table adoption reads; tests hand in their own.
     var kernelTable: () -> [RouteKernel.KernelRoute]? = RouteKernel.currentTable
 
@@ -381,7 +383,10 @@ final class WildcardEngine {
         draining = true
         defer { draining = false }
         let generation = drainGeneration
-        guard let drained = await HelperManager.shared.drainWildcardRoutes() else { return }
+        tickDrainOut = true
+        let reply = await HelperManager.shared.drainWildcardRoutes()
+        tickDrainOut = false
+        guard let drained = reply else { return }
         guard generation == drainGeneration else {
             removeStrays(drained.routes)
             return
@@ -479,8 +484,9 @@ final class WildcardEngine {
     func removeStraysForQuit() async {
         guard manager.isShuttingDown else { return }
         // A tick whose drain was out when the quit began hands its routes over as strays when
-        // the reply comes: wait for it (the drain's deadline bounds this), then sweep.
-        if let tick = tickTask { await tick.value }
+        // the reply comes (Remove All moved the generation), then ends: wait for it, which the
+        // drain's deadline bounds, then sweep. A tick past its drain adds no stray: not waited.
+        if tickDrainOut, let tick = tickTask { await tick.value }
         guard !pendingStrays.isEmpty else { return }
         let tracked = Set(manager.activeRoutes.map(\.destination))
             .union(manager.pendingKernelAdds)
