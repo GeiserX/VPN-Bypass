@@ -1492,8 +1492,26 @@ final class LearnedWildcardRouteTests: XCTestCase {
         XCTAssertTrue(calls.isEmpty, "a match was deleted once the Remove All ended")
         XCTAssertTrue(rm.activeRoutes.contains { $0.destination == "34.9.5.5" && $0.source == "*.example.com" })
 
+        // Resumed with no pass yet to set the plan: nothing is decided. Once the plan is set, a
+        // match whose address the planned guard refuses is deleted, not adopted.
+        await engine.routesCleared()
+        table.append(ours("34.9.5.8", "10.8.0.1"))
+        calls = []
+        XCTAssertTrue(rm.acquireRouteOperation())
+        engine.record([LearnedWildcardRoute(ip: "34.9.5.8", suffix: "example.com", gateway: "10.8.0.1")])
+        engine.resumeForTests(planned: nil)
+        rm.releaseRouteOperation()
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        XCTAssertTrue(calls.isEmpty, "a stray was decided before the resumed engine had a plan")
+        XCTAssertEqual(engine.pendingStrayCount, 1)
+        engine.resumeForTests(planned: [tunnel], guard: WildcardSafetyGuard(excludedHosts: ["34.9.5.8"]))
+        await engine.strayRemovalForTests?.value
+        XCTAssertEqual(calls, [["34.9.5.8"]], "a route the planned guard refuses was adopted")
+        XCTAssertFalse(rm.activeRoutes.contains { $0.destination == "34.9.5.8" })
+
         // Suspended, the plan is gone: a match is a stray like any other.
         await engine.routesCleared()
+        calls = []
         table.append(ours("34.9.5.6", "10.8.0.1"))
         engine.record([LearnedWildcardRoute(ip: "34.9.5.6", suffix: "example.com", gateway: "10.8.0.1")])
         await engine.strayRemovalForTests?.value
@@ -1515,7 +1533,8 @@ final class LearnedWildcardRouteTests: XCTestCase {
         engine.kernelTable = { fake.table }
         var sentDuringFirst = 0
         fake.duringRemove = {
-            for _ in 0..<50 { await Task.yield() }
+            // Long enough for every call already started to reach the helper.
+            try? await Task.sleep(nanoseconds: 200_000_000)
             sentDuringFirst = fake.removes.count
         }
         engine.record([

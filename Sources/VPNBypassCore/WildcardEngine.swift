@@ -65,6 +65,11 @@ final class WildcardEngine {
     /// list would learn the same way (same wildcard, same gateway) is a successor's route, or
     /// one it would install itself on the next lookup: it is adopted, never deleted.
     private var plannedSpecs: [WildcardSpec] = []
+    /// The guard planned with them: an adopted route must still pass it.
+    private var plannedGuard = WildcardSafetyGuard()
+    /// A pass has set the plan since the engine last suspended. A resumed engine without one
+    /// decides no stray: what its plan would learn is not known yet.
+    private var planReady = false
     /// Failed deletes per stray address: retried up to `strayAttempts` times in all.
     private var strayFailures: [String: Int] = [:]
     static let strayAttempts = 3
@@ -144,6 +149,7 @@ final class WildcardEngine {
     func beginRemoveAll() {
         suspended = true
         plannedSpecs = []
+        planReady = false
         drainGeneration &+= 1
         clearing += 1
         stopTimer()
@@ -172,6 +178,7 @@ final class WildcardEngine {
     func routesCleared() async {
         suspended = true
         plannedSpecs = []
+        planReady = false
         drainGeneration &+= 1
         clearing += 1
         defer { clearing -= 1 }
@@ -237,9 +244,12 @@ final class WildcardEngine {
     func syncForTests() async { await sync() }
 
     /// Resumes the engine with `planned` as its plan, without a pass, for tests.
-    func resumeForTests(planned: [WildcardSpec]) {
+    /// Nil: resumed, with no pass yet to set the plan.
+    func resumeForTests(planned: [WildcardSpec]?, guard g: WildcardSafetyGuard = WildcardSafetyGuard()) {
         suspended = false
-        plannedSpecs = planned
+        plannedSpecs = planned ?? []
+        plannedGuard = g
+        planReady = planned != nil
     }
 
     private func sync() async {
@@ -305,6 +315,8 @@ final class WildcardEngine {
         // that began before a Remove All (its plan is the old policy's).
         if generation == drainGeneration {
             plannedSpecs = suspended ? [] : specs
+            plannedGuard = safetyGuard
+            planReady = !suspended
         }
 
         // With no wildcard at all there is nothing to stop: the helper removes its files at start
@@ -549,7 +561,11 @@ final class WildcardEngine {
         var givenUp = 0
         // One more round in a row for a stray that cannot go yet; after `strayWaitLimit` it is
         // given up and reported, as after failed deletes, rather than polled for good.
-        func wait(_ ip: String, gateway: String) {
+        func wait(_ ip: String, gateway: String, counted: Bool = true) {
+            guard counted else {
+                waiting.insert(ip)
+                return
+            }
             let rounds = strayWaits[ip, default: 0] + 1
             guard rounds >= Self.strayWaitLimit else {
                 strayWaits[ip] = rounds
@@ -584,9 +600,15 @@ final class WildcardEngine {
             // can make this delete take a successor's route (in VPN Only a tunnel route, whose
             // traffic would then leave the tunnel). Not while a Remove All is still running,
             // which would forget it; nor at quit, when nothing serves.
-            if let suffix = straySuffixes[ip], successorLearns(suffix: suffix, gateway: gateway) {
+            // A resumed engine whose plan no pass has set yet: unknown, so nothing is decided.
+            if !suspended && !planReady && !manager.isShuttingDown {
+                wait(ip, gateway: gateway)
+                continue
+            }
+            if let suffix = straySuffixes[ip], successorLearns(ip: ip, suffix: suffix, gateway: gateway) {
+                // Remove All ends by itself: this wait is not counted toward giving up.
                 if clearing > 0 {
-                    wait(ip, gateway: gateway)
+                    wait(ip, gateway: gateway, counted: false)
                     continue
                 }
                 if route != nil { adopted.append(LearnedWildcardRoute(ip: ip, suffix: suffix, gateway: gateway)) }
@@ -618,10 +640,13 @@ final class WildcardEngine {
         strayWaits[ip] = nil
     }
 
-    /// The engine runs and its plan learns `suffix` through `gateway` (`plannedSpecs`).
-    private func successorLearns(suffix: String, gateway: String) -> Bool {
-        !suspended && !manager.isShuttingDown
-            && plannedSpecs.contains { $0.suffix == suffix && $0.gateway == gateway }
+    /// The engine runs and its plan learns `ip` under `suffix` through `gateway`
+    /// (`plannedSpecs`), the planned guard accepting the address for that wildcard.
+    private func successorLearns(ip: String, suffix: String, gateway: String) -> Bool {
+        guard !suspended, planReady, !manager.isShuttingDown,
+              let spec = plannedSpecs.first(where: { $0.suffix == suffix && $0.gateway == gateway }), !spec.block
+        else { return false }
+        return plannedGuard.refusal(for: ip, spec: spec) == nil
     }
 
     /// Unreadable routing tables in a row while strays wait, and how many give them up.
