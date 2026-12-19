@@ -462,6 +462,19 @@ final class WildcardEngine {
         }
     }
 
+    /// At quit: takes out every stray still waiting, in one call, and waits for it. Quit does
+    /// not wait for the stray task, so a wait for the gate or a later chunk would never go;
+    /// what that task has already sent is no longer waiting, and it finds nothing left after.
+    func removeStraysForQuit() async {
+        guard manager.isShuttingDown, !pendingStrays.isEmpty else { return }
+        let tracked = Set(manager.activeRoutes.map(\.destination))
+            .union(manager.pendingKernelAdds)
+            .union(manager.pendingAppKernelAdds.keys)
+        let stray = Array(pendingStrays.subtracting(tracked))
+        pendingStrays = []
+        if !stray.isEmpty { _ = await manager.removeRoutesBatchVia(stray) }
+    }
+
     /// The stray removal running now, for tests to wait on.
     var strayRemovalForTests: Task<Void, Never>? { strayRemoval }
 

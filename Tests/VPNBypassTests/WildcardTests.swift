@@ -1216,6 +1216,35 @@ final class LearnedWildcardRouteTests: XCTestCase {
         XCTAssertFalse(rm.isApplyingRoutes, "the stray removal kept the gate")
     }
 
+    /// Quit does not wait for the stray task. Strays still waiting for the gate when it begins
+    /// go in one call the quit waits for, and the task then finds nothing left to send.
+    func testQuitSendsTheStraysStillWaiting() async {
+        let rm = RouteManager.shared
+        let engine = rm.wildcards
+        await engine.routesCleared()
+        var calls: [[String]] = []
+        rm.removeRoutesBatchOverrideForTests = { dests in
+            calls.append(dests.sorted())
+            return (dests.count, 0, [], nil)
+        }
+        XCTAssertTrue(rm.acquireRouteOperation(), "the gate was free")
+        defer {
+            rm.resetShutdownStateForTests()
+            rm.releaseRouteOperation()
+            rm.recentAppDeletes = [:]
+        }
+        let ips = (1...40).map { "34.5.5.\($0)" }
+        engine.record(ips.map { LearnedWildcardRoute(ip: $0, suffix: "example.com", gateway: "192.168.10.1") })
+        rm.activeRoutes = [.init(destination: "34.5.5.40", gateway: "192.168.10.1", source: "kept.example.org", timestamp: Date())]
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertTrue(calls.isEmpty, "a stray was removed under another operation's gate")
+        rm.beginShutdown()
+        await engine.removeStraysForQuit()
+        XCTAssertEqual(calls, [ips.dropLast().sorted()], "the quit did not send every stray left, in one call")
+        await engine.strayRemovalForTests?.value
+        XCTAssertEqual(calls.count, 1, "the stray task sent something again")
+    }
+
     /// A day-old route whose kernel removal failed is still installed: it keeps its entry and
     /// its ledger line, so the next expiry pass tries again instead of forgetting it.
     func testAnExpiredRouteWhoseRemovalFailedIsKeptForTheNextPass() async {

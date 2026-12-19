@@ -7273,6 +7273,8 @@ final class RouteManager: ObservableObject {
             try? await Task.sleep(nanoseconds: 100_000_000)
             polls += 1
         }
+        // Wildcard routes Remove All's drain handed over: its stray task is not waited for.
+        await wildcards.removeStraysForQuit()
         if !pendingKernelAdds.isEmpty {
             let residual = Array(pendingKernelAdds)
             log(.warning, "Quit sweep: removing \(residual.count) route(s) installed during teardown")
