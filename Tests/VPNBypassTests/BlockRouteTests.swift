@@ -234,6 +234,24 @@ final class BlockRoutePlanTests: XCTestCase {
         XCTAssertEqual(served.specs.first { $0.suffix == "safe.example.com" }?.upstream, ["127.0.0.54"])
     }
 
+    /// A proxy rule an earlier Direct wildcard covers whole can never win, so it does not keep a
+    /// broader Direct wildcard off the loopback resolver. One that comes before the covering rule
+    /// still does.
+    func testAProxyClaimAnEarlierRuleShadowsWholeDoesNotLeaveTheParentOut() {
+        var local = env
+        local.physicalDNS = []
+        local.physicalUpstream = WildcardPlanner.PhysicalUpstream(servers: ["127.0.0.54"], local: true)
+        let plan = WildcardPlanner.plan(custom([rule(.suffix, "safe.example.com", direct, order: 0),
+                                                rule(.suffix, "inside.safe.example.com", proxy, order: 1),
+                                                rule(.suffix, "example.com", direct, order: 2)]), env: local)
+        XCTAssertEqual(plan.specs.first { $0.suffix == "example.com" }?.upstream, ["127.0.0.54"],
+                       "a shadowed proxy rule left the broader wildcard out: \(plan.skipped)")
+        let before = WildcardPlanner.plan(custom([rule(.suffix, "inside.safe.example.com", proxy, order: 0),
+                                                  rule(.suffix, "safe.example.com", direct, order: 1),
+                                                  rule(.suffix, "example.com", direct, order: 2)]), env: local)
+        XCTAssertFalse(before.specs.contains { $0.suffix == "example.com" }, "a proxy rule that wins reached the loopback resolver")
+    }
+
     /// Whether an exception leaves the physical network is read from every claim under the suffix,
     /// before the excluded list is shortened: a proxy's name that a narrower Block wildcard
     /// covers still keeps the broader Block wildcard off the loopback resolver.

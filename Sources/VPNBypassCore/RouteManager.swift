@@ -6496,27 +6496,52 @@ final class RouteManager: ObservableObject {
     /// The guarded per-app delete (`removeAppRoutes`), stamped as a kernel write when it can write:
     /// every RTM write is broadcast to the routing sockets, so it counts toward apply-kill
     /// attribution as the batch funnels do. Stamped at submission, so a drop seen before the reply
-    /// still counts, but only when one of the addresses has a route the helper would delete now
-    /// (ours, not a block, through `gateway`), or the table cannot be read: the helper answers
-    /// any other address without writing (no route: removed; a block or another gateway: kept),
-    /// and that must not count. Every guarded delete goes through here.
+    /// still counts, but only when the helper may write: one of the addresses has a route it would
+    /// delete now (ours, not a block, through `gateway`), an add for one of them is still out (it
+    /// may install the route after this read, and the delete then takes it), or the table cannot be
+    /// read. The helper answers any other address without writing (no route: removed; a block or
+    /// another gateway: kept), and that must not count. A reply that kept every route it could
+    /// have deleted (a running wildcard answered from it since its last drain, or the delete
+    /// failed) confirms no write: the stamp is taken back, unless something else stamped since or
+    /// a drop already used it. Every guarded delete goes through here.
     func removeAppRoutesTracked(_ ips: [String], gateway: String, via helper: AppRoutesHelper) async -> AppRoutesRemoveReply? {
-        if !ips.isEmpty, Self.anyOurHostRoute(at: ips, gateway: gateway,
-                                              in: (appDeleteTableForTests ?? RouteKernel.currentTable)()) {
-            lastKernelBurstAt = Date()
+        guard !ips.isEmpty else { return await helper.removeAppRoutes(ips, gateway: gateway) }
+        let table = (appDeleteTableForTests ?? RouteKernel.currentTable)()
+        let inFlight = ips.contains { pendingAppKernelAdds[$0] != nil }
+        let deletable = table.map { Self.ourHostRoutes(at: ips, gateway: gateway, in: $0) }
+        guard inFlight || deletable.map({ !$0.isEmpty }) ?? true else {
+            return await helper.removeAppRoutes(ips, gateway: gateway)
         }
-        return await helper.removeAppRoutes(ips, gateway: gateway)
+        let before = lastKernelBurstAt
+        let stamp = Date()
+        lastKernelBurstAt = stamp
+        let reply = await helper.removeAppRoutes(ips, gateway: gateway)
+        if let reply, !inFlight, let deletable, deletable.isSubset(of: Set(reply.kept)), lastKernelBurstAt == stamp {
+            lastKernelBurstAt = before
+        }
+        return reply
     }
 
-    /// Whether `table` has a host route of ours at one of `ips` that the guarded delete through
-    /// `gateway` would remove (not a block, through that gateway); true when it could not be read.
-    nonisolated static func anyOurHostRoute(at ips: [String], gateway: String, in table: [RouteKernel.KernelRoute]?) -> Bool {
-        guard let table else { return true }
+    /// The addresses of `ips` where `table` has a host route of ours that the guarded delete
+    /// through `gateway` would remove (not a block, through that gateway).
+    nonisolated static func ourHostRoutes(at ips: [String], gateway: String, in table: [RouteKernel.KernelRoute]) -> Set<String> {
         let wanted = Set(ips)
-        return table.contains {
+        return Set(table.filter {
             $0.isHost && $0.isOurs && !$0.isOurBlock && wanted.contains($0.destinationString)
                 && WildcardEngine.gatewayString($0) == gateway
-        }
+        }.map(\.destinationString))
+    }
+
+    /// Whether `table` has such a route at one of `ips`; true when it could not be read.
+    nonisolated static func anyOurHostRoute(at ips: [String], gateway: String, in table: [RouteKernel.KernelRoute]?) -> Bool {
+        guard let table else { return true }
+        return !ourHostRoutes(at: ips, gateway: gateway, in: table).isEmpty
+    }
+
+    /// The apply-kill stamp, for tests.
+    var lastKernelBurstAtForTests: Date? {
+        get { lastKernelBurstAt }
+        set { lastKernelBurstAt = newValue }
     }
 
     /// The table `removeAppRoutesTracked` reads, for tests.

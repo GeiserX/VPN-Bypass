@@ -1159,6 +1159,36 @@ final class AppRoutesEngineTests: XCTestCase {
         XCTAssertEqual(AppRoutesState.paused(.killSwitch).servingState, .paused(.killSwitch))
     }
 
+    /// The guarded delete's apply-kill stamp: set at submission when the helper may write (our
+    /// route through the gateway, or an add still out that may install it after the read), taken
+    /// back when the reply kept every route it could have deleted, never set for a no-op.
+    func testTheGuardedDeleteIsStampedOnlyWhenItMayWrite() async {
+        defer {
+            rm.appDeleteTableForTests = nil
+            rm.pendingAppKernelAdds["151.101.9.2"] = nil
+            rm.lastKernelBurstAtForTests = nil
+        }
+        rm.appDeleteTableForTests = { [helper] in helper!.table }
+        helper.ours = ["151.101.9.1": gw]
+        helper.keepOnce = ["151.101.9.1"]
+        rm.lastKernelBurstAtForTests = nil
+        // Kept (a wildcard answered from it since its last drain): no write, the stamp goes back.
+        _ = await rm.removeAppRoutesTracked(["151.101.9.1"], gateway: gw, via: helper)
+        XCTAssertNil(rm.lastKernelBurstAtForTests, "a delete the helper kept counted as a write")
+        // Removed: a write.
+        _ = await rm.removeAppRoutesTracked(["151.101.9.1"], gateway: gw, via: helper)
+        XCTAssertNotNil(rm.lastKernelBurstAtForTests)
+        // No route of ours now and nothing in flight: no write.
+        rm.lastKernelBurstAtForTests = nil
+        _ = await rm.removeAppRoutesTracked(["151.101.9.1"], gateway: gw, via: helper)
+        XCTAssertNil(rm.lastKernelBurstAtForTests)
+        // An add still out for the address may install it after the read: stamped, and kept.
+        rm.pendingAppKernelAdds["151.101.9.2"] = gw
+        helper.duringRemove = { [helper, gw] in helper!.ours["151.101.9.2"] = gw }
+        _ = await rm.removeAppRoutesTracked(["151.101.9.2"], gateway: gw, via: helper)
+        XCTAssertNotNil(rm.lastKernelBurstAtForTests, "a delete racing an add in flight was not counted")
+    }
+
     // MARK: - Ledger: launch adoption and cleanup
 
     private func seedLedger(_ entries: [(rule: String, ip: String, seen: Date)],
@@ -1210,6 +1240,28 @@ final class AppRoutesEngineTests: XCTestCase {
         helper.ours["151.101.1.2"] = nil
         XCTAssertFalse(engine.sweepKeeps(table: helper.table).contains("151.101.1.2"))
         XCTAssertNil(WildcardLedger.load(from: ledgerURL).relinquished)
+    }
+
+    /// A relinquished route moved on to the current gateway: a listed app's connection to it does
+    /// not claim it (an add would find it in place), so turning Routes off cannot delete it. Once
+    /// it has gone, a fresh install goes ahead and the address is ours again.
+    func testARelinquishedRouteIsNotClaimedByALaterConnection() async throws {
+        helper.ours = ["151.101.1.1": gw]
+        try seedLedger([(iinaID.uuidString, "151.101.1.1", clock)], gateways: ["151.101.1.1": "192.168.1.9"])
+        await activate()
+        for _ in 0..<20 where !engine.launchLedgerHandled { await Task.yield() }
+        XCTAssertEqual(engine.ledger.relinquished, ["151.101.1.1": gw])
+        connections = [conn("151.101.1.1")]
+        await engine.tickForTests()
+        XCTAssertTrue(helper.adds.isEmpty, "an add claimed another program's route in place")
+        XCTAssertTrue(appRoutes().isEmpty)
+        XCTAssertEqual(engine.ledger.relinquished, ["151.101.1.1": gw])
+        // Gone: learned afresh, ours again.
+        helper.ours["151.101.1.1"] = nil
+        await engine.tickForTests()
+        XCTAssertEqual(helper.adds, [["151.101.1.1"]])
+        XCTAssertEqual(appRoutes().map(\.destination), ["151.101.1.1"])
+        XCTAssertNil(engine.ledger.relinquished)
     }
 
     /// Many relinquished addresses whose routes are all still there: none is evicted, so the

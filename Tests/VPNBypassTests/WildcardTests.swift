@@ -1508,7 +1508,6 @@ final class LearnedWildcardRouteTests: XCTestCase {
         XCTAssertTrue(rm.acquireRouteOperation())
         engine.record([
             LearnedWildcardRoute(ip: "34.9.5.1", suffix: "example.com", gateway: "10.8.0.1"),
-            LearnedWildcardRoute(ip: "34.9.5.2", suffix: "other.org", gateway: "10.8.0.1"),
             LearnedWildcardRoute(ip: "34.9.5.3", suffix: "example.com", gateway: "192.168.10.1"),
             LearnedWildcardRoute(ip: "34.9.5.4", suffix: "example.com", gateway: "10.8.0.1"),
             // One address, two wildcards: the plan still serves the first one.
@@ -1516,15 +1515,10 @@ final class LearnedWildcardRouteTests: XCTestCase {
             LearnedWildcardRoute(ip: "34.9.5.9", suffix: "other.org", gateway: "10.8.0.1"),
         ])
         engine.resumeForTests(planned: [tunnel])
-        var passes = engine.strayPassesForTests
         rm.releaseRouteOperation()
-        // Another wildcard's stray through the planned gateway waits for a drain (the planned
-        // one may have answered from it); the one through another gateway goes at once.
-        for _ in 0..<300 where engine.strayPassesForTests < passes + 2 { try? await Task.sleep(nanoseconds: 10_000_000) }
-        XCTAssertEqual(calls, [["34.9.5.3"]], "a route the plan learns the same way was deleted")
-        engine.drainForTests([])
         await engine.strayRemovalForTests?.value
-        XCTAssertEqual(calls, [["34.9.5.3"], ["34.9.5.2"]])
+        // Another wildcard's stray through the planned gateway: the next test.
+        XCTAssertEqual(calls, [["34.9.5.3"]], "a route the plan learns the same way was deleted")
         XCTAssertEqual(rm.activeRoutes.filter { $0.source == "*.example.com" }.map(\.destination).sorted(), ["34.9.5.1", "34.9.5.9"],
                        "an address the plan learns under one of its wildcards was not adopted")
         XCTAssertFalse(rm.activeRoutes.contains { $0.source == "*.other.org" })
@@ -1539,7 +1533,7 @@ final class LearnedWildcardRouteTests: XCTestCase {
         engine.beginRemoveAll()
         engine.record([LearnedWildcardRoute(ip: "34.9.5.5", suffix: "example.com", gateway: "10.8.0.1")])
         engine.resumeForTests(planned: [tunnel])
-        passes = engine.strayPassesForTests
+        var passes = engine.strayPassesForTests
         rm.releaseRouteOperation()
         // A selection pass ran under the condition before it is released.
         for _ in 0..<300 where engine.strayPassesForTests < passes + 2 { try? await Task.sleep(nanoseconds: 10_000_000) }
@@ -1580,17 +1574,20 @@ final class LearnedWildcardRouteTests: XCTestCase {
     }
 
     /// A stray going by destination (`iface:`, an older helper; here the test helper has no
-    /// guarded delete) through a gateway another served wildcard uses waits for a drain sent
-    /// after it was queued: that wildcard may have answered from the route (the forwarder reuses
-    /// a route by address and gateway), and only the drain shows it. One the drain shows as that
-    /// wildcard's answer is kept as its route; the rest are deleted then. A stray through a
-    /// gateway no served wildcard uses goes at once.
-    func testAStrayAnotherServedWildcardMayHaveAnsweredFromWaitsForADrainBeforeADeleteByDestination() async {
+    /// guarded delete) through a gateway another served wildcard uses is never deleted while
+    /// that wildcard is served: it may answer from the route at any moment (the forwarder reuses
+    /// a route by address and gateway), before a drain shows it. It waits, and is given up and
+    /// reported rather than deleted; one a drain records as that wildcard's answer is its route.
+    /// A stray through a gateway no served wildcard uses goes at once, and once the engine is
+    /// suspended (nothing served) the rest go too.
+    func testAStrayAnotherServedWildcardMayAnswerFromIsNeverDeletedByDestination() async {
         let rm = RouteManager.shared
         let engine = rm.wildcards
         await engine.routesCleared()
         let saved = engine.kernelTable
-        defer { engine.kernelTable = saved; rm.recentAppDeletes = [:] }
+        let savedLimit = WildcardEngine.strayWaitLimit
+        defer { engine.kernelTable = saved; rm.recentAppDeletes = [:]; WildcardEngine.strayWaitLimit = savedLimit }
+        WildcardEngine.strayWaitLimit = 3
         func ours(_ ip: String, _ gateway: String) -> RouteKernel.KernelRoute {
             RouteKernel.KernelRoute(destination: WildcardIPv4.parse(ip)!, prefix: nil,
                                     gatewayAddress: WildcardIPv4.parse(gateway)!,
@@ -1611,18 +1608,27 @@ final class LearnedWildcardRouteTests: XCTestCase {
             LearnedWildcardRoute(ip: "34.9.6.3", suffix: "old.net", gateway: "192.168.10.1"),
         ])
         engine.resumeForTests(planned: [tunnel])
-        let passes = engine.strayPassesForTests
         rm.releaseRouteOperation()
-        for _ in 0..<300 where engine.strayPassesForTests < passes + 3 { try? await Task.sleep(nanoseconds: 10_000_000) }
-        XCTAssertEqual(calls, [["34.9.6.3"]], "a stray the served tunnel wildcard may have answered from was deleted before a drain")
-        XCTAssertEqual(engine.pendingStrayCount, 2)
-        // The drain shows example.com answered with 34.9.6.1 (undrained until now).
-        engine.drainForTests([LearnedWildcardRoute(ip: "34.9.6.1", suffix: "example.com", gateway: "10.8.0.1")])
         await engine.strayRemovalForTests?.value
-        XCTAssertEqual(calls, [["34.9.6.3"], ["34.9.6.2"]], "the other wildcard's answer was deleted by destination")
-        XCTAssertTrue(rm.activeRoutes.contains { $0.destination == "34.9.6.1" && $0.source == "*.example.com" })
+        XCTAssertEqual(calls, [["34.9.6.3"]], "a stray the served tunnel wildcard may answer from was deleted by destination")
         XCTAssertEqual(engine.pendingStrayCount, 0)
+        XCTAssertEqual(engine.exhaustedStrayCount, 2, "a stray left in place was not reported")
+        // A drain shows example.com answered with 34.9.6.1: its route now, no longer reported.
+        engine.record([LearnedWildcardRoute(ip: "34.9.6.1", suffix: "example.com", gateway: "10.8.0.1")])
+        XCTAssertTrue(rm.activeRoutes.contains { $0.destination == "34.9.6.1" && $0.source == "*.example.com" })
+        XCTAssertEqual(engine.exhaustedStrayCount, 1)
+        XCTAssertEqual(calls, [["34.9.6.3"]])
+        // Leaves no given-up stray behind for the next test: an owner takes it over.
+        rm.activeRoutes.append(.init(destination: "34.9.6.2", gateway: "10.8.0.1", source: "*.example.com", timestamp: Date()))
         XCTAssertEqual(engine.exhaustedStrayCount, 0)
+        rm.activeRoutes.removeAll { $0.destination == "34.9.6.2" }
+        // Suspended, nothing is served: a stray through that gateway goes at once.
+        await engine.routesCleared()
+        calls = []
+        engine.kernelTable = { [ours("34.9.6.4", "10.8.0.1")] }
+        engine.record([LearnedWildcardRoute(ip: "34.9.6.4", suffix: "old.net", gateway: "10.8.0.1")])
+        await engine.strayRemovalForTests?.value
+        XCTAssertTrue(calls.contains(["34.9.6.4"]), "a stray was kept with nothing served")
         await engine.routesCleared()
     }
 

@@ -973,6 +973,8 @@ final class AppRoutesEngine: ObservableObject {
         let routed = Set(manager.activeRoutes.map(\.destination))
         var batch: [(ip: String, rule: String)] = []
         var shared = false
+        // Read once, when a candidate is a relinquished address; nil inside when unreadable.
+        var relinquishedTable: [String: RouteKernel.KernelRoute]??
         for (ip, rule) in candidates {
             if let refusal = safetyGuard.refusal(for: ip) {
                 noteRefused(ip, reason: refusal.rawValue)
@@ -1003,6 +1005,20 @@ final class AppRoutesEngine: ObservableObject {
                 noteRefused(ip, reason: "backoff")
                 continue
             }
+            // A route another program changed in place (`relinquished`) is its route while it is
+            // there, whatever gateway it goes through now: an add would find it in place and claim
+            // it without installing anything, and turning Routes off would then delete it. Once it
+            // has gone, the address is forgotten and a fresh install may go ahead. Unreadable
+            // table: not now.
+            if ledger.relinquished?[ip] != nil {
+                if relinquishedTable == nil { relinquishedTable = .some(kernelTable().map(Self.ourHostRoutes)) }
+                guard let ours = relinquishedTable ?? nil, ours[ip] == nil else {
+                    noteRefused(ip, reason: "routedOtherwise")
+                    continue
+                }
+                WildcardLedger.update(&ledger.relinquished, ip, to: nil)
+                ledgerDirty = true
+            }
             guard !batch.contains(where: { $0.ip == ip }) else { continue }
             guard heldAddresses.count < Self.maxRoutes,
                   limiter.admit(ip, suffix: source, nowNS: nowNS) else {
@@ -1014,7 +1030,8 @@ final class AppRoutesEngine: ObservableObject {
             batch.append((ip, rule))
             if batch.count == Self.maxPerCall { break }
         }
-        if shared { ledgerDirty = true; scheduleLedgerSave() }
+        if shared { ledgerDirty = true }
+        if ledgerDirty { scheduleLedgerSave() }
         guard !batch.isEmpty else { return }
         await install(batch, gateway: gateway)
     }
