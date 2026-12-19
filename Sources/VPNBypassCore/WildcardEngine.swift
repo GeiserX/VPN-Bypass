@@ -410,19 +410,29 @@ final class WildcardEngine {
     /// (`restoreAfterAppDelete`), as after a per-app delete.
     private func removeStrays(_ strays: [LearnedWildcardRoute]) async {
         let helper = HelperManager.shared
+        // Checked again right before each delete: an apply or a per-app add may have started
+        // using an address since this was queued. What is left is the helper call itself (R18).
+        func untracked(_ ips: [String]) -> [String] {
+            let tracked = Set(manager.activeRoutes.map(\.destination))
+                .union(manager.pendingKernelAdds).union(manager.pendingAppKernelAdds.keys)
+            return ips.filter { !tracked.contains($0) }
+        }
         guard helper.supportsAppRoutes else {
-            _ = await manager.removeRoutesBatchVia(Array(Set(strays.map(\.ip))))
+            let ips = untracked(Array(Set(strays.map(\.ip))))
+            if !ips.isEmpty { _ = await manager.removeRoutesBatchVia(ips) }
             return
         }
         // A tunnel wildcard's route goes to an interface (`iface:utunN`), which the guarded
         // delete does not match: those keep the delete by destination.
         let viaInterface = strays.filter { WildcardIPv4.parse($0.gateway) == nil }
-        if !viaInterface.isEmpty { _ = await manager.removeRoutesBatchVia(Array(Set(viaInterface.map(\.ip)))) }
+        let interfaceIPs = untracked(Array(Set(viaInterface.map(\.ip))))
+        if !interfaceIPs.isEmpty { _ = await manager.removeRoutesBatchVia(interfaceIPs) }
         let byGateway = Dictionary(grouping: strays.filter { WildcardIPv4.parse($0.gateway) != nil }, by: \.gateway)
         for (gateway, routes) in byGateway.sorted(by: { $0.key < $1.key }) {
             let ips = Array(Set(routes.map(\.ip))).sorted()
             for start in stride(from: 0, to: ips.count, by: 64) {
-                let chunk = Array(ips[start..<min(start + 64, ips.count)])
+                let chunk = untracked(Array(ips[start..<min(start + 64, ips.count)]))
+                if chunk.isEmpty { continue }
                 guard let reply = await helper.removeAppRoutes(chunk, gateway: gateway) else {
                     _ = await manager.removeRoutesBatchVia(chunk)
                     continue
