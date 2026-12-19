@@ -154,8 +154,9 @@ resolver. (`NEDNSSettings.matchDomains` inside a transparent proxy is **silently
 
 **Explicitly rejected (research-confirmed):** **PF `rdr`** cannot redirect the box's *own* traffic (it only
 applies to packets arriving from other devices) — the redsocks pattern is out for a workstation.
-**Routing-table host-routes** stay only as a *fallback* for non-extension processes (daemons), with a
-route-change watchdog to re-apply on VPN resets — they can't reach a proxy upstream.
+**Routing-table host-routes** stay as the default destination engine and also back per-app routing's
+entitlement-free **Routes** method (`docs/design/PER-APP-ROUTES-METHOD.md`), with guarded installs and
+expiry — they still can't reach a proxy upstream.
 
 **Cost / sequencing:** the NE extension needs restricted entitlements (`networkextension` transparent-proxy
 + `system-extension.install`), Developer ID signing, and one-time user approval. So **P1 (per-route local

@@ -281,7 +281,7 @@ Filtered from the product research. Two facts shape the list. First, every per-a
 | 11 | **Shared address warning** | Routing is per IP. A listed site behind a shared CDN address takes every other site on that address with it. That limit is written in CLAUDE.md and nowhere in the UI. | Check resolved addresses against bundled CDN ranges and say so in the row's detail line. | S-M | No | **Maybe.** The ranges go stale; informational only. |
 | 12 | **Regional packs** (#185) | Geo-blocked banks and public services are the most common reason non-corporate users bypass a VPN, and each country's list is tribal knowledge. | A Region grouping in the #185 catalogue, filtered in "Browse catalogue…". The first run suggests the pack for the Mac's region. Packs arrive as PRs adding JSON, and CI flags entries that stop resolving. | S on #185 | No | **After #185.** |
 
-**Needs the Network Extension engine** (see [`NETWORK-EXTENSION-DESIGN.md`](NETWORK-EXTENSION-DESIGN.md)):
+**Needs the Network Extension engine** (see [`NETWORK-EXTENSION-DESIGN.md`](NETWORK-EXTENSION-DESIGN.md); for the entitlement-free Routes method of per-app bypass that works beside Proxifier and on macOS 13+, see [`PER-APP-ROUTES-METHOD.md`](PER-APP-ROUTES-METHOD.md)):
 
 - **Per-app split tunnelling** (#184's "which app", #186's PIA pointer).
 - Getting around another VPN's kill switch is not on this list: `includeAllNetworks` scopes traffic above any extension of ours, so it stays impossible for a third-party app.

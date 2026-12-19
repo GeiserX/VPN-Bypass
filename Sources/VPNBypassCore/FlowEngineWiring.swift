@@ -15,7 +15,8 @@ extension FlowEngineManager {
         inputs = { await rm.flowPolicyInput() }
         isEnabled = { rm.config.flowEngine.enabled }
         saveEnabled = { on in
-            rm.config.flowEngine.enabled = on
+            // Never "the extension is wanted" under the Routes method, whatever the caller asked.
+            rm.config.flowEngine.enabled = on && rm.config.flowEngine.method == .systemExtension
             if on { rm.saveConfig() } else { try rm.saveConfigThrowing() }
         }
         readCoexistence = {

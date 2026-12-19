@@ -390,7 +390,8 @@ final class CommandRouterTests: XCTestCase {
     /// fails here instead of silently under/over-persisting+reconciling.
     func testIsMutatingClassifiesEveryKnownVerbCorrectly() {
         let readVerbs = ["status", "route.list", "rule.list",
-                         "domain.list", "service.list", "routes.active", "logs"]
+                         "domain.list", "service.list", "routes.active", "logs",
+                         "engine.status", "engine.routes", "app.list"]
         let writeVerbs = [
             "route.set", "route.enable", "route.disable", "route.rm", "route.add",
             "rule.add", "rule.rm", "mode", "default",

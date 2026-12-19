@@ -868,8 +868,27 @@ final class FlowEngineManager: ObservableObject {
         reply = Self.summary(answer)
         confirmed = policy
         let next = Self.state(after: input)
-        if next != state { log(.info, "Per-app routing: \(next.code)\(next.reasonCode.map { " (\($0))" } ?? ""), policy \(policy.generation), \(policy.matchers.count) app rule(s)") }
+        if next != state {
+            let line = "Per-app routing: \(next.code)\(next.reasonCode.map { " (\($0))" } ?? ""), policy \(policy.generation), \(policy.matchers.count) app rule(s)"
+            if let note = Self.noAppRuleNote(next, input: input, policy: policy) {
+                log(.warning, line + note)
+            } else {
+                log(.info, line)
+            }
+        }
         state = next
+    }
+
+    /// The end of the state-change log line when the policy has no Direct matcher while active,
+    /// so a log read later says why nothing skipped the VPN (issue #297, symptom c). Nil otherwise.
+    static func noAppRuleNote(_ state: FlowEngineState, input: FlowPolicyCompiler.Input, policy: FlowPolicy) -> String? {
+        guard state == .active, !policy.matchers.contains(where: { if case .direct = $0.egress { return true }; return false })
+        else { return nil }
+        switch input.mode {
+        case .bypass: return " — no app on the Apps list is turned on"
+        case .custom: return " — no rule for an app uses the Direct route"
+        case .vpnOnly: return nil
+        }
     }
 
     /// The state a confirmed policy compiled from `input` puts the engine in.

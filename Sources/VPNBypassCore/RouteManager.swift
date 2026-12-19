@@ -40,6 +40,7 @@ final class RouteManager: ObservableObject {
                left != routedAddressCount || direct != everythingElseDirect {
                 lastOutsideChange = nil
             }
+            if !recentAppDeletes.isEmpty { scheduleJoinedOwnerCheck() }
         }
     }
     /// VPN Only's listed addresses held back by blocks (reject routes) while the VPN is down,
@@ -52,6 +53,8 @@ final class RouteManager: ObservableObject {
     @Published var ruleBlocks: [ActiveRoute] = []
     /// Bumped when the rule blocks are released, so an install that finishes after it can tell.
     var ruleBlockEpoch = 0
+    /// How many times a block change asked the Routes engine for a pass (`requestAppRoutesSync`).
+    var appRoutesSyncRequests = 0
     /// The Block routes `removeUnusedBlockRoutes` took out last, so Undo of their rule puts them back.
     var droppedBlockRoutes: [Route] = []
     /// The retry waiting after a failed list download, by list (GeoDataStore.swift).
@@ -160,6 +163,11 @@ final class RouteManager: ObservableObject {
     /// skips the model append after preemption, which once left 93 kernel routes
     /// with no record anywhere (2026-08-07).
     var pendingKernelAdds: Set<String> = []
+    /// The Routes method's in-flight adds, address -> gateway (design L1). Apart from
+    /// `pendingKernelAdds` on purpose: that set is swept with the unguarded delete, which would take
+    /// out another program's host route (a VPN client's server pin) that `addAppRoutes` is about to
+    /// refuse. These go only through the guarded `removeAppRoutes`.
+    var pendingAppKernelAdds: [String: String] = [:]
 
     /// Handle for the fire-and-forget background DNS refresh, so shutdown can cancel it.
     private var backgroundRefreshTask: Task<Void, Never>?
@@ -376,6 +384,8 @@ final class RouteManager: ObservableObject {
     private var dnsDiskCache: [String: [String]] = [:]  // Persistent cache: domain -> all resolved IPs
     private var orphanedServiceDomains: [String: [String]] = [:]  // Deleted service name -> its domains (for hosts reconstruction)
     private(set) var routeEpoch: UInt64 = 0  // Incremented by removeAllRoutes — lets in-flight applies detect preemption
+    /// How many `removeAllRoutes` run now; no restore starts while one does.
+    private var removingAll = 0
     /// When `localGateway` was last detected; set by tests to stand in for a fresh detection.
     var gatewayDetectedAt: Date?
     private var lastInterfaceReroute: Date?
@@ -406,7 +416,7 @@ final class RouteManager: ObservableObject {
     }
     private var reconnectDeferrals = 0
     /// Apply-kill backoff (the resonance breaker). `lastKernelBurstAt` is stamped by the two
-    /// batch funnels every kernel write goes through; a VPN drop detected within
+    /// batch funnels and the guarded per-app calls every kernel write goes through; a VPN drop detected within
     /// `ReconnectSettle.killWindow` of it counts a strike, and each strike doubles the next
     /// settle delay. Deferrals count drops DURING the wait (apply is the victim); strikes
     /// count drops AFTER the apply (apply is the suspected cause) — opposite responses.
@@ -443,6 +453,9 @@ final class RouteManager: ObservableObject {
 
     /// The wildcard route ledger's file, beside the config (and redirected under tests with it).
     let wildcardLedgerURL: URL
+    /// The Routes method's ledger of per-app routes, beside the config (and redirected under tests
+    /// with it). Never exported and never in a profile.
+    let appRoutesLedgerURL: URL
     /// The entries the leading-dot migration rewrote that Status still lists, beside the config.
     /// Its own file, so an exported config never carries the note.
     let convertedEntriesURL: URL
@@ -455,6 +468,9 @@ final class RouteManager: ObservableObject {
     }
     /// Always-on wildcard domains (see WildcardEngine).
     private(set) lazy var wildcards = WildcardEngine(manager: self, ledgerURL: wildcardLedgerURL)
+    /// Per-app routing by the Routes method (see AppRoutesEngine).
+    private(set) lazy var appRoutes = AppRoutesEngine(manager: self, ledgerURL: appRoutesLedgerURL,
+                                                      helper: HelperManager.shared)
     
     /// Public accessor for UI to display detected DNS server
     var detectedDNSServerDisplay: String? {
@@ -487,8 +503,15 @@ final class RouteManager: ObservableObject {
         WildcardDomain.isWildcard(route.source)
     }
 
-    /// `activeRoutes` without the learned wildcard routes: what an apply compares against.
-    var listedRoutes: [ActiveRoute] { activeRoutes.filter { !Self.isLearnedWildcardRoute($0) } }
+    /// A learned route: a wildcard's (`*.suffix`) or the Routes method's (`app:<uuid>`). The apply
+    /// paths compare the routes they want against `activeRoutes` and none of them knows these
+    /// addresses, so each leaves them to their engine instead of taking them for stale ones.
+    nonisolated static func isLearnedRoute(_ route: ActiveRoute) -> Bool {
+        isLearnedWildcardRoute(route) || AppRouteSource.isAppRoute(route.source)
+    }
+
+    /// `activeRoutes` without the learned routes: what an apply compares against.
+    var listedRoutes: [ActiveRoute] { activeRoutes.filter { !Self.isLearnedRoute($0) } }
     
     struct LogEntry: Identifiable {
         let id = UUID()
@@ -532,6 +555,7 @@ final class RouteManager: ObservableObject {
         configURL = appDir.appendingPathComponent("config.json")
         dnsCacheURL = appDir.appendingPathComponent("dns-cache.json")
         wildcardLedgerURL = appDir.appendingPathComponent("wildcard-routes.json")
+        appRoutesLedgerURL = appDir.appendingPathComponent("app-routes.json")
         convertedEntriesURL = appDir.appendingPathComponent("converted-entries.json")
     }
     
@@ -1441,7 +1465,7 @@ final class RouteManager: ObservableObject {
               HelperManager.shared.isHelperInstalled || addBlockRoutesBatchOverrideForTests != nil else { return }
         let catchAlls = RouteCompiler.catchAllDestinations
         var wanted: [ActiveRoute] = activeRoutes.filter {
-            !catchAlls.contains($0.destination) && !Self.isLearnedWildcardRoute($0)
+            !catchAlls.contains($0.destination) && !Self.isLearnedRoute($0)
         }
         let tracked = Set(wanted.map(\.destination))
         for dest in pendingKernelAdds.sorted() where !catchAlls.contains(dest) && !tracked.contains(dest) {
@@ -1575,6 +1599,7 @@ final class RouteManager: ObservableObject {
         reconnectDeferrals = 0
         isLoading = true
         let refusedFromCache = config.routingMode == .vpnOnly && vpnType == .globalProtect
+        let startEpoch = routeEpoch
         if !dnsDiskCache.isEmpty && !refusedFromCache,
            await applyRoutesFromCache(orphanGrace: true) {
             isLoading = false
@@ -1583,6 +1608,13 @@ final class RouteManager: ObservableObject {
             backgroundRefreshTask = Task.detached { [weak self] in
                 await self?.backgroundDNSRefresh(sendNotification: false, scheduledEpoch: scheduledEpoch)
             }
+            return
+        }
+        // Only a teardown (quit, a drop, Pause, Remove All, a mode switch) moves the epoch: the
+        // cache apply stopped for it, and a full apply now would undo it.
+        guard routeEpoch == startEpoch else {
+            isLoading = false
+            log(.info, "Settle-gated apply skipped — the routes were taken out while it ran")
             return
         }
         await applyAllRoutes(orphanGrace: true)
@@ -2405,6 +2437,8 @@ final class RouteManager: ObservableObject {
             await reconcileMissingRoutes()
             // The network, the VPN or its DNS servers may have moved under the wildcards.
             wildcards.requestSync()
+            // And under the Routes method's guard (design L10).
+            appRoutes.requestSync()
         }
     }
     
@@ -2497,6 +2531,9 @@ final class RouteManager: ObservableObject {
         catchAlls: Set<String>
     ) -> [String] {
         activeRoutes.compactMap { route in
+            // The Routes method's routes are its own to remove, through the guarded delete: the
+            // engine takes them out when it sees the VPN go (design C.5).
+            if AppRouteSource.isAppRoute(route.source) { return nil }
             // Destination alone is not ownership: a user's Bypass range may spell exactly
             // "0.0.0.0/2". Only OUR catch-alls (matched by their recorded source) are stale
             // by fiat; the user's route is judged by its gateway like everything else.
@@ -2725,6 +2762,10 @@ final class RouteManager: ObservableObject {
         let allSourceEntries: [(destination: String, gateway: String, source: String)] =
             build.allSourceEntries.map { ($0.destination, $0.gateway, $0.source) }
 
+        // Crash recovery, as on the cache path: a first run, or a setup whose routes are all
+        // learned (Routes only), has no DNS cache and starts here.
+        await startupSweepBeforeApply(wanted: routesToAdd.map { $0.destination })
+
         // Diff-before-mutate (VPN-Bypass-3sc.2): if the desired route set already
         // matches what is active (same destination+gateway pairs), re-running
         // delete-before-add for every route is pure churn that pressures the VPN's
@@ -2746,7 +2787,7 @@ final class RouteManager: ObservableObject {
             lastUpdate = Date()
             // The routes are live (a skip needs a non-empty desired set), so wildcards learn
             // again, as after a commit: a Resume whose pause could not remove them lands here.
-            wildcards.routesApplied()
+            resumeLearningAfterSkip(epoch: epoch)
             return
         }
 
@@ -2882,9 +2923,17 @@ final class RouteManager: ObservableObject {
         var routesToAdd: [(destination: String, gateway: String, isNetwork: Bool, source: String)] = []
         var allSourceEntries: [(destination: String, gateway: String, source: String)] = []
         for r in compiled {
-            routesToAdd.append((destination: r.destination, gateway: r.gateway, isNetwork: r.isNetwork, source: r.source))
-            allSourceEntries.append((destination: r.destination, gateway: r.gateway, source: r.source))
+            // A rule's pattern is its routes' source. One that reads as a per-app source (a
+            // service id "app:<uuid>" from an imported file) would hide its routes from every
+            // listed-route path, so it is tracked under a source that does not parse.
+            let source = AppRouteSource.unreserved(r.source)
+            routesToAdd.append((destination: r.destination, gateway: r.gateway, isNetwork: r.isNetwork, source: source))
+            allSourceEntries.append((destination: r.destination, gateway: r.gateway, source: source))
         }
+
+        // Crash recovery, as on the classic paths, from the cache or not. The blocks the rules
+        // want are kept too: swept here, they would be off until `applyRuleBlocks` below.
+        await startupSweepBeforeApply(wanted: routesToAdd.map { $0.destination } + compiledAll.blocks.map(\.destination))
 
         // Diff-before-mutate: skip a no-op re-apply to avoid route-table churn that
         // pressures a VPN's route monitor (same guard the legacy full apply uses).
@@ -2895,7 +2944,8 @@ final class RouteManager: ObservableObject {
             orphanFirstSeen.removeAll()
             log(.info, "Custom routes already current (\(activePairs.count)) — skipping re-apply to avoid route-table churn")
             lastUpdate = Date()
-            wildcards.routesApplied()   // as the classic skip path
+            // As the classic skip path; a teardown since the start leaves its blocks out too.
+            guard resumeLearningAfterSkip(epoch: epoch) else { return false }
             // No route changed, but a block may have: a rule edited, switched off or moved to another route.
             await applyRuleBlocks(compiledAll.blocks, epoch: epoch)
             // The list rules' names too; nothing is sent when they are the ones the helper holds.
@@ -3102,18 +3152,42 @@ final class RouteManager: ObservableObject {
     ///   across a quit, a pause, a mode switch's rebuild and a VPN drop (HostsBlocklist.swift).
     func removeAllRoutes(keepingBlocked: Bool = false, releasingBlocklist: Bool = false) async {
         routeEpoch &+= 1
+        // A restore must not start while this runs: it would capture the new epoch, put back a
+        // route this has already deleted, and this would then forget it (`reconcileMissingRoutes`).
+        removingAll += 1
+        // Before the first await, so before the list below: no wildcard route joins the model
+        // after it (`WildcardEngine.beginRemoveAll`).
+        wildcards.beginRemoveAll()
+        defer {
+            wildcards.endRemoveAll()
+            removingAll -= 1
+            // A late owner's restore waited for this to finish (`checkJoinedOwners`).
+            if removingAll == 0, joinedOwnerRestorePending {
+                joinedOwnerRestorePending = false
+                checkJoinedOwners()
+            }
+        }
+        // Before the first await: the Routes method learns nothing more while this runs, so no
+        // per-app route lands after its guarded release below.
+        appRoutes.suspendForRemoveAll()
         // Sweep the union of what the model tracks AND what was pushed to the kernel but
         // never committed (pendingKernelAdds) — the latter is invisible to the model by
         // design of the epoch guard, and was the strand mechanism on 2026-08-07. A block is
         // never in it: removal is by destination, so a block's address would lose its block.
-        let destinations = Array(Set(activeRoutes.map { $0.destination }).union(pendingKernelAdds)
+        // Per-app routes (`app:`) are left out: they go only through the guarded delete, below.
+        let destinations = Array(Set(activeRoutes.filter { !AppRouteSource.isAppRoute($0.source) }.map { $0.destination })
+            .union(pendingKernelAdds)
             .subtracting(blockedDestinations))
 
         var failedDests: Set<String> = []
         // What each address was routed for, read before the model forgets it.
         let routedFor = activeRoutes.map { (destination: $0.destination, source: $0.source) }
+        // The Routes method's addresses, removed through its guarded delete: one whose entry is
+        // still there afterwards was not removed, and the result says so with the rest.
+        let appDestinations = Set(activeRoutes.filter { AppRouteSource.isAppRoute($0.source) }.map(\.destination))
         /// Each failed address with its own batch's reason, for Status > Problems.
         var removeFailures: [RouteFailure] = []
+        var appReleased = false
         if !destinations.isEmpty {
             if HelperManager.shared.isHelperInstalled || removeRoutesBatchOverrideForTests != nil {
                 // Remove the catch-all routes (the bypass-all set, or a custom 0.0.0.0/0)
@@ -3128,6 +3202,13 @@ final class RouteManager: ObservableObject {
                     removeFailures += RouteFailure.batch(.notRemoved, failed: Set(r.failedDestinations),
                                                          sources: routedFor, error: r.error)
                 }
+                // The Routes method's routes, through the guarded delete only (design C.5), never
+                // the generic batch, which deletes by destination whatever route is there. After
+                // the catch-alls, so a time-capped quit spends its first write on them, and before
+                // the rest, which can be long. An address a listed entry shares is left to that
+                // batch. A removal that fails keeps its entry, and the engine tries it again.
+                await appRoutes.releaseForRemoveAll()
+                appReleased = true
                 if !rest.isEmpty {
                     let result = await removeRoutesBatchVia(rest)
                     failedDests.formUnion(result.failedDestinations)
@@ -3156,6 +3237,9 @@ final class RouteManager: ObservableObject {
                                                     error: String(localized: "the helper is not running"))
             }
         }
+        // With no other route to remove (or no helper for them), the Routes method's go here.
+        if !appReleased { await appRoutes.releaseForRemoveAll() }
+
         // After the catch-alls: a time-capped quit must spend its first write on them.
         if !keepingBlocked {
             await releaseBlocks(reason: "all routes removed")
@@ -3174,21 +3258,16 @@ final class RouteManager: ObservableObject {
             activeRoutes.append(ActiveRoute(destination: dest, gateway: localGateway ?? "", source: "pending-sweep-retry", timestamp: Date()))
         }
         pendingKernelAdds.removeAll()
+        // A per-app entry still here is one whose guarded delete failed: it stays with its route.
         if !failedDests.isEmpty {
             // Retain entries for destinations that failed kernel removal — they're still live
-            activeRoutes.removeAll { !failedDests.contains($0.destination) }
+            activeRoutes.removeAll { !failedDests.contains($0.destination) && !AppRouteSource.isAppRoute($0.source) }
         } else {
-            activeRoutes.removeAll()
+            activeRoutes.removeAll { !AppRouteSource.isAppRoute($0.source) }
         }
         clearRouteCheck()
         dnsCache.removeAll()
         lastUpdate = Date()
-        // A removal with nothing installed is a no-op and must not hide the last apply's result.
-        if !destinations.isEmpty {
-            lastRouteChange = RouteChangeOutcome(kind: .removedAll, at: Date(), routeCount: routedAddressCount, failedCount: failedDests.count,
-                                                 failures: removeFailures)
-        }
-
         if config.manageHostsFile {
             if activeRoutes.isEmpty {
                 await cleanHostsFile()
@@ -3198,12 +3277,51 @@ final class RouteManager: ObservableObject {
             }
         }
 
+        // The Routes method's in-flight adds, only through the guarded delete (design L1).
+        await sweepPendingAppKernelAdds()
+
         // The forwarder stops with the routes, and its resolver files go with it.
         await wildcards.routesCleared()
+        // The guarded release above keeps a per-app route a wildcard answered with just before
+        // the stop, until the app drains that record (`learnedSinceDrain`). The forwarder is
+        // stopped now and its record no longer counts, so release what is left: otherwise a quit
+        // leaves the route until the next launch.
+        if activeRoutes.contains(where: { AppRouteSource.isAppRoute($0.source) }) {
+            let appBefore = Set(activeRoutes.filter { AppRouteSource.isAppRoute($0.source) }.map(\.destination))
+            await appRoutes.releaseForRemoveAll()
+            // An address whose per-app entry went here and that no entry tracks now went through
+            // the guarded delete, which confirmed it holds no route of ours. A generic delete that
+            // failed there before (the address of a listed add still in flight, left to it by the
+            // first release) is moot then. One another entry holds (a service enabled during the
+            // wait) lost only the per-app entry, without a delete: its failure stays.
+            let released = appBefore.subtracting(activeRoutes.map(\.destination))
+            if !released.isEmpty {
+                failedDests.subtract(released)
+                removeFailures.removeAll { released.contains($0.target) }
+            }
+        }
+        // A removal with nothing installed is a no-op and must not hide the last apply's result.
+        // Per-app routes count as installed: removing only those is an operation too. After the
+        // second per-app release, so a route it removed is not reported as left.
+        if !destinations.isEmpty || !appDestinations.isEmpty {
+            let appFailed = Self.appRemovalFailures(before: appDestinations, after: activeRoutes)
+            let newAppFailed = appFailed.subtracting(failedDests)
+            let failures = removeFailures + RouteFailure.batch(.notRemoved, failed: newAppFailed, sources: routedFor, error: nil)
+            lastRouteChange = RouteChangeOutcome(kind: .removedAll, at: Date(), routeCount: routedAddressCount,
+                                                 failedCount: failedDests.union(appFailed).count, failures: failures)
+        }
+        // The Routes method waits for the next apply.
+        await appRoutes.routesCleared()
 
         log(.info, activeRoutes.isEmpty ? "All routes removed" : "Routes removed (\(activeRoutes.count) entries retained from failed kernel removals)")
     }
     
+    /// The per-app addresses a Remove All Routes did not remove: those `before` whose per-app
+    /// entry is still tracked once the guarded release ran (it keeps the entry of a failed delete).
+    nonisolated static func appRemovalFailures(before: Set<String>, after routes: [ActiveRoute]) -> Set<String> {
+        before.intersection(routes.filter { AppRouteSource.isAppRoute($0.source) }.map(\.destination))
+    }
+
     // MARK: - Pause
 
     /// Takes the app's routes out, so traffic follows the VPN's own routes, until `length` is
@@ -3372,6 +3490,7 @@ final class RouteManager: ObservableObject {
                 // apply resolves every name before it writes a route, which left the routes out
                 // for 49 s on a live test (206 names). DNS is refreshed right after, off the gate.
                 self.isLoading = true
+                let startEpoch = self.routeEpoch
                 let fromCache = self.dnsDiskCache.isEmpty ? false : await self.applyRoutesFromCache()
                 if fromCache {
                     self.isLoading = false
@@ -3380,6 +3499,12 @@ final class RouteManager: ObservableObject {
                     self.backgroundRefreshTask = Task.detached { [weak self] in
                         await self?.backgroundDNSRefresh(sendNotification: false, scheduledEpoch: scheduledEpoch)
                     }
+                    return
+                }
+                // As in `runSettledApply`: a teardown since the start stopped the cache apply.
+                guard self.routeEpoch == startEpoch else {
+                    self.isLoading = false
+                    self.log(.info, "Resumed: the routes were taken out again while they were put back; nothing more applied")
                     return
                 }
                 await self.applyAllRoutes()
@@ -3493,7 +3618,7 @@ final class RouteManager: ObservableObject {
         // Crash recovery first: clear tagged leftovers a previous run stranded, keeping what
         // this apply wants (those become zero-event no-ops in the reconciling batch below).
         // Routes a wildcard learned in the previous run are not leftovers while it is listed.
-        await startupSweepIfNeeded(desired: routesToAdd.map { $0.destination } + wildcards.ledgerDestinations(config: config))
+        await startupSweepBeforeApply(wanted: routesToAdd.map { $0.destination })
 
         // Same diff-before-mutate as the full apply. A Bypass reconnect keeps its routes across
         // the drop, and they are what the cache holds, so re-adding them all would be a write
@@ -3505,8 +3630,7 @@ final class RouteManager: ObservableObject {
             orphanFirstSeen.removeAll()
             log(.info, "Routes already current (\(activePairs.count)) — skipping re-apply from cache")
             lastUpdate = Date()
-            wildcards.routesApplied()
-            return true
+            return resumeLearningAfterSkip(epoch: epoch)
         }
 
         log(.info, "Applying \(routesToAdd.count) routes from cache (\(isInverse ? "VPN Only" : "Bypass") mode)...")
@@ -3549,6 +3673,22 @@ final class RouteManager: ObservableObject {
         // A failed add is not retried by the DNS refresh after it, which adds only addresses
         // whose answer changed: false sends Resume on to the full apply, which re-adds it.
         return batchFailureCount == 0
+    }
+
+    /// A no-op apply found the routes current: wildcards and the Routes method learn again, as
+    /// after a commit, but only when no teardown (Remove All Routes, a pause, a quit) bumped
+    /// `routeEpoch` since `epoch`, the apply's start. A route that teardown failed to remove still
+    /// matches; learning around it would resume without an apply. False when stale: the skip
+    /// then counts as an apply that did not commit, as `commitAppliedRoutes` does.
+    @discardableResult
+    func resumeLearningAfterSkip(epoch: UInt64) -> Bool {
+        guard routeEpoch == epoch else {
+            log(.info, "Re-apply skipped and stale: routes were cleared meanwhile, so learning waits for the next apply")
+            return false
+        }
+        wildcards.routesApplied()
+        appRoutes.routesApplied()
+        return true
     }
 
     /// Partition the stale kernel routes (active destinations no longer in the new set)
@@ -3712,7 +3852,7 @@ final class RouteManager: ObservableObject {
         let newDestinations = Set(newRoutes.map { $0.destination })
         // A learned wildcard route is not this apply's to judge; an address it shares with a
         // listed entry that went stays in the kernel for the wildcard.
-        let learnedDestinations = Set(activeRoutes.filter(Self.isLearnedWildcardRoute).map(\.destination))
+        let learnedDestinations = Set(activeRoutes.filter(Self.isLearnedRoute).map(\.destination))
         let stalePartition = RouteManager.partitionStaleRoutes(
             active: Set(listedRoutes.map { $0.destination }).subtracting(learnedDestinations),
             applied: newDestinations,
@@ -3785,11 +3925,12 @@ final class RouteManager: ObservableObject {
             return false
         }
 
-        activeRoutes = newRoutes + activeRoutes.filter(Self.isLearnedWildcardRoute)
+        activeRoutes = newRoutes + activeRoutes.filter(Self.isLearnedRoute)
         // Committed destinations are tracked in activeRoutes now — no longer pending.
         pendingKernelAdds.subtract(newRoutes.map { $0.destination })
         lastUpdate = Date()
         wildcards.routesApplied()
+        appRoutes.routesApplied()
 
         // The VPN is back and this apply put the listed routes in: each block it installed
         // over is replaced already, and any block for an address no longer listed goes.
@@ -4067,6 +4208,8 @@ final class RouteManager: ObservableObject {
                             timestamp: Date()
                         ))
                     }
+                    // Committed: no longer pending (a stale marker would hold a per-app route, R9).
+                    pendingKernelAdds.subtract(routes.map(\.destination))
                 }
             }
             
@@ -5176,8 +5319,11 @@ final class RouteManager: ObservableObject {
             blockedRoutes.removeAll { $0.source == source && otherBlocked.contains($0.destination) }
             await releaseBlocks(only: ownBlocked.subtracting(otherBlocked), reason: "\(source) is off the list")
         }
-        let routesToRemove = activeRoutes.filter { $0.source == source }
-        let destinationsStillNeeded = Set(activeRoutes.filter { $0.source != source }.map { $0.destination })
+        // Never a per-app entry, even if a custom service were named like one (`app:<uuid>`): the
+        // Routes engine removes those through the guarded delete.
+        let routesToRemove = activeRoutes.filter { $0.source == source && !AppRouteSource.isAppRoute($0.source) }
+        let destinationsStillNeeded = Set(activeRoutes.filter { $0.source != source || AppRouteSource.isAppRoute($0.source) }
+            .map { $0.destination })
 
         // Deduplicate destinations to avoid attempting the same kernel removal twice
         var seenDestinations: Set<String> = []
@@ -5197,7 +5343,7 @@ final class RouteManager: ObservableObject {
         await MainActor.run {
             // Remove entries for this source, but retain entries whose kernel removal failed
             activeRoutes.removeAll { route in
-                route.source == source && !failedKernelRemovals.contains(route.destination)
+                route.source == source && !AppRouteSource.isAppRoute(route.source) && !failedKernelRemovals.contains(route.destination)
             }
         }
 
@@ -5468,6 +5614,9 @@ final class RouteManager: ObservableObject {
     /// service that is off is no clash when the edited service already has `name` (or
     /// `keepsName` says so, for a service put back by Undo): it holds that built-in off.
     func customServiceNameClash(_ name: String, excluding id: String? = nil, keepsName: Bool = false) -> ServiceNameClash? {
+        // The name the service is stored under: "app:<uuid>" is saved as "app: <uuid>" (reserved
+        // for per-app routes), so the check must see that form or two services share one source.
+        let name = AppRouteSource.unreserved(name)
         let ownName = id.flatMap { id in config.services.first { $0.id == id }?.name }
         let keeps = keepsName || ownName.map {
             $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -5478,6 +5627,7 @@ final class RouteManager: ObservableObject {
     /// Saves nothing and returns the clash when `name` is taken (see `ServiceNameClash`).
     @discardableResult
     func addCustomService(name: String, domains: [String], ipRanges: [String]) -> ServiceNameClash? {
+        let name = AppRouteSource.unreserved(name)
         if let clash = customServiceNameClash(name) {
             log(.warning, "Custom service not added: \(clash.message)")
             return clash
@@ -5528,6 +5678,7 @@ final class RouteManager: ObservableObject {
     /// `name` (see `ServiceNameClash`). Keeping the service's own name is not a clash.
     @discardableResult
     func updateCustomService(id: String, name: String, domains: [String], ipRanges: [String]) -> ServiceNameClash? {
+        let name = AppRouteSource.unreserved(name)
         guard let index = config.services.firstIndex(where: { $0.id == id && $0.isCustom }) else { return nil }
         if let clash = customServiceNameClash(name, excluding: id) {
             log(.warning, "Custom service not updated: \(clash.message)")
@@ -5844,6 +5995,9 @@ final class RouteManager: ObservableObject {
 
         await MainActor.run {
             activeRoutes.append(contentsOf: confirmedRoutes)
+            // Committed: tracked in activeRoutes now, no longer pending. A stale marker would
+            // read as an add still in flight, which keeps a per-app route from going (design R9).
+            pendingKernelAdds.subtract(routesToAdd.map(\.destination))
         }
 
         for route in confirmedRoutes { addedFor[route.source, default: 0] += 1 }
@@ -5923,8 +6077,12 @@ final class RouteManager: ObservableObject {
 
         // A Custom service rule records its routes under the service id; show the name.
         let serviceNames = Dictionary(config.services.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        // A per-app route shows the app's name, not its `app:<uuid>` source.
         let plan = RouteCheck.plan(
-            routes: activeRoutes.map { .init(destination: $0.destination, source: serviceNames[$0.source] ?? $0.source) },
+            routes: activeRoutes.map {
+                .init(destination: $0.destination,
+                      source: serviceNames[$0.source] ?? PerAppSwitch.shared.displayName(forSource: $0.source) ?? $0.source)
+            },
             vpnOnly: config.routingMode == .vpnOnly,
             isSingleAddress: { self.isValidIP($0) })
         guard plan.routeCount > 0 else { return }
@@ -6153,19 +6311,26 @@ final class RouteManager: ObservableObject {
     /// nothing and broadcasts nothing to routing-socket listeners, which is what makes it safe to
     /// run on a timer next to a VPN client that reads its own gateway route. Zero missing routes
     /// means zero writes.
-    func reconcileMissingRoutes() async {
-        guard !isShuttingDown, !isPaused, !activeRoutes.isEmpty, HelperManager.shared.isHelperInstalled else { return }
-        guard let table = RouteKernel.currentTable() else { return }
+    ///
+    /// False when it could not look or act now (Remove All running, no helper, the table
+    /// unreadable, the route gate busy) or a restored add failed: `checkJoinedOwners` keeps its
+    /// watch then. True
+    /// otherwise, including when nothing is missing or the state makes a restore moot.
+    @discardableResult
+    func reconcileMissingRoutes() async -> Bool {
+        // Remove All running: not now (a restore would put back what it deletes); the late-owner
+        // watch retries when it ends.
+        guard removingAll == 0 else { return false }
+        guard !isShuttingDown, !isPaused, !activeRoutes.isEmpty else { return true }
+        guard HelperManager.shared.isHelperInstalled || addRoutesBatchOverrideForTests != nil else { return false }
+        guard let table = (reconcileTableForTests ?? RouteKernel.currentTable)() else { return false }
 
-        // Deduplicate first: activeRoutes can hold several entries for one destination when
-        // more than one domain resolves to the same address.
-        var gatewayFor: [String: String] = [:]
-        for r in activeRoutes where gatewayFor[r.destination] == nil { gatewayFor[r.destination] = r.gateway }
+        let gatewayFor = Self.restorableGateways(activeRoutes)
         let missing = Self.missingDestinations(table: table, desired: Set(gatewayFor.keys))
-        guard !missing.isEmpty else { return }
+        guard !missing.isEmpty else { return true }
 
         // Take the gate only once there is real work, so a no-op reconcile never blocks an apply.
-        guard acquireRouteOperation() else { return }
+        guard acquireRouteOperation() else { return false }
         defer { releaseRouteOperation() }
         // removeAllRoutes() does NOT take that gate — it bumps routeEpoch instead, so a teardown
         // can complete while the batch below is in flight. Captured before the await, checked
@@ -6178,7 +6343,7 @@ final class RouteManager: ObservableObject {
         // under GlobalProtect the desired set IS the catch-alls, and putting those back would
         // route every packet around the tunnel and tear GP down. The guard also sweeps any
         // catch-alls already stranded, so reaching it is useful rather than merely defensive.
-        if refuseVPNOnlyUnderGlobalProtect() { return }
+        if refuseVPNOnlyUnderGlobalProtect() { return true }
 
         log(.warning, "\(missing.count) route(s) vanished from the routing table — restoring")
         let batch = missing.compactMap { destination -> (destination: String, gateway: String, isNetwork: Bool)? in
@@ -6192,7 +6357,7 @@ final class RouteManager: ObservableObject {
             log(.warning, "Route restore aborted: routes were cleared during the operation")
             await unstrandRoutes(attempted: Set(batch.map(\.destination)),
                                  addFailed: Set(result.failedDestinations))
-            return
+            return true
         }
         // These destinations were already in activeRoutes — restoring them only had to put them
         // back in the kernel, so all that is left is to clear them from the pending set.
@@ -6201,9 +6366,24 @@ final class RouteManager: ObservableObject {
 
         if result.failureCount > 0 {
             log(.error, "Restored \(result.successCount) of \(batch.count) vanished route(s); \(result.failureCount) failed")
-        } else {
-            log(.success, "Restored \(result.successCount) vanished route(s)")
+            // Not settled: a late owner's watch stays, and the gate's next release tries again.
+            return false
         }
+        log(.success, "Restored \(result.successCount) vanished route(s)")
+        return true
+    }
+
+    /// What `reconcileMissingRoutes` may put back, destination -> gateway. Deduplicated first:
+    /// activeRoutes can hold several entries for one destination when more than one domain
+    /// resolves to the same address. A per-app route is never put back here: a vanished one means
+    /// the network changed, the Routes engine forgets it and learns it again through the guarded
+    /// add, so every per-app write stays on that path.
+    nonisolated static func restorableGateways(_ routes: [ActiveRoute]) -> [String: String] {
+        var gatewayFor: [String: String] = [:]
+        for r in routes where gatewayFor[r.destination] == nil && !AppRouteSource.isAppRoute(r.source) {
+            gatewayFor[r.destination] = r.gateway
+        }
+        return gatewayFor
     }
 
     /// Startup crash/unclean-quit recovery — the permanent fix for the issue #67 class.
@@ -6217,11 +6397,28 @@ final class RouteManager: ObservableObject {
     func startupSweepIfNeeded(desired: [String]) async {
         guard !didStartupSweep else { return }
         didStartupSweep = true
-        guard let table = RouteKernel.currentTable() else { return }
-        let orphans = Self.orphanedDestinations(table: table, desired: Set(desired))
+        guard let table = (startupSweepTableForTests ?? RouteKernel.currentTable)() else { return }
+        // A per-app route in the ledger is the Routes engine's to remove, through the guarded
+        // delete at its launch cleanup, whether Routes is still on or not.
+        // A route another program changed in place (`relinquished`) is that program's: kept too.
+        let orphans = Self.orphanedDestinations(table: table, desired: Set(desired).union(appRoutes.sweepKeeps(table: table)))
         guard !orphans.isEmpty else { return }
         log(.warning, "Startup sweep: removing \(orphans.count) route(s) left by a previous run")
         _ = await removeRoutesBatchVia(orphans)
+    }
+
+    /// The startup sweep at an apply's start (once per launch, on every apply path): keeps what
+    /// this apply wants (`wanted`), the addresses in both learned-route ledgers (wildcards, and
+    /// the Routes method's, which its launch cleanup adopts or removes through the guarded
+    /// delete), and anything already tracked or in flight. Only a tagged route none of these
+    /// name is a leftover. Without a ledger row (a crash before its delayed save), a learned
+    /// route is one: nothing would remove it otherwise.
+    func startupSweepBeforeApply(wanted: [String]) async {
+        guard !didStartupSweep else { return }
+        let tracked = (activeRoutes + ruleBlocks + blockedRoutes).map(\.destination)
+            + Array(pendingKernelAdds) + Array(pendingAppKernelAdds.keys)
+        await startupSweepIfNeeded(desired: wanted + tracked + wildcards.ledgerDestinations(config: config)
+                                   + appRoutes.ledgerDestinations(config: config))
     }
 
     /// The only sanctioned way to batch-add routes to the kernel. Records destinations as
@@ -6274,6 +6471,228 @@ final class RouteManager: ObservableObject {
                 result.failedDestinations + protectedDests, result.error)
     }
 
+    /// The only way a per-app route reaches the kernel: the helper's guarded `addAppRoutes`, never
+    /// `addRoutesBatch` (which changes another program's host route). Refuses while paused or
+    /// shutting down, and records the addresses in `pendingAppKernelAdds` before the call so a
+    /// teardown during it finds them; the refused ones leave the set at once. The installed ones
+    /// stay there until the caller has either tracked them in `activeRoutes` or removed them, and
+    /// nil (no answer) leaves every one there for the guarded sweep. Design C.5 and L1.
+    func addAppRoutesTracked(_ ips: [String], gateway: String, guard g: WildcardSafetyGuard,
+                             via helper: AppRoutesHelper? = nil) async -> AppRoutesInstallReply? {
+        guard !isShuttingDown, !isPaused, !ips.isEmpty else { return nil }
+        let helper = helper ?? appRoutes.helper
+        for ip in ips { pendingAppKernelAdds[ip] = gateway }
+        // Every RTM write is broadcast to the routing sockets: count it as a burst, as the batch
+        // funnel does.
+        lastKernelBurstAt = Date()
+        guard let reply = await helper.addAppRoutes(ips, gateway: gateway, guard: g) else { return nil }
+        let installed = Set(reply.installed)
+        for ip in ips where !installed.contains(ip) && pendingAppKernelAdds[ip] == gateway {
+            pendingAppKernelAdds[ip] = nil
+        }
+        return reply
+    }
+
+    /// The guarded per-app delete (`removeAppRoutes`), stamped as a kernel write when it can write:
+    /// every RTM write is broadcast to the routing sockets, so it counts toward apply-kill
+    /// attribution as the batch funnels do. Stamped at submission, so a drop seen before the reply
+    /// still counts, but only when the helper may write: one of the addresses has a route it would
+    /// delete now (ours, not a block, through `gateway`), an add for one of them is still out (it
+    /// may install the route after this read, and the delete then takes it), or the table cannot be
+    /// read. The helper answers any other address without writing (no route: removed; a block or
+    /// another gateway: kept), and that must not count. A reply that shows no write for any address
+    /// of the request (`confirmsNoWrite`: each kept unwritten, such as one a running wildcard
+    /// answered from since its last drain, or removed with no route of ours there before) takes the
+    /// stamp back, unless something else stamped since or a drop already used it. A failed delete
+    /// was written, and keeps it; so do no reply, an add in flight and an unreadable table: the
+    /// attribution is conservative, of possible writes. Every guarded delete goes through here.
+    func removeAppRoutesTracked(_ ips: [String], gateway: String, via helper: AppRoutesHelper) async -> AppRoutesRemoveReply? {
+        guard !ips.isEmpty else { return await helper.removeAppRoutes(ips, gateway: gateway) }
+        let table = (appDeleteTableForTests ?? RouteKernel.currentTable)()
+        let inFlight = ips.contains { pendingAppKernelAdds[$0] != nil }
+        let deletable = table.map { Self.ourHostRoutes(at: ips, gateway: gateway, in: $0) }
+        guard inFlight || deletable.map({ !$0.isEmpty }) ?? true else {
+            return await helper.removeAppRoutes(ips, gateway: gateway)
+        }
+        let before = lastKernelBurstAt
+        let stamp = Date()
+        lastKernelBurstAt = stamp
+        let reply = await helper.removeAppRoutes(ips, gateway: gateway)
+        // No write anywhere in the request: every address kept unwritten, or reported removed while
+        // the read showed no host route of ours there at all (absent: removed without a write).
+        // One the read showed as ours through any gateway and reported removed may have been moved
+        // onto this gateway since, and deleted.
+        if let reply, !inFlight, let table,
+           Self.confirmsNoWrite(reply, ips: ips, oursBefore: Self.ourHostRoutesAnyGateway(at: ips, in: table)) {
+            // Confirmed no write: this stamp is withdrawn, also for a later call that saved it as
+            // its own `before` (overlapping no-ops), which then goes back past it.
+            withdrawnBursts = withdrawnBursts.filter { stamp.timeIntervalSince($0.key) < 120 }
+            withdrawnBursts[stamp] = .some(before)
+            if lastKernelBurstAt == stamp {
+                var back = before
+                while let b = back, let earlier = withdrawnBursts[b] { back = earlier }
+                lastKernelBurstAt = back
+            }
+        }
+        return reply
+    }
+
+    /// Guarded-delete stamps a reply confirmed as no write, each with the stamp it replaced.
+    private var withdrawnBursts: [Date: Date?] = [:]
+
+    /// The addresses of `ips` where `table` has a host route of ours that the guarded delete
+    /// through `gateway` would remove (not a block, through that gateway).
+    nonisolated static func ourHostRoutes(at ips: [String], gateway: String, in table: [RouteKernel.KernelRoute]) -> Set<String> {
+        let wanted = Set(ips)
+        return Set(table.filter {
+            $0.isHost && $0.isOurs && !$0.isOurBlock && wanted.contains($0.destinationString)
+                && WildcardEngine.gatewayString($0) == gateway
+        }.map(\.destinationString))
+    }
+
+    /// The addresses of `ips` where `table` has a host route of ours, through any gateway.
+    nonisolated static func ourHostRoutesAnyGateway(at ips: [String], in table: [RouteKernel.KernelRoute]) -> Set<String> {
+        let wanted = Set(ips)
+        return Set(table.filter { $0.isHost && $0.isOurs && wanted.contains($0.destinationString) }.map(\.destinationString))
+    }
+
+    /// Whether a guarded delete's reply shows that nothing was written for any address of the
+    /// request: each kept unwritten, or removed with no route of ours there before the call.
+    nonisolated static func confirmsNoWrite(_ reply: AppRoutesRemoveReply, ips: [String], oursBefore: Set<String>) -> Bool {
+        let unwritten = Set(reply.unwritten)
+        let removed = Set(reply.removed)
+        return ips.allSatisfy { unwritten.contains($0) || (removed.contains($0) && !oursBefore.contains($0)) }
+    }
+
+    /// Whether `table` has such a route at one of `ips`; true when it could not be read.
+    nonisolated static func anyOurHostRoute(at ips: [String], gateway: String, in table: [RouteKernel.KernelRoute]?) -> Bool {
+        guard let table else { return true }
+        return !ourHostRoutes(at: ips, gateway: gateway, in: table).isEmpty
+    }
+
+    /// The apply-kill stamp, for tests.
+    var lastKernelBurstAtForTests: Date? {
+        get { lastKernelBurstAt }
+        set { lastKernelBurstAt = newValue }
+    }
+
+    /// The table `removeAppRoutesTracked` reads, for tests.
+    var appDeleteTableForTests: (() -> [RouteKernel.KernelRoute]?)?
+
+    /// Removes the per-app adds that never reached `activeRoutes` through the guarded delete, one
+    /// call per gateway. An address another entry holds stays. An address the helper did not
+    /// answer for, or kept while the kernel still shows our host route there (a failed delete),
+    /// stays in the set for the next sweep; a kept one that is no longer ours leaves it.
+    func sweepPendingAppKernelAdds(engine: AppRoutesEngine? = nil) async {
+        guard !pendingAppKernelAdds.isEmpty else { return }
+        let engine = engine ?? appRoutes
+        let tracked = Set(activeRoutes.map(\.destination))
+        // A listed add still waiting for the helper is no owner yet: left pending for the next
+        // sweep, once that add has committed or failed.
+        let byGateway = Dictionary(grouping: pendingAppKernelAdds.filter {
+            !tracked.contains($0.key) && !pendingKernelAdds.contains($0.key)
+        }, by: \.value)
+        // Held by another entry: no longer ours to remove, and no longer pending.
+        for (ip, _) in pendingAppKernelAdds where tracked.contains(ip) { pendingAppKernelAdds[ip] = nil }
+        let helper = engine.helper
+        for (gateway, entries) in byGateway {
+            let ips = entries.map(\.key).sorted()
+            for start in stride(from: 0, to: ips.count, by: AppRoutesEngine.maxPerCall) {
+                let chunk = Array(ips[start..<min(start + AppRoutesEngine.maxPerCall, ips.count)])
+                guard let reply = await removeAppRoutesTracked(chunk, gateway: gateway, via: helper) else { continue }
+                restoreAfterAppDelete(Set(reply.removed))
+                let stuck = engine.stillOurs(reply.kept, gateway: gateway)
+                for ip in reply.removed + reply.kept where !stuck.contains(ip) && pendingAppKernelAdds[ip] == gateway {
+                    pendingAppKernelAdds[ip] = nil
+                }
+                if !reply.removed.isEmpty {
+                    log(.info, "Per-app routing: \(reply.removed.count) route(s) added during teardown removed")
+                }
+            }
+        }
+    }
+
+    /// After a guarded per-app delete of `deleted`, which takes no route lock (design L2, R18):
+    /// if a route that is not per-app now relies on one of these addresses, an apply or a
+    /// wildcard drain joined it while the delete was out and its kernel route is gone, so put it
+    /// back now (`reconcileMissingRoutes`); a busy route gate or Remove All defers it to their end.
+    ///
+    /// An owner can also commit just after the delete returns: an apply or a wildcard drain whose
+    /// helper call overlapped the delete (the helper keeps an address a wildcard learned only
+    /// until the drain hands it over, R17). So every deleted address is watched for
+    /// `joinedOwnerWatch`; an entry that starts tracking one then gets the same restore at
+    /// once, not after up to 30 seconds through the VPN.
+    func restoreAfterAppDelete(_ deleted: Set<String>) {
+        guard !deleted.isEmpty else { return }
+        // Every deleted address is watched, those an entry tracks already too: their restore
+        // then takes the same path, which waits out a busy route gate or Remove All.
+        let now = Date()
+        for ip in deleted { recentAppDeletes[ip] = now }
+        checkJoinedOwners()
+    }
+
+    /// The restore `restoreAfterAppDelete` or `checkJoinedOwners` started last, for tests to wait on.
+    private(set) var appDeleteRestore: Task<Void, Never>?
+
+    /// How long an address a per-app delete removed is watched for an owner that joins late.
+    static let joinedOwnerWatch: TimeInterval = 30
+    /// Addresses a guarded per-app delete removed while no other entry tracked them, with when.
+    var recentAppDeletes: [String: Date] = [:]
+    private var joinedOwnerCheckScheduled = false
+
+    /// One check per run of the main actor, however many changes `activeRoutes` sees in it.
+    private func scheduleJoinedOwnerCheck() {
+        guard !joinedOwnerCheckScheduled else { return }
+        joinedOwnerCheckScheduled = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.joinedOwnerCheckScheduled = false
+            self.checkJoinedOwners()
+        }
+    }
+
+    /// An entry that is not per-app now tracks an address a per-app delete removed moments ago:
+    /// the route it relies on is gone, so put it back (`restoreAfterAppDelete`).
+    func checkJoinedOwners() {
+        let now = Date()
+        recentAppDeletes = recentAppDeletes.filter { now.timeIntervalSince($0.value) < Self.joinedOwnerWatch }
+        guard !recentAppDeletes.isEmpty else { return }
+        let joined = Set(activeRoutes.lazy
+            .filter { self.recentAppDeletes[$0.destination] != nil && !AppRouteSource.isAppRoute($0.source) }
+            .map(\.destination))
+        guard !joined.isEmpty else { return }
+        // One restore at a time; an owner that joins meanwhile is checked once it is done.
+        if joinedOwnerRestoreRunning { joinedOwnerRecheck = true; return }
+        // The watch stays until a restore has run: a busy route gate retries it on release, and
+        // Remove All when it ends (a restore during it would put back what it just deleted).
+        if isApplyingRoutes || removingAll > 0 { joinedOwnerRestorePending = true; return }
+        log(.warning, "A route started using an address that per-app routing (Routes) or a wildcard cleanup had just removed; restoring it")
+        joinedOwnerRestoreRunning = true
+        appDeleteRestore = Task { [weak self] in
+            guard let self else { return }
+            let settled = await self.reconcileMissingRoutes()
+            self.joinedOwnerRestoreRunning = false
+            let recheck = self.joinedOwnerRecheck
+            self.joinedOwnerRecheck = false
+            if settled {
+                for ip in joined { self.recentAppDeletes[ip] = nil }
+                // Only after a restore that ran: one that could not act keeps its watch, and the
+                // next change or the gate's release checks again, so this never loops.
+                if recheck { self.checkJoinedOwners() }
+            } else {
+                // The gate was busy, Remove All ran, or the add failed: the watch stays, and the
+                // gate's release or Remove All's end tries again while it lasts.
+                self.joinedOwnerRestorePending = true
+            }
+        }
+    }
+    private var joinedOwnerRestoreRunning = false
+    /// An owner joined while a restore ran: check once more when it is done.
+    private var joinedOwnerRecheck = false
+    /// A joined owner's restore found the route gate busy or Remove All running: the gate's
+    /// release (`releaseRouteOperation`) or Remove All's end checks again.
+    private var joinedOwnerRestorePending = false
+
     /// Acquire exclusive route operation lock. Returns false if another operation is running.
     /// @MainActor guarantees atomic check-and-set between await suspension points.
     func acquireRouteOperation() -> Bool {
@@ -6285,6 +6704,10 @@ final class RouteManager: ObservableObject {
     /// Release exclusive route operation lock.
     func releaseRouteOperation() {
         isApplyingRoutes = false
+        if joinedOwnerRestorePending {
+            joinedOwnerRestorePending = false
+            checkJoinedOwners()
+        }
         if pendingModeApply { applyRoutingModeChange() }
     }
     
@@ -6657,6 +7080,12 @@ final class RouteManager: ObservableObject {
     var currentNetworkInterface: String?
     private var arpRecheckTask: Task<Void, Never>?
     var routeEpochForTests: UInt64 { routeEpoch }
+    /// The table the startup sweep reads; nil reads the kernel.
+    var startupSweepTableForTests: (() -> [RouteKernel.KernelRoute]?)?
+    /// The table `reconcileMissingRoutes` reads; nil reads the kernel.
+    var reconcileTableForTests: (() -> [RouteKernel.KernelRoute]?)?
+    /// Lets a test run the once-per-launch startup sweep again.
+    func resetStartupSweepForTests() { didStartupSweep = false }
 
     private func applyRoutesForDomain(_ domain: String, gateway: String, source: String? = nil, persistCache: Bool = true) async -> [ActiveRoute]? {
         // Paused: an entry turned on is saved and routed by Resume, not a failure to retry.
@@ -6776,7 +7205,7 @@ final class RouteManager: ObservableObject {
         }()
         var coveredDomains = Set(entries.map { $0.domain })
         var orphanedSourcesSeen: Set<String> = []
-        for route in activeRoutes where !configSources.contains(route.source) && !WildcardDomain.isWildcard(route.source) {
+        for route in activeRoutes where !configSources.contains(route.source) && !Self.isLearnedRoute(route) {
             // Domain-name source: direct DNS cache lookup
             if !coveredDomains.contains(route.source) {
                 if let ip = firstRoutedIP(for: route.source, in: routedDestinations) {
@@ -6938,12 +7367,16 @@ final class RouteManager: ObservableObject {
             try? await Task.sleep(nanoseconds: 100_000_000)
             polls += 1
         }
+        // Wildcard routes Remove All's drain handed over: its stray task is not waited for.
+        await wildcards.removeStraysForQuit()
         if !pendingKernelAdds.isEmpty {
             let residual = Array(pendingKernelAdds)
             log(.warning, "Quit sweep: removing \(residual.count) route(s) installed during teardown")
             _ = await removeRoutesBatchVia(residual)
             pendingKernelAdds.removeAll()
         }
+        // Per-app adds still in flight, through the guarded delete only (design L1).
+        await sweepPendingAppKernelAdds()
         if config.manageHostsFile {
             await cleanHostsFile()
         }
@@ -7473,7 +7906,7 @@ extension RouteManager {
         config = NetworkProfiles.switching(config, to: target)
         listsSwitchedSinceCommit = true
         saveConfig()
-        log(.info, "Network profile at launch: \(fromName) → \(profileName(config.activeProfileId)), mode \(config.routingMode.displayName)")
+        log(.info, "Network profile at launch: \(fromName) → \(profileName(config.activeProfileId)), mode \(config.routingMode.displayName), Apps list \(enabledAppsCount) on")
     }
 
     /// Saves the settings in use as a new profile for this network. False when the network
@@ -7528,7 +7961,7 @@ extension RouteManager {
         }
         saveConfig()   // a mode change ends a pause here; the apply below runs instead
         guard changed else { return }
-        log(.info, "Network profile: \(fromName) → \(profileName(config.activeProfileId)), mode \(config.routingMode.displayName)")
+        log(.info, "Network profile: \(fromName) → \(profileName(config.activeProfileId)), mode \(config.routingMode.displayName), Apps list \(enabledAppsCount) on")
         Task {
             await releaseBlocksIfUnwanted()
             await reconcileProxyListeners()
@@ -7538,6 +7971,9 @@ extension RouteManager {
             applyRoutingModeChange()
         }
     }
+
+    /// The Apps list entries that are on, for the profile-switch log (a profile carries its own list).
+    private var enabledAppsCount: Int { config.bypassApps.filter(\.enabled).count }
 
     private func profileName(_ id: UUID?) -> String {
         id.flatMap { id in config.profiles.first { $0.id == id }?.name } ?? NetworkProfiles.otherNetworksName()

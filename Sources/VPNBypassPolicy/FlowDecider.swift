@@ -295,13 +295,24 @@ public enum FlowDecider {
     /// The first matcher that names the flow's app. The executable path is read at most once,
     /// and only when an executable-name matcher is reached.
     static func firstMatch(_ matchers: [AppMatcher], _ f: FlowFacts) -> AppMatcher? {
+        AppMatcher.firstMatch(matchers, signingIdentifier: f.signingIdentifier, executablePath: f.executablePath)
+    }
+}
+
+extension AppMatcher {
+    /// First matcher naming the app: dotted pattern = signing id equal or a dot-boundary child;
+    /// dotless = executable basename. Shared by the extension and the Routes method, so both
+    /// methods match the same processes. The executable path is read at most once, and only when
+    /// an executable-name matcher is reached.
+    public static func firstMatch(_ matchers: [AppMatcher], signingIdentifier: String,
+                                  executablePath: () -> String?) -> AppMatcher? {
         var path: String??
         for m in matchers where !m.pattern.isEmpty {
             switch m.kind {
             case .bundleID:
-                if f.signingIdentifier == m.pattern || f.signingIdentifier.hasPrefix(m.pattern + ".") { return m }
+                if signingIdentifier == m.pattern || signingIdentifier.hasPrefix(m.pattern + ".") { return m }
             case .executableName:
-                if path == nil { path = .some(f.executablePath()) }
+                if path == nil { path = .some(executablePath()) }
                 if let p = path ?? nil, (p as NSString).lastPathComponent == m.pattern { return m }
             }
         }

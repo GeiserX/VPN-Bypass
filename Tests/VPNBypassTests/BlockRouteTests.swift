@@ -187,6 +187,97 @@ final class BlockRoutePlanTests: XCTestCase {
         XCTAssertEqual(spec?.block, true)
     }
 
+    func testABlockWithOnlyALoopbackResolverAsksItWhenTheHelperCan() {
+        var local = env
+        local.physicalDNS = []
+        local.physicalUpstream = WildcardPlanner.PhysicalUpstream(servers: ["127.0.0.54"], local: true)
+        let spec = WildcardPlanner.plan(custom([rule(.suffix, "ads.example.com", block, order: 0)]), env: local).specs.first
+        XCTAssertEqual(spec?.upstream, ["127.0.0.54"])
+        XCTAssertEqual(spec?.localUpstream, true)
+    }
+
+    /// An exception an earlier rule sends into a tunnel (or to a proxy) never reaches the
+    /// resolver on this Mac through a Block wildcard: it stays unanswered, as before 6.7.0, and
+    /// the block holds. One an earlier Direct rule claims is still asked there.
+    func testABlocksExceptionThatLeavesThePhysicalNetworkNeverReachesTheLoopbackResolver() {
+        var local = env
+        local.physicalDNS = []
+        local.physicalUpstream = WildcardPlanner.PhysicalUpstream(servers: ["127.0.0.54"], local: true)
+        for away in [proxy, Route(name: "Tunnel", egress: .vpnDefault, vpnSelector: VPNSelector(kind: .interface, interfaceName: "utun4"))] {
+            var c = custom([rule(.domain, "ok.ads.example.com", away, order: 0), rule(.suffix, "ads.example.com", block, order: 1)])
+            if !c.routes.contains(where: { $0.id == away.id }) { c.routes.append(away) }
+            let plan = WildcardPlanner.plan(c, env: local)
+            let spec = plan.specs.first { $0.suffix == "ads.example.com" }
+            XCTAssertEqual(spec?.block, true, away.name)
+            XCTAssertEqual(spec?.excluded, ["ok.ads.example.com"], away.name)
+            XCTAssertEqual(spec?.upstream, [], "\(away.name): a name its rule sends elsewhere was given to the resolver on this Mac")
+            XCTAssertEqual(spec?.localUpstream, false, away.name)
+        }
+        let plan = WildcardPlanner.plan(custom([rule(.domain, "ok.ads.example.com", direct, order: 0),
+                                                rule(.suffix, "ads.example.com", block, order: 1)]), env: local)
+        XCTAssertEqual(plan.specs.first { $0.suffix == "ads.example.com" }?.upstream, ["127.0.0.54"])
+    }
+
+    /// A Direct wildcard over a name an earlier rule sends to a proxy (or a tunnel) would ask the
+    /// resolver on this Mac for that name: with only that resolver it is left out, as before
+    /// 6.7.0, and says why. Over a name an earlier Direct rule claims, it is served.
+    func testADirectWildcardOverANameThatLeavesThePhysicalNetworkIsLeftOutWithOnlyALoopbackResolver() {
+        var local = env
+        local.physicalDNS = []
+        local.physicalUpstream = WildcardPlanner.PhysicalUpstream(servers: ["127.0.0.54"], local: true)
+        let plan = WildcardPlanner.plan(custom([rule(.domain, "secret.safe.example.com", proxy, order: 0),
+                                                rule(.suffix, "safe.example.com", direct, order: 1)]), env: local)
+        XCTAssertFalse(plan.specs.contains { $0.suffix == "safe.example.com" }, "the proxy's name would reach the loopback resolver")
+        XCTAssertTrue(plan.skipped["safe.example.com"]?.contains("earlier rule") == true, plan.skipped.description)
+        let served = WildcardPlanner.plan(custom([rule(.domain, "open.safe.example.com", direct, order: 0),
+                                                  rule(.suffix, "safe.example.com", direct, order: 1)]), env: local)
+        XCTAssertEqual(served.specs.first { $0.suffix == "safe.example.com" }?.upstream, ["127.0.0.54"])
+    }
+
+    /// A proxy rule an earlier Direct wildcard covers whole can never win, so it does not keep a
+    /// broader Direct wildcard off the loopback resolver. One that comes before the covering rule
+    /// still does.
+    func testAProxyClaimAnEarlierRuleShadowsWholeDoesNotLeaveTheParentOut() {
+        var local = env
+        local.physicalDNS = []
+        local.physicalUpstream = WildcardPlanner.PhysicalUpstream(servers: ["127.0.0.54"], local: true)
+        let plan = WildcardPlanner.plan(custom([rule(.suffix, "safe.example.com", direct, order: 0),
+                                                rule(.suffix, "inside.safe.example.com", proxy, order: 1),
+                                                rule(.suffix, "example.com", direct, order: 2)]), env: local)
+        XCTAssertEqual(plan.specs.first { $0.suffix == "example.com" }?.upstream, ["127.0.0.54"],
+                       "a shadowed proxy rule left the broader wildcard out: \(plan.skipped)")
+        let before = WildcardPlanner.plan(custom([rule(.suffix, "inside.safe.example.com", proxy, order: 0),
+                                                  rule(.suffix, "safe.example.com", direct, order: 1),
+                                                  rule(.suffix, "example.com", direct, order: 2)]), env: local)
+        XCTAssertFalse(before.specs.contains { $0.suffix == "example.com" }, "a proxy rule that wins reached the loopback resolver")
+    }
+
+    /// Whether an exception leaves the physical network is read from every claim under the suffix,
+    /// before the excluded list is shortened: a proxy's name that a narrower Block wildcard
+    /// covers still keeps the broader Block wildcard off the loopback resolver.
+    func testAnExceptionHiddenByANarrowerWildcardStillKeepsABlockOffTheLoopbackResolver() {
+        var local = env
+        local.physicalDNS = []
+        local.physicalUpstream = WildcardPlanner.PhysicalUpstream(servers: ["127.0.0.54"], local: true)
+        let plan = WildcardPlanner.plan(custom([rule(.domain, "x.b.ads.example.com", proxy, order: 0),
+                                                rule(.suffix, "b.ads.example.com", block, order: 1),
+                                                rule(.suffix, "ads.example.com", block, order: 2)]), env: local)
+        let parent = plan.specs.first { $0.suffix == "ads.example.com" }
+        XCTAssertEqual(parent?.excluded, ["*.b.ads.example.com"], "the covered name is left out of the list")
+        XCTAssertEqual(parent?.upstream, [], "a covered proxy name could reach the loopback resolver")
+    }
+
+    func testAnOlderHelperStillBlocksWhenTheOnlyResolverIsOnThisMac() {
+        var old = env
+        old.physicalDNS = []
+        old.physicalUpstream = WildcardPlanner.PhysicalUpstream(servers: ["127.0.0.54"], local: true)
+        old.localUpstreamSupported = false
+        let plan = WildcardPlanner.plan(custom([rule(.suffix, "ads.example.com", block, order: 0)]), env: old)
+        XCTAssertEqual(plan.specs.first?.dictionary, ["suffix": "ads.example.com", "block": "1"],
+                       "the block holds as before 6.7.0; only the excluded names go unanswered")
+        XCTAssertTrue(plan.skipped.isEmpty)
+    }
+
     func testABlockAboveARuleWins() {
         let specs = WildcardPlanner.configured(custom([rule(.suffix, "ads.example.com", block, order: 0),
                                                        rule(.suffix, "ads.example.com", direct, order: 1)]))

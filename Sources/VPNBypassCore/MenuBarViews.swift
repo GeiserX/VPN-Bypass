@@ -484,7 +484,8 @@ struct MenuContent: View {
                     currentRouteCount: routeManager.routedAddressCount,
                     helperReady: helperManager.helperState.isReady),
                 paused: routeManager.isPaused,
-                title: routeManager.isPaused ? RoutedBySource.pausedTitle(statusInput.mode) : nil) {
+                title: routeManager.isPaused ? RoutedBySource.pausedTitle(statusInput.mode) : nil,
+                appDisplayName: { PerAppSwitch.shared.displayName(forSource: $0) }) {
                 routedList(routed)
             }
         }
@@ -575,7 +576,8 @@ struct MenuContent: View {
             if let routed = RoutedBySource.make(mode: mode, config: routeManager.config,
                                                 routes: routeManager.installedRoutes,
                                                 busy: false, routedOnly: true,
-                                                title: RoutedBySource.disconnectedTitle(mode, lastChange: routeManager.lastRouteChange)) {
+                                                title: RoutedBySource.disconnectedTitle(mode, lastChange: routeManager.lastRouteChange),
+                                                appDisplayName: { PerAppSwitch.shared.displayName(forSource: $0) }) {
                 routedList(routed)
             }
         }
@@ -851,8 +853,7 @@ struct MenuContent: View {
             }
         case .showInSettings(let page):
             return RowAction(kind: .other, name: ControlNames.showInSettings(row.name), systemImage: "gearshape") {
-                // The page opens filtered to the row; the "Left from earlier" row has no entry.
-                if row.icon != .leftover { SettingsPageRequest.shared.search = row.name }
+                SettingsPageRequest.shared.search = RoutedBySource.settingsSearch(for: row)
                 openSettings(page: page)
             }
         case .copyAddresses:
@@ -1258,7 +1259,7 @@ enum RouteCheck {
 /// reads: nothing here decides what gets routed.
 enum RoutedBySource {
     enum Icon: Equatable {
-        case service(id: String), domain, ipRange, rule, leftover
+        case service(id: String), domain, ipRange, rule, app, leftover
     }
 
     struct Row: Equatable, Identifiable {
@@ -1404,9 +1405,23 @@ enum RoutedBySource {
     /// disconnected dropdown, where an entry without any is expected, not a problem.
     /// `paused` lists what Resume puts back: every entry that routes, with or without routes
     /// now, Custom's rules too (which otherwise show only once they have routes).
+    /// The display name for an `app:<uuid>` route source, read from `config` when `appDisplayName`
+    /// is not supplied.
+    static func appName(forSource source: String, config: RouteManager.Config) -> String? {
+        guard let ruleID = AppRouteSource.ruleID(of: source), let uuid = UUID(uuidString: ruleID) else { return nil }
+        if let app = config.bypassApps.first(where: { $0.id == uuid }) {
+            return app.displayName
+        }
+        if let rule = config.rules.first(where: { $0.id == uuid && $0.matchType == .process }) {
+            return rule.pattern
+        }
+        return nil
+    }
+
     static func make(mode: DropdownCopy.Mode, config: RouteManager.Config,
                      routes: [InstalledRoute], busy: Bool, routedOnly: Bool = false,
-                     paused: Bool = false, title: String? = nil) -> Summary? {
+                     paused: Bool = false, title: String? = nil,
+                     appDisplayName: ((String) -> String?)? = nil) -> Summary? {
         // Each entry's route `source` (what its routes are recorded under) and how it reads.
         // Custom rules that use a proxy or the primary VPN install no kernel route, so a rule
         // with none is normal and is not listed.
@@ -1472,6 +1487,15 @@ enum RoutedBySource {
             rows.append(row(id: entry.source, name: entry.name, icon: entry.icon,
                             destinations: destinations, expectsRoutes: entry.expectsRoutes))
         }
+        // Per-app routes (`app:<uuid>`): show each app by name instead of "Left from earlier".
+        // One whose entry is gone has no name to show and stays with the leftovers.
+        for route in counted where !listed.contains(route.source) && AppRouteSource.isAppRoute(route.source) {
+            guard let name = appDisplayName?(route.source) ?? Self.appName(forSource: route.source, config: config)
+            else { continue }
+            listed.insert(route.source)
+            rows.append(row(id: route.source, name: AppRoutesWords.appSourceLabel(name: name),
+                            icon: .app, destinations: bySource[route.source] ?? [], expectsRoutes: false))
+        }
         // Routes no listed entry owns: an entry removed or switched off while its routes wait
         // for cleanup, or a removal the app retries.
         var leftover: [String] = []
@@ -1517,7 +1541,7 @@ enum RoutedBySource {
     /// entry turned off since).
     static func target(of row: Row, mode: DropdownCopy.Mode, config: RouteManager.Config) -> Target? {
         switch (mode, row.icon) {
-        case (_, .leftover):
+        case (_, .leftover), (_, .app):
             return nil
         case (.custom, _):
             let ids = config.rules.filter { $0.enabled && $0.pattern == row.id }.map(\.id)
@@ -1536,8 +1560,21 @@ enum RoutedBySource {
         switch (mode, row.icon) {
         case (_, .leftover): return .status
         case (.custom, _): return .rules
+        case (_, .app): return .apps
         case (_, .service): return .services
         default: return .domains
+        }
+    }
+
+    /// The search Show in Settings opens the page with: the row's name, so the page shows its
+    /// entry. An app row (Apps, or Rules in Custom mode) clears the search instead: its name says
+    /// "(app)", and a search left from before could hide the app. The "Left from earlier" row has
+    /// no entry, so nil leaves the page's search as it is.
+    static func settingsSearch(for row: Row) -> String? {
+        switch row.icon {
+        case .leftover: return nil
+        case .app: return ""
+        default: return row.name
         }
     }
 
@@ -2713,6 +2750,7 @@ struct RoutedBySourceCard: View {
         case .domain: return "globe"
         case .ipRange: return "point.3.connected.trianglepath.dotted"
         case .rule: return "list.bullet.indent"
+        case .app: return "app"
         case .leftover: return "clock.arrow.circlepath"
         }
     }

@@ -98,13 +98,28 @@ struct ProxyConfig: Codable, Equatable {
     }
 }
 
+/// How per-app routing reaches the listed apps. Global: ProfileSettings (NetworkProfiles.swift)
+/// does not carry flowEngine, so the method does not change with the network profile.
+public enum PerAppMethod: String, Codable, CaseIterable, Sendable {
+    /// The system extension (a transparent proxy). The default, and the only method before 6.7.0.
+    case systemExtension
+    /// Host routes to the servers the listed apps connect to, learned from their sockets.
+    case routes
+}
+
 /// The Per-app routing switch as config.json keeps it.
 struct FlowEngineSetting: Codable, Equatable {
+    /// "The system extension is wanted". Meaning unchanged since 6.1; the only key 6.6.2 reads.
+    /// Always false while method == .routes.
     var enabled: Bool = false
     /// TCP probe destinations for the per-app routing safety net, as `host:port` strings.
     /// The first three valid entries are used. An empty list disables probing.
     static let defaultTargets = ["1.1.1.1:443", "8.8.8.8:443"]
     var safetyNetTargets: [String]
+    /// New in 6.7.0. Missing or unknown value -> .systemExtension.
+    var method: PerAppMethod = .systemExtension
+    /// New in 6.7.0. The Routes method's switch. Always false while method == .systemExtension.
+    var routesEnabled: Bool = false
 
     init(enabled: Bool = false, safetyNetTargets: [String] = Self.defaultTargets) {
         self.enabled = enabled
@@ -115,6 +130,29 @@ struct FlowEngineSetting: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
         safetyNetTargets = try c.decodeIfPresent([String].self, forKey: .safetyNetTargets) ?? Self.defaultTargets
+        method = (try? c.decodeIfPresent(PerAppMethod.self, forKey: .method)) ?? .systemExtension
+        routesEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .routesEnabled)) ?? false
+        // The method decides which switch counts; the other is forced off (hand edits, a later build).
+        if method == .routes { enabled = false } else { routesEnabled = false }
+    }
+
+    /// The one switch the UI and `vpnb engine.on|off` show.
+    var isOn: Bool { method == .routes ? routesEnabled : enabled }
+    var wantsRoutes: Bool { method == .routes && routesEnabled }
+
+    /// The switch set for the current method; the other method's switch false.
+    func switched(_ on: Bool) -> FlowEngineSetting {
+        var copy = self
+        copy.enabled = method == .systemExtension && on
+        copy.routesEnabled = method == .routes && on
+        return copy
+    }
+
+    /// `m` chosen, with the switch's position carried over (on stays on, off stays off).
+    func with(method m: PerAppMethod) -> FlowEngineSetting {
+        var copy = self
+        copy.method = m
+        return copy.switched(isOn)
     }
 }
 
@@ -561,7 +599,12 @@ struct DomainEntry: Codable, Identifiable, Equatable {
 
 struct ServiceEntry: Codable, Identifiable {
     let id: String
-    var name: String
+    /// Never "app:" and a UUID: a service's routes are tracked under its name, and that is the
+    /// source of a per-app route (`AppRouteSource`), whose removal only the Routes engine may do.
+    /// Such a name gets a space after the colon on creation, edit, load and import.
+    var name: String {
+        didSet { name = AppRouteSource.unreserved(name) }
+    }
     var enabled: Bool
     var domains: [String]
     var ipRanges: [String]
@@ -573,7 +616,7 @@ struct ServiceEntry: Codable, Identifiable {
 
     init(id: String, name: String, enabled: Bool, domains: [String], ipRanges: [String], isCustom: Bool = false) {
         self.id = id
-        self.name = name
+        self.name = AppRouteSource.unreserved(name)
         self.enabled = enabled
         self.domains = domains
         self.ipRanges = ipRanges
@@ -583,7 +626,7 @@ struct ServiceEntry: Codable, Identifiable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
-        name = try container.decode(String.self, forKey: .name)
+        name = AppRouteSource.unreserved(try container.decode(String.self, forKey: .name))
         enabled = try container.decode(Bool.self, forKey: .enabled)
         domains = try container.decode([String].self, forKey: .domains)
         ipRanges = try container.decode([String].self, forKey: .ipRanges)

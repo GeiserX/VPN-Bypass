@@ -150,6 +150,8 @@ enum SiteRoute {
         var geoip: [String: [String]] = [:]
         /// The domain lists the Site rules name, by pattern.
         var geosite: [String: GeoSiteExpansion] = [:]
+        /// Display names for `app:<uuid>` per-app route sources, keyed by source string.
+        var appNames: [String: String] = [:]
     }
 
     /// What `match` found, before the check.
@@ -256,7 +258,13 @@ enum SiteRoute {
             let hit = installed.first { $0.destination == address }
                 ?? installed.first { $0.destination.contains("/") && RuleResolver.ipv4(address, inCIDR: $0.destination) }
             if let hit {
-                return Found(match: .route, address: address, entry: serviceNames[hit.source] ?? hit.source,
+                let entry: String
+                if let appName = s.appNames[hit.source] {
+                    entry = AppRoutesWords.appSourceLabel(name: appName)
+                } else {
+                    entry = serviceNames[hit.source] ?? hit.source
+                }
+                return Found(match: .route, address: address, entry: entry,
                              routedDestination: hit.destination,
                              expected: PathCheck.way(forGateway: hit.gateway, localGateway: s.localGateway,
                                                      vpnInterface: s.vpnInterface))
@@ -407,7 +415,7 @@ enum SiteRoute {
 
     static func answer(host: String, mode: RoutingMode, addresses: [String], found: Found,
                        probes: [PathCheck.Probe], control: (probe: PathCheck.Probe, outcome: PathCheck.Control)?,
-                       vpnConnected: Bool) -> SiteRouteAnswer {
+                       vpnConnected: Bool, pinsOff: Bool = false, ipv6DefaultInterface: String? = nil) -> SiteRouteAnswer {
         // A split-tunnel VPN (the control left around it): an address with no route of ours
         // follows the system's own routing, which sends it around the VPN unless the VPN
         // claims its network. So what follows the default is judged against that, not the VPN.
@@ -486,6 +494,15 @@ enum SiteRoute {
             if let note { check = check.map { $0 + " " + note } ?? note }
         }
         if let note = inactiveAppRulesSentence(found.inactiveAppRules, engine: found.appRulesEngine) {
+            check = check.map { $0 + " " + note } ?? note
+        }
+        if pinsOff, !found.blocked, found.match == .route {
+            let note = String(localized: "/etc/hosts pins are off: apps may get another address than the one routed.")
+            check = check.map { $0 + " " + note } ?? note
+        }
+        if let ipv6 = ipv6DefaultInterface, !ipv6.isEmpty, !found.blocked,
+           [.route, .listed, .wildcard, .rule].contains(found.match) {
+            let note = String(localized: "An IPv6 default route is active (\(ipv6)): plain domains route IPv4 only, so apps may connect over IPv6.")
             check = check.map { $0 + " " + note } ?? note
         }
         return SiteRouteAnswer(
@@ -694,6 +711,13 @@ extension RouteManager {
 
     var siteRouteSnapshot: SiteRoute.Snapshot {
         let custom = Self.usesCustomEngine(schemaVersion: config.schemaVersion, routingMode: config.routingMode)
+        var appNames: [String: String] = [:]
+        for route in activeRoutes where AppRouteSource.isAppRoute(route.source) {
+            if let name = PerAppSwitch.shared.displayName(forSource: route.source)
+                ?? RoutedBySource.appName(forSource: route.source, config: config) {
+                appNames[route.source] = name
+            }
+        }
         return SiteRoute.Snapshot(
             mode: config.routingMode, custom: custom,
             list: config.routingMode == .vpnOnly ? config.inverseDomains : config.domains,
@@ -702,7 +726,8 @@ extension RouteManager {
             activeRoutes: activeRoutes.map { ($0.destination, $0.gateway, $0.source) },
             localGateway: localGateway, vpnInterface: isVPNConnected ? vpnInterface : nil,
             pause: pauseState, wildcardSpecs: wildcards.served, wildcardGuard: wildcards.safetyGuard,
-            flowEngine: FlowEngineManager.shared.state, geoip: geoipRanges(), geosite: geositeExpansions())
+            flowEngine: PerAppSwitch.shared.servingState, geoip: geoipRanges(), geosite: geositeExpansions(),
+            appNames: appNames)
     }
 
     /// "Where does this site go?" for a name, a link or an address. Nil when the input holds
@@ -742,8 +767,10 @@ extension RouteManager {
                 control = (probe, PathCheck.control(probe, unrouted: unrouted))
             }
         }
+        let ipv6 = await DNSDiagnostics.ipv6DefaultInterface()
         return SiteRoute.answer(host: host, mode: config.routingMode, addresses: addresses, found: found,
-                                probes: probes, control: control, vpnConnected: snapshot.vpnInterface != nil)
+                                probes: probes, control: control, vpnConnected: snapshot.vpnInterface != nil,
+                                pinsOff: !config.manageHostsFile && !isValidIP(host), ipv6DefaultInterface: ipv6)
     }
 }
 

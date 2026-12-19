@@ -18,6 +18,8 @@ enum WildcardPlanner {
         var physicalInterface: String?
         /// The DNS servers of the physical network, the ones Bypass and Direct names go to.
         var physicalDNS: [String]
+        /// The physical resolver choice, including the scoped loopback fallback.
+        var physicalUpstream: PhysicalUpstream = PhysicalUpstream(servers: [], local: false)
         var vpnGateway: String?
         var vpnInterface: String?
         /// The tunnel's own DNS servers, for VPN Only names.
@@ -31,6 +33,12 @@ enum WildcardPlanner {
         /// The running helper answers a Block wildcard (2.10.0 or later). An older one would read
         /// it as a wildcard without a gateway and refuse it, so the plan holds it back and says why.
         var blockSupported = true
+        var localUpstreamSupported = true
+    }
+
+    struct PhysicalUpstream: Equatable {
+        var servers: [String]
+        var local: Bool
     }
 
     /// The wildcards the current mode routes, as suffixes, first one first, each once. Whether
@@ -58,6 +66,9 @@ enum WildcardPlanner {
         let via: Via
         /// Names under it an earlier rule claims (`WildcardSpec.excluded`).
         var excluded: [String] = []
+        /// One of those names goes another way than around the VPN (a tunnel, a proxy): a Block
+        /// wildcard then never asks a resolver on this Mac for it.
+        var excludedLeavePhysical = false
     }
 
     /// The most wildcards all GeoSite lists together may ask for: one list's limit
@@ -89,14 +100,14 @@ enum WildcardPlanner {
     static func selection(_ config: Config, geosite: [String: GeoSiteExpansion]? = nil) -> Selection {
         var out = Selection()
         var seen: Set<String> = []
-        func add(_ entry: String, _ via: Configured.Via, excluded: [String] = []) {
+        func add(_ entry: String, _ via: Configured.Via, excluded: [String] = [], excludedLeavePhysical: Bool = false) {
             guard let suffix = WildcardDomain.suffix(of: entry), seen.insert(suffix).inserted else { return }
             // Never more than the helper takes: it refuses the whole list past its limit.
             guard out.items.count < WildcardSpec.maxSpecs else {
                 out.leftOut[suffix] = "more than \(WildcardSpec.maxSpecs) wildcards are configured"
                 return
             }
-            out.items.append(Configured(suffix: suffix, via: via, excluded: excluded))
+            out.items.append(Configured(suffix: suffix, via: via, excluded: excluded, excludedLeavePhysical: excludedLeavePhysical))
         }
 
         if RouteManager.usesCustomEngine(schemaVersion: config.schemaVersion, routingMode: config.routingMode) {
@@ -180,6 +191,9 @@ enum WildcardPlanner {
             // domain, in the order they were claimed: what a wildcard at that domain must exclude.
             var namesUnder: [String: [String]] = [:]
             var wildcardsUnder: [String: [String]] = [:]
+            // The claimed names and wildcards (`*.suffix`) whose first claim sends them another way
+            // than around the VPN: into a tunnel, or to a proxy.
+            var claimedAway: Set<String> = []
             func domains(of name: String) -> [String] { WildcardDomain.ancestors(of: name) }
             for rule in ordered {
                 // A route that is off, gone, or of a type this build does not know is inert: the rule
@@ -191,14 +205,27 @@ enum WildcardPlanner {
                 let (suffixes, names, blocked) = wildcards(of: rule, on: routeVia)
                 // On Block an exact name claims its suffix for the rules below, not only the name.
                 let blockedNames = route.egress == .block ? names : []
+                let away: Bool
+                switch via(of: route) {
+                case .physical?, .block?: away = false
+                default: away = true
+                }
                 defer {
+                    // A claim an earlier rule's suffix already covers whole can never win: it sends
+                    // nothing another way, so it is no away claim (it still counts as a claim).
+                    // Decided against the earlier rules only, before this rule's suffixes go in.
+                    let shadowed: Set<String> = away
+                        ? Set((suffixes + blockedNames + names).filter { domains(of: $0).contains(where: claimedSuffixes.contains) })
+                        : []
                     for suffix in suffixes + blockedNames {
                         claimedSuffixes.insert(suffix)
                         guard claimedEntries.insert(suffix).inserted else { continue }
                         let entry = WildcardDomain.entry(for: suffix)
+                        if away, !shadowed.contains(suffix) { claimedAway.insert(entry) }
                         for above in domains(of: suffix) { wildcardsUnder[above, default: []].append(entry) }
                     }
                     for name in names where claimedNameSet.insert(name).inserted {
+                        if away, !shadowed.contains(name) { claimedAway.insert(name) }
                         for above in domains(of: name) { namesUnder[above, default: []].append(name) }
                     }
                 }
@@ -224,7 +251,12 @@ enum WildcardPlanner {
                         out.leftOut[suffix] = "more than \(WildcardSpec.maxExcluded) names under it go to earlier rules"
                         continue
                     }
-                    add(WildcardDomain.entry(for: suffix), via, excluded: excluded)
+                    // From every claim under the suffix, before the list is shortened: a name a kept
+                    // wildcard covers still reaches this suffix's resolver when that wildcard itself
+                    // is not served (left out past the limit, say).
+                    let leaves = (namesUnder[suffix] ?? []).contains(where: claimedAway.contains)
+                        || wildcardsHere.contains(where: claimedAway.contains)
+                    add(WildcardDomain.entry(for: suffix), via, excluded: excluded, excludedLeavePhysical: leaves)
                 }
                 if tooManyExcluded > 0 { out.refused[rule.id] = .tooManyExcluded(wildcards: tooManyExcluded) }
             }
@@ -302,7 +334,15 @@ enum WildcardPlanner {
                 // The physical network's resolver, when it is known, answers the names an earlier
                 // rule claims; with none, those names get no answer and the rest are blocked.
                 let known = env.localGateway != nil && env.physicalInterface != nil
-                let servers = Array(env.physicalDNS.filter(isUsableUpstream).prefix(4))
+                // A local server an older helper can't ask leaves the excluded names unanswered,
+                // as before 6.7.0; the block itself still holds. So does one an excluded name would
+                // reach although its rule sends it into a tunnel or to a proxy: asking the resolver
+                // on this Mac would show it a name that before 6.7.0 got no answer at all.
+                let physical = effectivePhysical(env)
+                let askable = !physical.local || (env.localUpstreamSupported && !item.excludedLeavePhysical)
+                let servers = askable ? Array(physical.servers.filter {
+                    physical.local ? isUsableLocalUpstream($0) : isUsableUpstream($0)
+                }.prefix(4)) : []
                 let withUpstream = known && !servers.isEmpty
                 // Names another resolver serves (Tailscale's MagicDNS, a VPN's split DNS) under a blocked
                 // suffix still go to it: the blackhole answers only what is ours to answer. A blackhole
@@ -312,7 +352,7 @@ enum WildcardPlanner {
                                         interface: withUpstream ? env.physicalInterface! : "",
                                         excluded: item.excluded,
                                         delegated: owners.owners(under: item.suffix, asking: []),
-                                        block: true)
+                                        block: true, localUpstream: withUpstream && physical.local)
                 guard WildcardSpec(dictionary: spec.dictionary) != nil else {
                     skipped[item.suffix] = "its gateway or interface is not one the helper accepts"
                     continue
@@ -321,11 +361,14 @@ enum WildcardPlanner {
                 continue
             }
             let gateway: String?, interface: String?, upstream: [String]
+            var localUpstream = false
             switch item.via {
             case .block:
                 continue
             case .physical:
-                (gateway, interface, upstream) = (env.localGateway, env.physicalInterface, env.physicalDNS)
+                let physical = effectivePhysical(env)
+                (gateway, interface, upstream) = (env.localGateway, env.physicalInterface, physical.servers)
+                localUpstream = physical.local
             case .vpn:
                 (gateway, interface, upstream) = (env.vpnGateway, env.vpnInterface, env.vpnDNS)
             case .pinned(let route):
@@ -337,14 +380,28 @@ enum WildcardPlanner {
                 skipped[item.suffix] = "its route is not up"
                 continue
             }
-            let servers = Array(upstream.filter(isUsableUpstream).prefix(4))
+            guard !localUpstream || env.localUpstreamSupported else {
+                skipped[item.suffix] = "\(interface)'s only DNS server is on this Mac; the helper needs an update to ask it"
+                continue
+            }
+            // A name under it that an earlier rule sends into a tunnel or to a proxy would be asked
+            // of the resolver on this Mac (the forwarder answers an excluded name as its upstream
+            // does): left out as before 6.7.0, rather than show it that name.
+            guard !localUpstream || !item.excludedLeavePhysical else {
+                skipped[item.suffix] = "\(interface)'s only DNS server is on this Mac, and a name under it that an earlier rule sends into a tunnel or to a proxy would be asked there"
+                continue
+            }
+            let servers = Array(upstream.filter { localUpstream ? isUsableLocalUpstream($0) : isUsableUpstream($0) }.prefix(4))
             guard !servers.isEmpty else {
-                skipped[item.suffix] = "no DNS server is known for \(interface)"
+                skipped[item.suffix] = item.via == .physical
+                    ? "no DNS server is known for \(interface), and Fallback DNS has no IPv4 server (DoH and DoT entries can't serve wildcards)"
+                    : "no DNS server is known for \(interface)"
                 continue
             }
             let spec = WildcardSpec(suffix: item.suffix, gateway: gateway, upstream: servers, interface: interface,
                                     intoTunnel: item.via != .physical, excluded: item.excluded,
-                                    delegated: owners.owners(under: item.suffix, asking: servers))
+                                    delegated: owners.owners(under: item.suffix, asking: servers),
+                                    localUpstream: localUpstream)
             // Same check the helper makes, so a spec it would refuse is never sent.
             guard WildcardSpec(dictionary: spec.dictionary) != nil else {
                 skipped[item.suffix] = "its gateway or interface is not one the helper accepts"
@@ -357,9 +414,30 @@ enum WildcardPlanner {
 
     /// The DNS servers around the VPN: what macOS has for the physical interface now, so a
     /// new network brings its own; `fallback` (Settings) when it has none we can ask.
-    static func physicalDNS(interface: String?, resolvers: [ScutilDNS.Resolver], fallback: [String]) -> [String] {
+    static func physicalUpstream(interface: String?, resolvers: [ScutilDNS.Resolver], fallback: [String]) -> PhysicalUpstream {
         let current = interface.map { ScutilDNS.nameservers(forInterface: $0, in: resolvers) }?.filter(isUsableUpstream) ?? []
-        return current.isEmpty ? fallback.filter(isUsableUpstream) : current
+        if !current.isEmpty { return PhysicalUpstream(servers: current, local: false) }
+        let configured = fallback.filter(isUsableUpstream)
+        if !configured.isEmpty { return PhysicalUpstream(servers: configured, local: false) }
+        guard let interface else { return PhysicalUpstream(servers: [], local: false) }
+        // Only the interface's own scoped resolver: never the unscoped one (that is the system
+        // stub, which would send the question straight back) and never the forwarder's port.
+        let local = resolvers.filter {
+            $0.scoped && $0.domain == nil && $0.interface == interface
+                && ($0.port == nil || $0.port == 53) && !$0.isWildcardForwarder
+        }.flatMap(\.nameservers).filter(isUsableLocalUpstream)
+        return PhysicalUpstream(servers: Array(local.prefix(4)), local: !local.isEmpty)
+    }
+
+    /// The physical choice the planner uses. A caller that set only `physicalDNS` (older code
+    /// paths and tests) gets those servers as plain ones.
+    static func effectivePhysical(_ env: Environment) -> PhysicalUpstream {
+        env.physicalUpstream.servers.isEmpty ? PhysicalUpstream(servers: env.physicalDNS, local: false) : env.physicalUpstream
+    }
+
+    static func physicalDNS(interface: String?, resolvers: [ScutilDNS.Resolver], fallback: [String]) -> [String] {
+        let choice = physicalUpstream(interface: interface, resolvers: resolvers, fallback: fallback)
+        return choice.local ? [] : choice.servers
     }
 
     /// A server the forwarder can ask over a socket bound to the wildcard's interface: IPv4,
@@ -371,6 +449,11 @@ enum WildcardPlanner {
         WildcardIPv4.parse(server) != nil && !server.hasPrefix("127.") && server != ProtectedDestinations.magicDNS
     }
 
+    static func isUsableLocalUpstream(_ server: String) -> Bool {
+        guard let value = WildcardIPv4.parse(server) else { return false }
+        return value >> 24 == 127 && value != WildcardIPv4.parse("127.0.0.0")
+    }
+
     /// The addresses no wildcard may learn, on top of the helper's fixed list: our gateways,
     /// every DNS server a wildcard asks, and the VPN Only ranges.
     static func safetyGuard(_ config: Config, env: Environment, specs: [WildcardSpec]) -> WildcardSafetyGuard {
@@ -378,7 +461,8 @@ enum WildcardPlanner {
         for gateway in [env.localGateway, env.vpnGateway] + specs.map(\.gateway) {
             if let gateway, WildcardIPv4.parse(gateway) != nil { hosts.insert(gateway) }
         }
-        let ranges = config.inverseDomains.filter { $0.enabled && $0.isCIDR }.map(\.domain)
+        // Written as the helper's strict parser reads them: a saved "52.0.0.0/08" is not dropped.
+        let ranges = config.inverseDomains.filter { $0.enabled && $0.isCIDR }.compactMap { AppRoutesGuard.canonical($0.domain) }
         return WildcardSafetyGuard(excludedHosts: hosts.sorted(), excludedRanges: ranges)
     }
 }
@@ -394,6 +478,25 @@ struct WildcardLedger: Codable, Equatable {
     var version = 1
     /// Suffix, then address, then the last time the forwarder handed the address out.
     var seen: [String: [String: Date]] = [:]
+    /// The Routes method's ledger only: the gateway each address's route was installed through,
+    /// so the launch cleanup never deletes a route another program changed in place (another
+    /// gateway, our tag kept). Nil in the wildcard ledger and in a file without it.
+    var gateways: [String: String]?
+    /// The Routes method's ledger only: the gateway of an add sent to the helper and not
+    /// confirmed yet, saved before the add (design R10). A crash before the confirmation's save
+    /// leaves the route there through this gateway, and the launch cleanup still knows it as ours.
+    var pendingGateways: [String: String]?
+    /// The Routes method's ledger only: addresses whose route another program changed in place
+    /// (another gateway, our tag kept), with that gateway. No row any more, so the launch cleanup
+    /// leaves them, and the startup sweep keeps them while the route still goes there.
+    var relinquished: [String: String]?
+
+    /// Sets or clears one address in one of the optional maps above; an empty map is nil.
+    static func update(_ map: inout [String: String]?, _ ip: String, to value: String?) {
+        var m = map ?? [:]
+        m[ip] = value
+        map = m.isEmpty ? nil : m
+    }
 
     mutating func record(_ ip: String, suffix: String, at date: Date) {
         seen[suffix, default: [:]][ip] = date
