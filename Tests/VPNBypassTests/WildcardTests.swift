@@ -1370,6 +1370,49 @@ final class LearnedWildcardRouteTests: XCTestCase {
         XCTAssertEqual(engine.exhaustedStrayCount, 0)
     }
 
+    /// With the guarded per-app delete available, strays go through it, by gateway: one a
+    /// running wildcard answered with since its last drain is kept and tried again, never
+    /// deleted by destination. An interface route falls back to the delete by destination, and
+    /// another program's untagged host route at the address drops the stray untouched.
+    func testStraysGoThroughTheGuardedDeleteAndAKeptOneIsNotDeletedBlind() async {
+        let rm = RouteManager.shared
+        let engine = rm.wildcards
+        await engine.routesCleared()
+        let savedHelper = rm.appRoutes.helper
+        let savedTable = engine.kernelTable
+        let fake = FakeAppRoutesHelper()
+        defer { rm.appRoutes.helper = savedHelper; engine.kernelTable = savedTable; rm.recentAppDeletes = [:] }
+        rm.appRoutes.helper = fake
+        fake.ours = ["34.9.6.1": "192.168.10.1", "34.9.6.2": "192.168.10.1"]
+        // A wildcard answered with 34.9.6.2 since its last drain: kept on the first delete.
+        fake.keepOnce = ["34.9.6.2"]
+        let untagged = RouteKernel.KernelRoute(destination: WildcardIPv4.parse("34.9.6.4")!, prefix: nil,
+                                               gatewayAddress: WildcardIPv4.parse("192.168.10.1")!,
+                                               gatewayInterfaceIndex: nil, flags: RTF_HOST)
+        engine.kernelTable = { fake.table + [untagged] }
+        var byDestination: [[String]] = []
+        rm.removeRoutesBatchOverrideForTests = { dests in
+            byDestination.append(dests.sorted())
+            return (dests.count, 0, [], nil)
+        }
+        engine.record([
+            LearnedWildcardRoute(ip: "34.9.6.1", suffix: "example.com", gateway: "192.168.10.1"),
+            LearnedWildcardRoute(ip: "34.9.6.2", suffix: "example.com", gateway: "192.168.10.1"),
+            LearnedWildcardRoute(ip: "34.9.6.3", suffix: "example.com", gateway: "iface:utun4"),
+            LearnedWildcardRoute(ip: "34.9.6.4", suffix: "example.com", gateway: "192.168.10.1"),
+        ])
+        for _ in 0..<100 where engine.strayRemovalForTests != nil {
+            await engine.strayRemovalForTests?.value
+            await Task.yield()
+        }
+        XCTAssertEqual(fake.removes.map { $0.ips }, [["34.9.6.1", "34.9.6.2"], ["34.9.6.2"]],
+                       "the guarded delete was not used, or the kept one was not tried again")
+        XCTAssertEqual(fake.removes.map(\.gateway), ["192.168.10.1", "192.168.10.1"])
+        XCTAssertEqual(byDestination, [["34.9.6.3"]], "only the interface route goes by destination")
+        XCTAssertNil(fake.ours["34.9.6.2"])
+        XCTAssertEqual(engine.pendingStrayCount, 0)
+    }
+
     /// A block on a stray's address is a reject route: a delete by destination would open it.
     /// A failed delete is tried again, with the owners checked afresh, up to three times.
     func testStraysLeaveBlocksAloneAndRetryAFailedDelete() async {

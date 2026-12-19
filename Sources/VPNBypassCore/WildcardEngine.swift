@@ -509,11 +509,13 @@ final class WildcardEngine {
             return [:]
         }
         strayUnreadableTables = 0
-        let ours = table.map { Dictionary($0.filter { $0.isOurs && $0.isHost }.map { ($0.destinationString, $0) },
-                                          uniquingKeysWith: { first, _ in first }) } ?? [:]
+        let hosts = table.map { Dictionary($0.filter(\.isHost).map { ($0.destinationString, $0) },
+                                           uniquingKeysWith: { first, second in first.isOurs ? first : second }) } ?? [:]
         for (ip, gateway) in pendingStrays {
-            let moved = ours[ip].map { Self.gatewayString($0) != gateway } ?? false
-            guard owners.contains(ip) || moved else { continue }
+            // Another program's host route there (untagged) replaced ours: not ours to delete.
+            // Ours through another gateway: a successor's.
+            let replaced = hosts[ip].map { !$0.isOurs || Self.gatewayString($0) != gateway } ?? false
+            guard owners.contains(ip) || replaced else { continue }
             pendingStrays[ip] = nil
             strayFailures[ip] = nil
             strayExhausted[ip] = nil
@@ -536,9 +538,8 @@ final class WildcardEngine {
     /// (`exhaustedStrayCount`) for the next launch's sweep. Returns whether any are queued again.
     private func sendStrays(_ batch: [String: String]) async -> Bool {
         let ips = batch.keys.sorted()
-        let result = await manager.removeRoutesBatchVia(ips)
+        let failed = await deleteStrays(batch)
         strayInFlight.subtract(ips)
-        let failed = Set(result.error != nil && result.failedDestinations.isEmpty ? ips : result.failedDestinations)
         var retried = false
         var givenUp = 0
         for ip in ips {
@@ -563,6 +564,43 @@ final class WildcardEngine {
             manager.log(.warning, "Wildcards: \(givenUp) route(s) learned before Remove All could not be removed; the next launch removes them")
         }
         return retried
+    }
+
+    /// Deletes strays, returning the ones not confirmed gone. Through the helper's guarded
+    /// per-app delete where it can: it deletes only our host route through the stray's gateway,
+    /// re-read just before each delete, and keeps one a running wildcard answered with since its
+    /// last drain (`learnedSinceDrain`), which the app does not see as an owner yet. A kept one is
+    /// tried again; once the drain records the wildcard, it is owned and leaves the queue. A guarded
+    /// call with no answer is tried again too, never followed by a delete by destination, which
+    /// would ignore what it may have kept. A route through an interface (`iface:`), which the
+    /// guarded delete does not handle, and a helper older than the guarded calls, fall back to
+    /// the delete by destination.
+    private func deleteStrays(_ batch: [String: String]) async -> Set<String> {
+        let helper = manager.appRoutes.helper
+        let guarded = helper.supportsAppRoutes && helper.isReadyForAppRoutes
+        var failed: Set<String> = []
+        var byDestination: [String] = []
+        let byGateway = Dictionary(grouping: batch.keys.sorted(), by: { batch[$0] ?? "" })
+        for gateway in byGateway.keys.sorted() {
+            let ips = byGateway[gateway] ?? []
+            guard guarded, !gateway.hasPrefix("iface:") else {
+                byDestination += ips
+                continue
+            }
+            for start in stride(from: 0, to: ips.count, by: 64) {
+                let chunk = Array(ips[start..<min(start + 64, ips.count)])
+                if let reply = await helper.removeAppRoutes(chunk, gateway: gateway) {
+                    failed.formUnion(Set(chunk).subtracting(reply.removed))
+                } else {
+                    failed.formUnion(chunk)
+                }
+            }
+        }
+        if !byDestination.isEmpty {
+            let result = await manager.removeRoutesBatchVia(byDestination)
+            failed.formUnion(result.error != nil && result.failedDestinations.isEmpty ? byDestination : result.failedDestinations)
+        }
+        return failed
     }
 
     /// Addresses per stray delete, the route-operation gate held for each.
