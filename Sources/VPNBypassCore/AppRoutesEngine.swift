@@ -697,7 +697,7 @@ final class AppRoutesEngine: ObservableObject {
                 let ownGateways = [ledger.gateways?[ip], ledger.pendingGateways?[ip]].compactMap { $0 }
                 if !ownGateways.isEmpty, !ownGateways.contains(kernelGateway) {
                     ledger.remove(ip, suffix: rule)
-                    WildcardLedger.update(&ledger.relinquished, ip, to: kernelGateway)
+                    relinquish(ip, gateway: kernelGateway)
                     ledgerDirty = true
                     continue
                 }
@@ -1218,6 +1218,20 @@ final class AppRoutesEngine: ObservableObject {
         WildcardLedger.update(&ledger.gateways, ip, to: gateway)
         WildcardLedger.update(&ledger.pendingGateways, ip, to: nil)
         WildcardLedger.update(&ledger.relinquished, ip, to: nil)
+    }
+
+    /// At most this many relinquished addresses are kept. Each is a route another program
+    /// changed in place, which is rare; past the cap the lowest addresses go, and the startup
+    /// sweep may then take that route, as it did before 6.7.0.
+    static let maxRelinquished = 1024
+
+    private func relinquish(_ ip: String, gateway: String) {
+        WildcardLedger.update(&ledger.relinquished, ip, to: gateway)
+        if let all = ledger.relinquished, all.count > Self.maxRelinquished {
+            for dropped in all.keys.sorted().prefix(all.count - Self.maxRelinquished) {
+                WildcardLedger.update(&ledger.relinquished, dropped, to: nil)
+            }
+        }
     }
 
     /// The addresses of the adds between their write-ahead save and their return.
