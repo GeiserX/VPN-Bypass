@@ -52,6 +52,9 @@ final class WildcardEngine {
     /// Addresses waiting to be taken out as strays (`removeStrays`), and the task doing it.
     private var pendingStrays: Set<String> = []
     private var strayRemoval: Task<Void, Never>?
+    /// Failed deletes per stray address: retried up to `strayAttempts` times in all.
+    private var strayFailures: [String: Int] = [:]
+    static let strayAttempts = 3
     /// The tick running now, and whether its drain reply is still out, so the quit can wait
     /// for that reply (and only for it: the rest of a tick may delete for minutes).
     private var tickTask: Task<Void, Never>?
@@ -120,6 +123,26 @@ final class WildcardEngine {
         }
         requestSync()
     }
+
+    /// Remove All began. Before its first await, so before it takes its list of routes to
+    /// delete: a tick's drain reply from now on is not adopted (it would join the model after
+    /// that list, and Remove All would forget it while the route stayed), and no tick drains
+    /// until it ends; `routesCleared` takes those records out.
+    func beginRemoveAll() {
+        suspended = true
+        drainGeneration &+= 1
+        clearing += 1
+        stopTimer()
+    }
+
+    /// Remove All ended (`beginRemoveAll`).
+    func endRemoveAll() {
+        clearing -= 1
+    }
+
+    /// Addresses the helper learned that are still waiting for their delete, for the report
+    /// of a Remove All.
+    var pendingStrayCount: Int { pendingStrays.count }
 
     /// Remove All Routes ran (the button, a mode switch, VPN Only losing its VPN, quit). Its
     /// learned routes went with the rest; stop the forwarder and forget the ledger, as the
@@ -432,6 +455,41 @@ final class WildcardEngine {
         ledgerDirty = true
     }
 
+    /// The addresses something other than a stray holds: a tracked route (listed, per-app or
+    /// learned), an add still out, or a block (a delete by destination would open it).
+    private func strayOwners() -> Set<String> {
+        Set(manager.activeRoutes.map(\.destination))
+            .union(manager.pendingKernelAdds)
+            .union(manager.pendingAppKernelAdds.keys)
+            .union(manager.ruleBlocks.map(\.destination))
+            .union(manager.blockedDestinations)
+    }
+
+    /// A stray delete's outcome: the failed ones are tried again, up to `strayAttempts` in all,
+    /// with the owners checked afresh each time. Returns whether any are left to try.
+    private func noteStrayDeletes(_ stray: [String], result: (successCount: Int, failureCount: Int, failedDestinations: [String], error: String?)) -> Bool {
+        // An error with no list is a deadline: each may or may not have gone, so each is tried
+        // again (deleting an address with no route is harmless).
+        let failed = Set(result.error != nil && result.failedDestinations.isEmpty ? stray : result.failedDestinations)
+        var retry: Set<String> = []
+        for ip in stray {
+            guard failed.contains(ip) else { strayFailures[ip] = nil; continue }
+            let count = strayFailures[ip, default: 0] + 1
+            if count < Self.strayAttempts {
+                strayFailures[ip] = count
+                retry.insert(ip)
+            } else {
+                strayFailures[ip] = nil
+            }
+        }
+        let givenUp = failed.subtracting(retry).count
+        if givenUp > 0 {
+            manager.log(.warning, "Wildcards: \(givenUp) route(s) learned before Remove All could not be removed; the next launch removes them")
+        }
+        pendingStrays.formUnion(retry)
+        return !retry.isEmpty
+    }
+
     /// Addresses per stray delete, the route-operation gate held for each.
     static let strayChunk = 32
 
@@ -457,21 +515,28 @@ final class WildcardEngine {
                     try? await Task.sleep(nanoseconds: 250_000_000)
                     continue
                 }
-                let tracked = Set(manager.activeRoutes.map(\.destination))
-                    .union(manager.pendingKernelAdds)
-                    .union(manager.pendingAppKernelAdds.keys)
+                let tracked = self.strayOwners()
                 // Ungated (at quit) everything left goes in one call, as the helper finishes a
                 // call it has received even once the app is gone; later chunks would never go.
                 let stray = Array(self.pendingStrays.subtracting(tracked).sorted().prefix(gated ? Self.strayChunk : Int.max))
                 // Tracked ones are kept for good; the rest wait for the next chunk.
                 self.pendingStrays.subtract(tracked)
                 self.pendingStrays.subtract(stray)
-                // Every address is watched, a failed one too: a delete that timed out may have run.
-                if !stray.isEmpty { _ = await manager.removeRoutesBatchVia(stray) }
+                var retrying = false
+                if !stray.isEmpty {
+                    let result = await manager.removeRoutesBatchVia(stray)
+                    retrying = self.noteStrayDeletes(stray, result: result)
+                }
                 if gated { manager.releaseRouteOperation() }
+                // Every address is watched, a failed one too: a delete that timed out may have run.
                 manager.restoreAfterAppDelete(Set(stray))
-                // Lets an apply waiting for the gate take it before the next chunk.
-                await Task.yield()
+                // Lets an apply waiting for the gate take it before the next chunk; a failed
+                // delete waits a second before its next try.
+                if retrying && !manager.isShuttingDown {
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                } else {
+                    await Task.yield()
+                }
             }
             self.strayRemoval = nil
         }
@@ -487,13 +552,14 @@ final class WildcardEngine {
         // the reply comes (Remove All moved the generation), then ends: wait for it, which the
         // drain's deadline bounds, then sweep. A tick past its drain adds no stray: not waited.
         if tickDrainOut, let tick = tickTask { await tick.value }
-        guard !pendingStrays.isEmpty else { return }
-        let tracked = Set(manager.activeRoutes.map(\.destination))
-            .union(manager.pendingKernelAdds)
-            .union(manager.pendingAppKernelAdds.keys)
-        let stray = Array(pendingStrays.subtracting(tracked))
-        pendingStrays = []
-        if !stray.isEmpty { _ = await manager.removeRoutesBatchVia(stray) }
+        // A failed one is tried again at once while attempts are left: the app is going away.
+        while !pendingStrays.isEmpty {
+            let stray = Array(pendingStrays.subtracting(strayOwners()))
+            pendingStrays = []
+            guard !stray.isEmpty else { return }
+            let result = await manager.removeRoutesBatchVia(stray)
+            guard noteStrayDeletes(stray, result: result) else { return }
+        }
     }
 
     /// The stray removal running now, for tests to wait on.

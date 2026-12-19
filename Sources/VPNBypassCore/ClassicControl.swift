@@ -477,6 +477,12 @@ enum ClassicControl {
         if left > 0 {
             message += "; \(left) could not be removed and \(left == 1 ? "is" : "are") still installed"
         }
+        // Routes the wildcard forwarder learned just before the clear are taken out in the
+        // background, after any route operation running now.
+        let strays = rm.wildcards.pendingStrayCount
+        if strays > 0 {
+            message += "; \(strays) wildcard route\(strays == 1 ? "" : "s") learned just before the clear \(strays == 1 ? "is" : "are") still being removed"
+        }
         return ok(ControlResult(message: message))
     }
 

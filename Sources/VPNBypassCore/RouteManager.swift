@@ -3155,7 +3155,11 @@ final class RouteManager: ObservableObject {
         // A restore must not start while this runs: it would capture the new epoch, put back a
         // route this has already deleted, and this would then forget it (`reconcileMissingRoutes`).
         removingAll += 1
+        // Before the first await, so before the list below: no wildcard route joins the model
+        // after it (`WildcardEngine.beginRemoveAll`).
+        wildcards.beginRemoveAll()
         defer {
+            wildcards.endRemoveAll()
             removingAll -= 1
             // A late owner's restore waited for this to finish (`checkJoinedOwners`).
             if removingAll == 0, joinedOwnerRestorePending {
@@ -6309,7 +6313,8 @@ final class RouteManager: ObservableObject {
     /// means zero writes.
     ///
     /// False when it could not look or act now (Remove All running, no helper, the table
-    /// unreadable, the route gate busy): `checkJoinedOwners` keeps its watch then. True
+    /// unreadable, the route gate busy) or a restored add failed: `checkJoinedOwners` keeps its
+    /// watch then. True
     /// otherwise, including when nothing is missing or the state makes a restore moot.
     @discardableResult
     func reconcileMissingRoutes() async -> Bool {
@@ -6361,9 +6366,10 @@ final class RouteManager: ObservableObject {
 
         if result.failureCount > 0 {
             log(.error, "Restored \(result.successCount) of \(batch.count) vanished route(s); \(result.failureCount) failed")
-        } else {
-            log(.success, "Restored \(result.successCount) vanished route(s)")
+            // Not settled: a late owner's watch stays, and the gate's next release tries again.
+            return false
         }
+        log(.success, "Restored \(result.successCount) vanished route(s)")
         return true
     }
 
@@ -6587,7 +6593,9 @@ final class RouteManager: ObservableObject {
                 // Only after a restore that ran: one that could not act keeps its watch, and the
                 // next change or the gate's release checks again, so this never loops.
                 if recheck { self.checkJoinedOwners() }
-            } else if self.isApplyingRoutes || self.removingAll > 0 {
+            } else {
+                // The gate was busy, Remove All ran, or the add failed: the watch stays, and the
+                // gate's release or Remove All's end tries again while it lasts.
                 self.joinedOwnerRestorePending = true
             }
         }

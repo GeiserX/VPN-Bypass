@@ -1245,6 +1245,83 @@ final class LearnedWildcardRouteTests: XCTestCase {
         XCTAssertEqual(calls.count, 1, "the stray task sent something again")
     }
 
+    /// A block on a stray's address is a reject route: a delete by destination would open it.
+    /// A failed delete is tried again, with the owners checked afresh, up to three times.
+    func testStraysLeaveBlocksAloneAndRetryAFailedDelete() async {
+        let rm = RouteManager.shared
+        let engine = rm.wildcards
+        await engine.routesCleared()
+        defer { rm.ruleBlocks = []; rm.blockedRoutes = []; rm.recentAppDeletes = [:] }
+        rm.ruleBlocks = [.init(destination: "34.6.6.1", gateway: "", source: "block.example.org", timestamp: Date())]
+        rm.blockedRoutes = [.init(destination: "34.6.6.2", gateway: "", source: "blocklist", timestamp: Date())]
+        var calls: [[String]] = []
+        rm.removeRoutesBatchOverrideForTests = { dests in
+            calls.append(dests.sorted())
+            // The first try fails for one address, the second goes through.
+            return calls.count == 1 ? (dests.count - 1, 1, ["34.6.6.3"], "busy") : (dests.count, 0, [], nil)
+        }
+        engine.record(["34.6.6.1", "34.6.6.2", "34.6.6.3", "34.6.6.4"].map {
+            LearnedWildcardRoute(ip: $0, suffix: "example.com", gateway: "192.168.10.1")
+        })
+        for _ in 0..<100 where calls.count < 2 {
+            await engine.strayRemovalForTests?.value
+            await Task.yield()
+        }
+        XCTAssertEqual(calls, [["34.6.6.3", "34.6.6.4"], ["34.6.6.3"]], "a block was deleted, or the failed delete was not tried again")
+        XCTAssertEqual(engine.pendingStrayCount, 0)
+    }
+
+    /// A delete that keeps failing is given up after three tries, not retried for ever.
+    func testAStrayDeleteThatKeepsFailingIsGivenUp() async {
+        let rm = RouteManager.shared
+        let engine = rm.wildcards
+        await engine.routesCleared()
+        defer { rm.recentAppDeletes = [:] }
+        var calls = 0
+        rm.removeRoutesBatchOverrideForTests = { dests in
+            calls += 1
+            return (0, dests.count, dests, "refused")
+        }
+        engine.record([LearnedWildcardRoute(ip: "34.7.7.9", suffix: "example.com", gateway: "192.168.10.1")])
+        for _ in 0..<100 where engine.strayRemovalForTests != nil {
+            await engine.strayRemovalForTests?.value
+            await Task.yield()
+        }
+        XCTAssertEqual(calls, WildcardEngine.strayAttempts)
+        XCTAssertEqual(engine.pendingStrayCount, 0)
+    }
+
+    /// Remove All fences the wildcard engine before its first await, so before it lists the
+    /// routes to delete: a drain reply after that is not adopted into the model.
+    func testRemoveAllSuspendsTheWildcardEngineBeforeItsFirstAwait() async {
+        let rm = RouteManager.shared
+        let engine = rm.wildcards
+        engine.routesApplied()
+        XCTAssertFalse(engine.suspended)
+        rm.activeRoutes = [.init(destination: "34.8.1.1", gateway: "192.168.10.1", source: "listed.example.org", timestamp: Date())]
+        var suspendedDuringDelete: Bool?
+        rm.removeRoutesBatchOverrideForTests = { dests in
+            suspendedDuringDelete = engine.suspended
+            return (dests.count, 0, [], nil)
+        }
+        await rm.removeAllRoutes()
+        XCTAssertEqual(suspendedDuringDelete, true)
+    }
+
+    /// A restore whose add fails is not settled, so a late owner's watch stays for the retry.
+    func testARestoreWhoseAddFailsIsNotSettled() async {
+        let rm = RouteManager.shared
+        defer { rm.reconcileTableForTests = nil; rm.addRoutesBatchOverrideForTests = nil }
+        rm.activeRoutes = [.init(destination: "34.9.1.1", gateway: "192.168.10.1", source: "listed.example.org", timestamp: Date())]
+        rm.reconcileTableForTests = { [] }
+        rm.addRoutesBatchOverrideForTests = { batch in (0, batch.count, batch.map(\.destination), "refused") }
+        let failed = await rm.reconcileMissingRoutes()
+        XCTAssertFalse(failed)
+        rm.addRoutesBatchOverrideForTests = { batch in (batch.count, 0, [], nil) }
+        let settled = await rm.reconcileMissingRoutes()
+        XCTAssertTrue(settled)
+    }
+
     /// A day-old route whose kernel removal failed is still installed: it keeps its entry and
     /// its ledger line, so the next expiry pass tries again instead of forgetting it.
     func testAnExpiredRouteWhoseRemovalFailedIsKeptForTheNextPass() async {
