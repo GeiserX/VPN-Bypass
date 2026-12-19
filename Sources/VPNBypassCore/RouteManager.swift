@@ -6516,11 +6516,22 @@ final class RouteManager: ObservableObject {
         let stamp = Date()
         lastKernelBurstAt = stamp
         let reply = await helper.removeAppRoutes(ips, gateway: gateway)
-        if let reply, !inFlight, let deletable, deletable.isSubset(of: Set(reply.kept)), lastKernelBurstAt == stamp {
-            lastKernelBurstAt = before
+        if let reply, !inFlight, let deletable, deletable.isSubset(of: Set(reply.kept)) {
+            // Confirmed no write: this stamp is withdrawn, also for a later call that saved it as
+            // its own `before` (overlapping no-ops), which then goes back past it.
+            withdrawnBursts = withdrawnBursts.filter { stamp.timeIntervalSince($0.key) < 120 }
+            withdrawnBursts[stamp] = .some(before)
+            if lastKernelBurstAt == stamp {
+                var back = before
+                while let b = back, let earlier = withdrawnBursts[b] { back = earlier }
+                lastKernelBurstAt = back
+            }
         }
         return reply
     }
+
+    /// Guarded-delete stamps a reply confirmed as no write, each with the stamp it replaced.
+    private var withdrawnBursts: [Date: Date?] = [:]
 
     /// The addresses of `ips` where `table` has a host route of ours that the guarded delete
     /// through `gateway` would remove (not a block, through that gateway).

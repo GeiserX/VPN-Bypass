@@ -1189,6 +1189,33 @@ final class AppRoutesEngineTests: XCTestCase {
         XCTAssertNotNil(rm.lastKernelBurstAtForTests, "a delete racing an add in flight was not counted")
     }
 
+    /// Two overlapping guarded deletes the helper both keeps: neither leaves a stamp, whichever
+    /// reply comes first (the second must not go back to the first one's withdrawn stamp).
+    func testOverlappingNoOpGuardedDeletesLeaveNoStamp() async {
+        defer {
+            rm.appDeleteTableForTests = nil
+            rm.lastKernelBurstAtForTests = nil
+            helper.stuck = []
+        }
+        rm.appDeleteTableForTests = { [helper] in helper!.table }
+        helper.ours = ["151.101.9.3": gw]
+        helper.stuck = ["151.101.9.3"]
+        rm.lastKernelBurstAtForTests = nil
+        var release = false
+        var secondIn = false
+        var second: Task<Void, Never>?
+        helper.duringRemove = { [unowned self] in
+            // The first call is out: a second starts and stays out past the first reply.
+            self.helper.duringRemove = { secondIn = true; while !release { await Task.yield() } }
+            second = Task { @MainActor in _ = await self.rm.removeAppRoutesTracked(["151.101.9.3"], gateway: self.gw, via: self.helper) }
+            while !secondIn { await Task.yield() }
+        }
+        _ = await rm.removeAppRoutesTracked(["151.101.9.3"], gateway: gw, via: helper)
+        release = true
+        await second?.value
+        XCTAssertNil(rm.lastKernelBurstAtForTests, "an overlapping no-op went back to a withdrawn stamp")
+    }
+
     // MARK: - Ledger: launch adoption and cleanup
 
     private func seedLedger(_ entries: [(rule: String, ip: String, seen: Date)],
