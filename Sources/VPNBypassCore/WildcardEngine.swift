@@ -52,6 +52,8 @@ final class WildcardEngine {
     /// Addresses waiting to be taken out as strays (`removeStrays`), and the task doing it.
     private var pendingStrays: Set<String> = []
     private var strayRemoval: Task<Void, Never>?
+    /// The tick running now, so the quit can wait for a drain reply still out.
+    private var tickTask: Task<Void, Never>?
     /// The kernel table adoption reads; tests hand in their own.
     var kernelTable: () -> [RouteKernel.KernelRoute]? = RouteKernel.currentTable
 
@@ -355,7 +357,15 @@ final class WildcardEngine {
     private func startTimer() {
         guard timer == nil else { return }
         timer = Timer.scheduledInCommonModes(withTimeInterval: Self.drainInterval, repeats: true) { [weak self] _ in
-            Task { @MainActor in await self?.tick() }
+            Task { @MainActor in self?.startTick() }
+        }
+    }
+
+    private func startTick() {
+        guard tickTask == nil else { return }
+        tickTask = Task { [weak self] in
+            await self?.tick()
+            self?.tickTask = nil
         }
     }
 
@@ -465,8 +475,13 @@ final class WildcardEngine {
     /// At quit: takes out every stray still waiting, in one call, and waits for it. Quit does
     /// not wait for the stray task, so a wait for the gate or a later chunk would never go;
     /// what that task has already sent is no longer waiting, and it finds nothing left after.
+    /// A tick still running is waited for first, since its drain reply may add strays.
     func removeStraysForQuit() async {
-        guard manager.isShuttingDown, !pendingStrays.isEmpty else { return }
+        guard manager.isShuttingDown else { return }
+        // A tick whose drain was out when the quit began hands its routes over as strays when
+        // the reply comes: wait for it (the drain's deadline bounds this), then sweep.
+        if let tick = tickTask { await tick.value }
+        guard !pendingStrays.isEmpty else { return }
         let tracked = Set(manager.activeRoutes.map(\.destination))
             .union(manager.pendingKernelAdds)
             .union(manager.pendingAppKernelAdds.keys)
