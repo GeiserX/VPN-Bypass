@@ -126,16 +126,6 @@ protocol HelperProtocol {
     /// - Parameter reply: whether the forwarder is running, and the routes.
     func drainWildcardRoutes(withReply reply: @escaping (Bool, [[String: String]]) -> Void)
 
-    /// The drain with receipts: forgets the routes `instance`/`last` confirm (the receipt of the
-    /// app's previous drain; another helper run's confirms nothing) and hands out every learned
-    /// route the app has not confirmed, so a reply the app never got comes again. Until its
-    /// receipt, a route keeps a per-app release off it (`removeAppRoutes`). Renews the lease
-    /// like `drainWildcardRoutes`. Since 2.12.0.
-    /// - Parameter reply: whether the forwarder is running, the routes, and the receipt to send
-    ///   with the next drain (this helper run's instance and the last record handed out).
-    func drainWildcardRoutes(acknowledging instance: String, through last: Int,
-                             withReply reply: @escaping (Bool, [[String: String]], String, Int) -> Void)
-
     /// Replaces this helper with the one at `path` (the copy inside the calling app's bundle),
     /// then exits so launchd starts the new one. Takes no password: the helper is already root.
     /// The helper copies the file into its own root-only folder first and installs that copy

@@ -517,8 +517,6 @@ final class HelperManager: ObservableObject {
         static let appRoutes = "2.12.0"
         /// A wildcard around the VPN that asks a DNS server on this Mac (`WildcardSpec` "local").
         static let localUpstream = "2.12.0"
-        /// The wildcard drain with receipts (`drainWildcardRoutes(acknowledging:through:)`).
-        static let drainReceipts = "2.12.0"
         /// The oldest helper the app routes through while its update waits. Older ones lack
         /// the VPN Only blocks or the wildcards (a listed name would leave outside the tunnel)
         /// or the route batches (1.5.0), so the app waits for their update instead.
@@ -823,30 +821,16 @@ final class HelperManager: ObservableObject {
     }
 
     /// The routes the forwarder learned since the last drain; nil when the helper could not be asked.
-    /// The routes wildcards learned. A 2.12.0 helper keeps each one until a drain carries the
-    /// receipt (`ack`) of the reply that handed it out, so a reply lost to the deadline comes
-    /// again; the reply's own receipt is in `ack` (nil from an older helper, which forgets
-    /// what it hands out).
-    func drainWildcardRoutes(acknowledging receipt: WildcardDrainAck? = nil) async
-        -> (running: Bool, routes: [LearnedWildcardRoute], ack: WildcardDrainAck?)? {
+    func drainWildcardRoutes() async -> (running: Bool, routes: [LearnedWildcardRoute])? {
         guard isHelperInstalled, runningHelperSupports(MethodSince.wildcards) else { return nil }
-        let receipts = runningHelperSupports(MethodSince.drainReceipts)
         let connection = getOrCreateConnection()
-        typealias Drained = (running: Bool, routes: [LearnedWildcardRoute], ack: WildcardDrainAck?)
-        return await withXPCDeadline(seconds: xpcTimeout, fallback: Drained?.none) { once in
+        return await withXPCDeadline(seconds: xpcTimeout, fallback: (running: Bool, routes: [LearnedWildcardRoute])?.none) { once in
             guard let helper = connection.remoteObjectProxyWithErrorHandler({ _ in once.complete(nil) }) as? HelperProtocol else {
                 once.complete(nil)
                 return
             }
-            if receipts {
-                helper.drainWildcardRoutes(acknowledging: receipt?.instance ?? "", through: receipt?.last ?? 0) { running, routes, instance, last in
-                    once.complete((running, routes.compactMap(LearnedWildcardRoute.init(dictionary:)),
-                                   instance.isEmpty ? nil : WildcardDrainAck(instance: instance, last: last)))
-                }
-            } else {
-                helper.drainWildcardRoutes { running, routes in
-                    once.complete((running, routes.compactMap(LearnedWildcardRoute.init(dictionary:)), nil))
-                }
+            helper.drainWildcardRoutes { running, routes in
+                once.complete((running, routes.compactMap(LearnedWildcardRoute.init(dictionary:))))
             }
         }
     }

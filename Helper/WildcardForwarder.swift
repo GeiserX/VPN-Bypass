@@ -62,8 +62,8 @@ final class WildcardForwarder {
     private var specIndex = WildcardSpecIndex([])
     private var safetyGuard = WildcardSafetyGuard()
     private var limiter = WildcardLearnLimiter()
-    /// Learned routes kept until the app's receipt confirms it has them (`LearnedHandover`).
-    private var handover = LearnedHandover()
+    private var learned: [LearnedWildcardRoute] = []
+    private var learnedSet: Set<LearnedWildcardRoute> = []
     private var lastRenew = DispatchTime.now()
     /// Moves on every stop and every change of the served list. A lookup that started under an
     /// older one installs nothing: the app has already stopped listening for its routes.
@@ -135,38 +135,23 @@ final class WildcardForwarder {
         if changed { HelperTool.flushResolverCaches() }
     }
 
-    /// Whether a wildcard learned this route and the app has not confirmed it yet: the app may
-    /// not know that a wildcard relies on it, so a per-app release must leave it
-    /// (`removeAppRoutes`). Only while the forwarder runs: a stopped one serves no wildcard, and
-    /// its records wait for a drain that may never come, so they must not keep a per-app route
-    /// for ever.
+    /// Whether a wildcard learned this route since the last drain: the app does not know yet
+    /// that a wildcard relies on it, so a per-app release must leave it (`removeAppRoutes`).
+    /// Only while the forwarder runs: a stopped one serves no wildcard, and its records wait for
+    /// a drain that may never come, so they must not keep a per-app route for ever.
     func learnedSinceDrain(ip: String, gateway: String) -> Bool {
-        queue.sync { udpListener != nil && handover.holds(ip: ip, gateway: gateway) }
+        queue.sync { udpListener != nil && learned.contains { $0.ip == ip && $0.gateway == gateway } }
     }
 
-    /// An app without receipts (before 6.7.0): every learned route, forgotten as handed out,
-    /// and whether the forwarder runs. Renews the lease.
+    /// The routes learned since the last drain, and whether the forwarder runs. Renews the lease.
     func drain() -> (Bool, [LearnedWildcardRoute]) {
         queue.sync {
             lastRenew = .now()
-            return (udpListener != nil, handover.handAll())
-        }
-    }
-
-    /// Forgets what `ack` confirms and hands out every learned route the app has not confirmed,
-    /// with the receipt for the next drain, and whether the forwarder runs. Renews the lease.
-    func drain(acknowledging ack: WildcardDrainAck?) -> (Bool, [LearnedWildcardRoute], WildcardDrainAck) {
-        queue.sync {
-            lastRenew = .now()
-            // Stopped: a record protects nothing now (`learnedSinceDrain`), so this drain hands
-            // out the last ones and forgets them, as before receipts. Kept, they could come back
-            // to a later run of the app long after their routes went.
-            guard udpListener != nil else {
-                let handed = handover.handAndForget()
-                return (false, handed.routes, handed.ack)
+            defer {
+                learned.removeAll()
+                learnedSet.removeAll()
             }
-            let handed = handover.hand(acknowledging: ack)
-            return (true, handed.routes, handed.ack)
+            return (udpListener != nil, learned)
         }
     }
 
@@ -453,7 +438,7 @@ final class WildcardForwarder {
             guard go else { return }
             // The check and the write hold `queue`, where a stop or a new list happens, so
             // neither can land during the write: a stop or a new list since the lookup began
-            // installs nothing, and whatever this write adds is in `handover` before either
+            // installs nothing, and whatever this write adds is in `learned` before either
             // runs, for the app's next drain.
             let result: [String] = self.queue.sync {
                 guard self.generation == generation else { return [] }
@@ -483,7 +468,7 @@ final class WildcardForwarder {
     private func recordLocked(_ ips: [String], suffix: String, gateway: String) {
         for ip in ips {
             let route = LearnedWildcardRoute(ip: ip, suffix: suffix, gateway: gateway)
-            handover.record(route)
+            if learnedSet.insert(route).inserted { learned.append(route) }
         }
     }
 

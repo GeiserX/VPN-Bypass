@@ -42,12 +42,6 @@ final class WildcardEngine {
     private var syncTask: Task<Void, Never>?
     private var syncAgain = false
     private var draining = false
-    /// The receipt of the last drain whose routes were recorded, sent with the next drain.
-    private var drainAck: WildcardDrainAck?
-    /// Moves at every Remove All. A tick's drain reply that comes back after one is not adopted
-    /// (Remove All already took its routes, and the wildcard may be gone): its routes are taken
-    /// out as strays, never dropped, since an older helper forgot them when it answered.
-    private var drainGeneration = 0
     /// The kernel table adoption reads; tests hand in their own.
     var kernelTable: () -> [RouteKernel.KernelRoute]? = RouteKernel.currentTable
 
@@ -117,7 +111,6 @@ final class WildcardEngine {
     /// listed domains forget theirs.
     func routesCleared() async {
         suspended = true
-        drainGeneration &+= 1
         lastConfigured = nil
         stopTimer()
         if !ledger.seen.isEmpty {
@@ -133,9 +126,8 @@ final class WildcardEngine {
             // A lookup that finished just before the stop may have added a route the app has
             // not drained yet. Nothing installs after the stop, so one drain gets them all;
             // `record` takes them out again while suspended.
-            if result.ok, let drained = await HelperManager.shared.drainWildcardRoutes(acknowledging: drainAck) {
+            if result.ok, let drained = await HelperManager.shared.drainWildcardRoutes() {
                 record(drained.routes)
-                drainAck = drained.ack
             }
         }
     }
@@ -344,20 +336,12 @@ final class WildcardEngine {
         guard !draining, !manager.isShuttingDown else { return }
         draining = true
         defer { draining = false }
-        let generation = drainGeneration
-        guard let drained = await HelperManager.shared.drainWildcardRoutes(acknowledging: drainAck) else { return }
-        guard generation == drainGeneration else {
-            removeStraysNotTracked(drained.routes)
-            return
-        }
+        guard let drained = await HelperManager.shared.drainWildcardRoutes() else { return }
         if !drained.running && isServing {
             // The helper restarted and lost its list (and removed its files): set it again.
             helperRestarted()
         }
         record(drained.routes)
-        // Recorded: the next drain's receipt lets the helper forget them. A reply lost to the
-        // deadline left this unchanged, so the helper hands those routes out again.
-        drainAck = drained.ack
         // A table read that failed at the last pass is tried again here, not only at the next
         // change that starts a pass.
         if !suspended && !adoptedLedger {
@@ -376,7 +360,9 @@ final class WildcardEngine {
     func record(_ routes: [LearnedWildcardRoute]) {
         guard !routes.isEmpty else { return }
         if suspended {
-            removeStraysNotTracked(routes)
+            let tracked = Set(manager.activeRoutes.map(\.destination))
+            let stray = Array(Set(routes.map(\.ip)).subtracting(tracked))
+            if !stray.isEmpty { Task { _ = await manager.removeRoutesBatchVia(stray) } }
             return
         }
         let now = Date()
@@ -392,54 +378,6 @@ final class WildcardEngine {
             }
         }
         ledgerDirty = true
-    }
-
-    /// The routes no entry tracks, taken out as strays (`removeStrays`).
-    private func removeStraysNotTracked(_ routes: [LearnedWildcardRoute]) {
-        let tracked = Set(manager.activeRoutes.map(\.destination))
-        let strays = routes.filter { !tracked.contains($0.ip) }
-        guard !strays.isEmpty else { return }
-        Task { await self.removeStrays(strays) }
-    }
-
-    /// Takes out routes the helper learned after a Remove All (a drain reply that came back after
-    /// it included). Through the guarded delete when the helper has it (2.12.0): only our tagged
-    /// host route through the learned gateway goes, so a route another program put at the address
-    /// since is left. No answer, an older helper or an interface route: the delete by
-    /// destination, as before. An address an entry started using meanwhile is put back
-    /// (`restoreAfterAppDelete`), as after a per-app delete.
-    private func removeStrays(_ strays: [LearnedWildcardRoute]) async {
-        let helper = HelperManager.shared
-        // Checked again right before each delete: an apply or a per-app add may have started
-        // using an address since this was queued. What is left is the helper call itself (R18).
-        func untracked(_ ips: [String]) -> [String] {
-            let tracked = Set(manager.activeRoutes.map(\.destination))
-                .union(manager.pendingKernelAdds).union(manager.pendingAppKernelAdds.keys)
-            return ips.filter { !tracked.contains($0) }
-        }
-        guard helper.supportsAppRoutes else {
-            let ips = untracked(Array(Set(strays.map(\.ip))))
-            if !ips.isEmpty { _ = await manager.removeRoutesBatchVia(ips) }
-            return
-        }
-        // A tunnel wildcard's route goes to an interface (`iface:utunN`), which the guarded
-        // delete does not match: those keep the delete by destination.
-        let viaInterface = strays.filter { WildcardIPv4.parse($0.gateway) == nil }
-        let interfaceIPs = untracked(Array(Set(viaInterface.map(\.ip))))
-        if !interfaceIPs.isEmpty { _ = await manager.removeRoutesBatchVia(interfaceIPs) }
-        let byGateway = Dictionary(grouping: strays.filter { WildcardIPv4.parse($0.gateway) != nil }, by: \.gateway)
-        for (gateway, routes) in byGateway.sorted(by: { $0.key < $1.key }) {
-            let ips = Array(Set(routes.map(\.ip))).sorted()
-            for start in stride(from: 0, to: ips.count, by: 64) {
-                let chunk = untracked(Array(ips[start..<min(start + 64, ips.count)]))
-                if chunk.isEmpty { continue }
-                guard let reply = await helper.removeAppRoutes(chunk, gateway: gateway) else {
-                    _ = await manager.removeRoutesBatchVia(chunk)
-                    continue
-                }
-                manager.restoreAfterAppDelete(Set(reply.removed))
-            }
-        }
     }
 
     // MARK: - Keeping learned routes right
