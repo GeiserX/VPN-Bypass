@@ -1340,21 +1340,20 @@ final class AppRoutesEngineTests: XCTestCase {
         XCTAssertTrue(engine.sweepKeeps(table: helper.table).contains("151.101.1.1"))
     }
 
-    /// The move was this app's after all: a listed install that changed the route in place
-    /// commits after the record. Its entry holds the address through the recorded gateway, so the
-    /// next maintenance drops the record (a listed commit writes no per-app row to clear it).
-    func testARelinquishedRouteAListedEntryOfOursCommitsIsOursAgain() async {
+    /// A listed entry of ours at the address through the recorded gateway does not clear the
+    /// record: the tag cannot tell our route from another program's, so the startup sweep keeps it
+    /// (an error toward leaving a route, never toward deleting another program's).
+    func testARelinquishedRouteIsKeptEvenWithAListedEntryThroughTheSameGateway() async {
         await learnOne()
         helper.ours["151.101.1.1"] = "192.168.1.7"
-        rm.pendingKernelAdds = ["151.101.1.1"]
-        defer { rm.pendingKernelAdds = []; rm.activeRoutes.removeAll { $0.source == "listed.example.org" } }
         await engine.maintenanceForTests()
         XCTAssertEqual(engine.ledger.relinquished, ["151.101.1.1": "192.168.1.7"])
-        rm.pendingKernelAdds = []
         rm.activeRoutes.append(RouteManager.ActiveRoute(destination: "151.101.1.1", gateway: "192.168.1.7",
                                                         source: "listed.example.org", timestamp: clock))
+        defer { rm.activeRoutes.removeAll { $0.source == "listed.example.org" } }
         await engine.maintenanceForTests()
-        XCTAssertNil(engine.ledger.relinquished, "a record outlived the move this app made itself")
+        XCTAssertEqual(engine.ledger.relinquished, ["151.101.1.1": "192.168.1.7"], "a stale listed entry cleared the protection")
+        XCTAssertTrue(engine.sweepKeeps(table: helper.table).contains("151.101.1.1"))
     }
 
     /// Moved onto an interface route (a VPN client's link gateway), our tag kept: relinquished
