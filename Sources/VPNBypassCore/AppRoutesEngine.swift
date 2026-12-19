@@ -719,10 +719,14 @@ final class AppRoutesEngine: ObservableObject {
                         failed = true
                     }
                 }
+                // Read after the await: an add may have started meanwhile, and its row (written
+                // ahead, or this last-run row at its address) must stay.
                 for ip in confirmed {
-                    for rule in byIP[ip] ?? [] { ledger.remove(ip, suffix: rule) }
+                    for rule in byIP[ip] ?? [] where !rowNeeded(ip, rule: rule) {
+                        ledger.remove(ip, suffix: rule)
+                        ledgerDirty = true
+                    }
                 }
-                if !confirmed.isEmpty { ledgerDirty = true }
             }
         }
         if removed > 0 { manager.log(.info, "Per-app routing (Routes): \(removed) route(s) left by the last run removed") }
@@ -733,6 +737,14 @@ final class AppRoutesEngine: ObservableObject {
         } else {
             launchLedgerHandled = true
         }
+    }
+
+    /// A ledger row is still needed while an entry holds its address for its rule, or while an
+    /// add at its address waits for the helper (`install` wrote the row ahead).
+    private func rowNeeded(_ ip: String, rule: String) -> Bool {
+        if manager.pendingAppKernelAdds[ip] != nil { return true }
+        let source = AppRouteSource.source(for: rule)
+        return manager.activeRoutes.contains { $0.destination == ip && $0.source == source }
     }
 
     private func forgetLedgerEntriesNotHeld(saveNow: Bool) {
@@ -1095,6 +1107,9 @@ final class AppRoutesEngine: ObservableObject {
         await expire(at: now, openPeers: peers)
         forgetVanished()
         backoffUntil = backoffUntil.filter { $0.value > now }
+        // Rows nothing needs any more: an add whose route did not stay but whose removal was
+        // pending when it returned, or a last-run row the launch cleanup left for an add.
+        if launchLedgerHandled { forgetLedgerEntriesNotHeld(saveNow: false) }
         if ledgerDirty { saveLedger() }
         publishStatus()
     }

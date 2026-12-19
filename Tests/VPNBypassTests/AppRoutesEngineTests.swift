@@ -438,6 +438,38 @@ final class AppRoutesEngineTests: XCTestCase {
         XCTAssertNil(engine.ledger.seen[iinaID.uuidString]?["151.101.9.9"])
     }
 
+    /// The launch cleanup's delete waits for the helper; an add that starts at the same address
+    /// meanwhile owns the row then, so the cleanup must not drop it when the delete returns.
+    func testTheLaunchCleanupKeepsTheRowOfAnAddThatStartedDuringItsDelete() async throws {
+        helper.ours = ["151.101.1.2": "192.168.1.1"]
+        try seedLedger([(iinaID.uuidString, "151.101.1.2", clock)])
+        helper.duringRemove = { [unowned self] in self.rm.pendingAppKernelAdds["151.101.1.2"] = self.gw }
+        await activate()
+        for _ in 0..<20 where helper.removes.isEmpty || !engine.launchLedgerHandled { await Task.yield() }
+        XCTAssertFalse(helper.removes.isEmpty, "the launch cleanup deleted the last run's route")
+        XCTAssertNotNil(engine.ledger.seen[iinaID.uuidString]?["151.101.1.2"],
+                        "the cleanup dropped the row of an add that started during its delete")
+        rm.pendingAppKernelAdds = [:]
+    }
+
+    /// A written-ahead row whose route did not stay, with its removal pending when the add
+    /// returned, goes once the pending sweep has removed the route.
+    func testARowLeftByAPendingRemovalGoesAtTheNextMaintenance() async {
+        await activate()
+        helper.answerAdds = false
+        helper.answerRemoves = false
+        connections = [conn("151.101.1.3")]
+        await engine.tickForTests()
+        XCTAssertEqual(rm.pendingAppKernelAdds["151.101.1.3"], gw)
+        XCTAssertNotNil(engine.ledger.seen[iinaID.uuidString]?["151.101.1.3"], "kept while its route may be in")
+
+        helper.answerRemoves = true
+        connections = []
+        await engine.maintenanceForTests()
+        XCTAssertNil(rm.pendingAppKernelAdds["151.101.1.3"])
+        XCTAssertNil(engine.ledger.seen[iinaID.uuidString]?["151.101.1.3"], "a row nothing needs stayed")
+    }
+
     func testAnIdleRouteWithNoOpenConnectionGoesAfterTenMinutes() async {
         await learnOne()
         clock = clock.addingTimeInterval(AppRoutesEngine.idleTTL - 1)
