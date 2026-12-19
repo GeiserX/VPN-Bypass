@@ -6500,11 +6500,12 @@ final class RouteManager: ObservableObject {
     /// delete now (ours, not a block, through `gateway`), an add for one of them is still out (it
     /// may install the route after this read, and the delete then takes it), or the table cannot be
     /// read. The helper answers any other address without writing (no route: removed; a block or
-    /// another gateway: kept), and that must not count. A reply that kept every route it could
-    /// have deleted without writing (`unwritten`: a running wildcard answered from it since its
-    /// last drain) confirms no write: the stamp is taken back, unless something else stamped since
-    /// or a drop already used it. A failed delete was written, and keeps it. Every guarded delete
-    /// goes through here.
+    /// another gateway: kept), and that must not count. A reply that shows no write for any address
+    /// of the request (`confirmsNoWrite`: each kept unwritten, such as one a running wildcard
+    /// answered from since its last drain, or removed with no route of ours there before) takes the
+    /// stamp back, unless something else stamped since or a drop already used it. A failed delete
+    /// was written, and keeps it; so do no reply, an add in flight and an unreadable table: the
+    /// attribution is conservative, of possible writes. Every guarded delete goes through here.
     func removeAppRoutesTracked(_ ips: [String], gateway: String, via helper: AppRoutesHelper) async -> AppRoutesRemoveReply? {
         guard !ips.isEmpty else { return await helper.removeAppRoutes(ips, gateway: gateway) }
         let table = (appDeleteTableForTests ?? RouteKernel.currentTable)()
@@ -6517,7 +6518,12 @@ final class RouteManager: ObservableObject {
         let stamp = Date()
         lastKernelBurstAt = stamp
         let reply = await helper.removeAppRoutes(ips, gateway: gateway)
-        if let reply, !inFlight, let deletable, deletable.isSubset(of: Set(reply.unwritten)) {
+        // No write anywhere in the request: every address kept unwritten, or reported removed while
+        // the read showed no host route of ours there at all (absent: removed without a write).
+        // One the read showed as ours through any gateway and reported removed may have been moved
+        // onto this gateway since, and deleted.
+        if let reply, !inFlight, let table,
+           Self.confirmsNoWrite(reply, ips: ips, oursBefore: Self.ourHostRoutesAnyGateway(at: ips, in: table)) {
             // Confirmed no write: this stamp is withdrawn, also for a later call that saved it as
             // its own `before` (overlapping no-ops), which then goes back past it.
             withdrawnBursts = withdrawnBursts.filter { stamp.timeIntervalSince($0.key) < 120 }
@@ -6542,6 +6548,20 @@ final class RouteManager: ObservableObject {
             $0.isHost && $0.isOurs && !$0.isOurBlock && wanted.contains($0.destinationString)
                 && WildcardEngine.gatewayString($0) == gateway
         }.map(\.destinationString))
+    }
+
+    /// The addresses of `ips` where `table` has a host route of ours, through any gateway.
+    nonisolated static func ourHostRoutesAnyGateway(at ips: [String], in table: [RouteKernel.KernelRoute]) -> Set<String> {
+        let wanted = Set(ips)
+        return Set(table.filter { $0.isHost && $0.isOurs && wanted.contains($0.destinationString) }.map(\.destinationString))
+    }
+
+    /// Whether a guarded delete's reply shows that nothing was written for any address of the
+    /// request: each kept unwritten, or removed with no route of ours there before the call.
+    nonisolated static func confirmsNoWrite(_ reply: AppRoutesRemoveReply, ips: [String], oursBefore: Set<String>) -> Bool {
+        let unwritten = Set(reply.unwritten)
+        let removed = Set(reply.removed)
+        return ips.allSatisfy { unwritten.contains($0) || (removed.contains($0) && !oursBefore.contains($0)) }
     }
 
     /// Whether `table` has such a route at one of `ips`; true when it could not be read.

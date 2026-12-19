@@ -39,6 +39,21 @@ final class AppRouteKernelDecisionTests: XCTestCase {
         XCTAssertTrue(RouteManager.anyOurHostRoute(at: [ip], gateway: "192.168.1.1", in: nil))
     }
 
+    /// The stamp goes back only when no address of the request was written: a kept one must be
+    /// unwritten, and a removed one must have had no route of ours before the call (one moved onto
+    /// the gateway since may have been deleted).
+    func testAGuardedDeleteConfirmsNoWriteOnlyForTheWholeRequest() {
+        let reply = AppRoutesRemoveReply(removed: ["203.0.113.2"], kept: ["203.0.113.1"], unwritten: ["203.0.113.1"])
+        let ips = ["203.0.113.1", "203.0.113.2"]
+        XCTAssertTrue(RouteManager.confirmsNoWrite(reply, ips: ips, oursBefore: ["203.0.113.1"]),
+                      "an absent address reported removed was counted as a write")
+        XCTAssertFalse(RouteManager.confirmsNoWrite(reply, ips: ips, oursBefore: ["203.0.113.1", "203.0.113.2"]),
+                       "a route of ours reported removed (moved onto the gateway, then deleted) was taken as no write")
+        let failed = AppRoutesRemoveReply(removed: [], kept: ["203.0.113.1"], unwritten: [])
+        XCTAssertFalse(RouteManager.confirmsNoWrite(failed, ips: ["203.0.113.1"], oursBefore: ["203.0.113.1"]),
+                       "a failed delete, which was written, was taken as no write")
+    }
+
     func testBlocksAndNetworksCannotBeRemovedAsAppRoutes() {
         let block = route(flags: RTF_UP | RTF_HOST | RTF_PROTO1 | RTF_REJECT, gateway: "127.0.0.1")
         XCTAssertFalse(RouteKernel.appRouteMayGo(current: block, gateway: "127.0.0.1"))

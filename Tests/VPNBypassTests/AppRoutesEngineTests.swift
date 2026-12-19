@@ -1310,6 +1310,36 @@ final class AppRoutesEngineTests: XCTestCase {
         XCTAssertTrue(engine.sweepKeeps(table: helper.table).contains("151.101.1.1"))
     }
 
+    /// A teardown whose guarded delete the helper keeps because another program moved the route
+    /// (our tag, another gateway): the entry goes without a delete, and the address is recorded as
+    /// relinquished first, so the next launch's startup sweep keeps the route.
+    func testATeardownThatFindsAMovedRouteRelinquishesIt() async {
+        await learnOne()
+        helper.ours["151.101.1.1"] = "192.168.1.7"
+        rm.isVPNConnected = false
+        await engine.syncForTests()
+        XCTAssertTrue(appRoutes().isEmpty)
+        XCTAssertEqual(helper.ours["151.101.1.1"], "192.168.1.7", "another program's route was deleted")
+        XCTAssertEqual(engine.ledger.relinquished, ["151.101.1.1": "192.168.1.7"])
+        XCTAssertTrue(engine.sweepKeeps(table: helper.table).contains("151.101.1.1"))
+    }
+
+    /// An add still out for the address does not stop the record: if it fails, the startup sweep
+    /// still keeps the other program's route.
+    func testAMovedRouteIsRelinquishedWithAnAddStillOut() async {
+        await learnOne()
+        helper.ours["151.101.1.1"] = "192.168.1.7"
+        rm.pendingKernelAdds = ["151.101.1.1"]
+        defer { rm.pendingKernelAdds = [] }
+        await engine.maintenanceForTests()
+        XCTAssertTrue(appRoutes().isEmpty)
+        XCTAssertTrue(helper.removes.isEmpty)
+        XCTAssertEqual(engine.ledger.relinquished, ["151.101.1.1": "192.168.1.7"])
+        // The add fails: nothing clears the record, and the sweep keeps the route.
+        rm.pendingKernelAdds = []
+        XCTAssertTrue(engine.sweepKeeps(table: helper.table).contains("151.101.1.1"))
+    }
+
     /// Moved onto an interface route (a VPN client's link gateway), our tag kept: relinquished
     /// with that interface, so the startup sweep keeps it too.
     func testALiveRouteMovedOntoAnInterfaceIsRelinquished() async {

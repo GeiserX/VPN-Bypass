@@ -593,13 +593,37 @@ final class AppRoutesEngine: ObservableObject {
     }
 
     /// Of the addresses the helper kept, those still our host route through `gateway`: the delete
-    /// failed. The rest are not ours (any more), so their entries go without a delete. Unknown
-    /// when the table cannot be read: all of them count as failed and are tried again.
+    /// failed. The rest are not ours (any more), so their entries go without a delete; one still
+    /// there with our tag through another gateway was changed in place by another program and is
+    /// recorded as relinquished first (`noteTakeovers`). Unknown when the table cannot be read:
+    /// all of them count as failed and are tried again.
     func stillOurs(_ kept: [String], gateway: String) -> Set<String> {
         guard !kept.isEmpty else { return [] }
         guard let table = kernelTable() else { return Set(kept) }
         let ours = Self.ourHostRoutes(table)
-        return Set(kept.filter { ours[$0].map { Self.gatewayString($0) == gateway } ?? false })
+        let failed = Set(kept.filter { ours[$0].map { Self.gatewayString($0) == gateway } ?? false })
+        noteTakeovers(kept.filter { !failed.contains($0) }, ours: ours)
+        return failed
+    }
+
+    /// Records each of `ips` whose route is still there with our tag (through a gateway other
+    /// than the one we used) as relinquished, with that gateway, so the startup sweep and a later
+    /// add leave it alone. Not when an entry of ours goes through that gateway at the address: then
+    /// this app moved it (a listed route's install changes a route in place). An add still out
+    /// does not stop it: if the add commits, its row clears the record (`recordRow`).
+    private func noteTakeovers(_ ips: [String], ours: [String: RouteKernel.KernelRoute]) {
+        var changed = false
+        for ip in Set(ips) {
+            guard let kernel = ours[ip] else { continue }
+            let moved = Self.relinquishedGateway(kernel)
+            guard !manager.activeRoutes.contains(where: { $0.destination == ip && $0.gateway == moved }) else { continue }
+            relinquish(ip, gateway: moved)
+            changed = true
+        }
+        if changed {
+            ledgerDirty = true
+            scheduleLedgerSave()
+        }
     }
 
     /// Our host routes, not blocks, by address.
@@ -1229,16 +1253,8 @@ final class AppRoutesEngine: ObservableObject {
             ledger.remove(route.destination, suffix: rule)
             firstSeen[Self.key(rule, route.destination)] = nil
         }
-        // After the rows go (a row clears the record). Not when an entry of ours goes through that
-        // gateway there, or an add is out for the address: then this app moved it (a listed
-        // route's install changes a route in place).
-        for ip in Set(vanished.map(\.destination)) {
-            guard let kernel = ours[ip] else { continue }
-            let moved = Self.relinquishedGateway(kernel)
-            guard !manager.activeRoutes.contains(where: { $0.destination == ip && $0.gateway == moved }),
-                  !manager.pendingKernelAdds.contains(ip), manager.pendingAppKernelAdds[ip] == nil else { continue }
-            relinquish(ip, gateway: moved)
-        }
+        // After the rows go (a row clears the record).
+        noteTakeovers(vanished.map(\.destination), ours: ours)
         ledgerDirty = true
         manager.log(.info, "Per-app routing (Routes): \(Set(vanished.map(\.destination)).count) route(s) no longer in the routing table, forgotten")
     }

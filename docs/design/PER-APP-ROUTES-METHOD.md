@@ -340,7 +340,9 @@ func addAppRoutes(ips: [String], gateway: String, context: [String: String],
 /// read. At most 64. Since 2.12.0.
 /// - reply: removed; kept (not ours, another gateway, a block, a wildcard's record waiting for
 ///   the next drain, or the delete failed); and the kept ones for which nothing was written to the
-///   routing socket (all but a failed delete), so the app counts only real writes as a burst.
+///   routing socket (all but a failed delete). The app stamps a possible write before the call
+///   and takes the stamp back only when the reply shows no write for any address of the request;
+///   no reply, an add in flight or an unreadable table keep it: conservative attribution.
 func removeAppRoutes(ips: [String], gateway: String,
                      withReply reply: @escaping ([String], [String], [String]) -> Void)
 ```
