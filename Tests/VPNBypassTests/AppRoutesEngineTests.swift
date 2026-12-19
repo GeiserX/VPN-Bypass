@@ -812,6 +812,42 @@ final class AppRoutesEngineTests: XCTestCase {
         XCTAssertFalse(rm.isApplyingRoutes)
     }
 
+    /// A second owner joins while the first one's restore waits for the helper: it is checked
+    /// once that restore is done, not left to the 30-second pass.
+    func testAnOwnerThatJoinsDuringARestoreIsRestoredToo() async {
+        await activate()
+        connections = [conn("151.101.1.1"), conn("151.101.1.2")]
+        await engine.tickForTests()
+        XCTAssertEqual(Set(appRoutes().map(\.destination)), ["151.101.1.1", "151.101.1.2"])
+        connections = []
+        var added: [String] = []
+        rm.reconcileTableForTests = { [unowned self] in self.helper.table }
+        rm.isVPNConnected = false
+        await engine.syncForTests()
+        await rm.appDeleteRestore?.value
+        XCTAssertNil(helper.ours["151.101.1.1"])
+        XCTAssertNil(helper.ours["151.101.1.2"])
+
+        rm.addRoutesBatchOverrideForTests = { [unowned self] batch in
+            added += batch.map(\.destination)
+            for r in batch { self.helper.ours[r.destination] = r.gateway }
+            if added == ["151.101.1.1"] {
+                self.rm.activeRoutes.append(RouteManager.ActiveRoute(destination: "151.101.1.2", gateway: self.gw,
+                                                                     source: "*.other.example", timestamp: self.clock))
+                for _ in 0..<5 { await Task.yield() }
+            }
+            return (batch.count, 0, [], nil)
+        }
+        rm.activeRoutes.append(RouteManager.ActiveRoute(destination: "151.101.1.1", gateway: gw,
+                                                        source: "*.cdn.example", timestamp: clock))
+        for _ in 0..<100 where added.count < 2 {
+            await Task.yield()
+            await rm.appDeleteRestore?.value
+        }
+        XCTAssertEqual(added, ["151.101.1.1", "151.101.1.2"], "the owner that joined during the restore was left out")
+        XCTAssertTrue(rm.recentAppDeletes.isEmpty)
+    }
+
     /// An owner that joins long after the delete is a new route like any other: no restore.
     func testAnOwnerThatJoinsAfterTheWatchRestoresNothing() async {
         var added = 0

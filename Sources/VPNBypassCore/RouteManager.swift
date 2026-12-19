@@ -6565,7 +6565,9 @@ final class RouteManager: ObservableObject {
         let joined = Set(activeRoutes.lazy
             .filter { self.recentAppDeletes[$0.destination] != nil && !AppRouteSource.isAppRoute($0.source) }
             .map(\.destination))
-        guard !joined.isEmpty, !joinedOwnerRestoreRunning else { return }
+        guard !joined.isEmpty else { return }
+        // One restore at a time; an owner that joins meanwhile is checked once it is done.
+        if joinedOwnerRestoreRunning { joinedOwnerRecheck = true; return }
         // The watch stays until a restore has run: a busy route gate retries it on release.
         if isApplyingRoutes { joinedOwnerRestorePending = true; return }
         log(.warning, "Per-app routing (Routes): a route started using an address Routes had just removed; restoring it")
@@ -6574,14 +6576,21 @@ final class RouteManager: ObservableObject {
             guard let self else { return }
             let settled = await self.reconcileMissingRoutes()
             self.joinedOwnerRestoreRunning = false
+            let recheck = self.joinedOwnerRecheck
+            self.joinedOwnerRecheck = false
             if settled {
                 for ip in joined { self.recentAppDeletes[ip] = nil }
+                // Only after a restore that ran: one that could not act keeps its watch, and the
+                // next change or the gate's release checks again, so this never loops.
+                if recheck { self.checkJoinedOwners() }
             } else if self.isApplyingRoutes {
                 self.joinedOwnerRestorePending = true
             }
         }
     }
     private var joinedOwnerRestoreRunning = false
+    /// An owner joined while a restore ran: check once more when it is done.
+    private var joinedOwnerRecheck = false
     /// A joined owner's restore found the route gate busy: `releaseRouteOperation` checks again.
     private var joinedOwnerRestorePending = false
 
