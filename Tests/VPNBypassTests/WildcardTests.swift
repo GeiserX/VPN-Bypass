@@ -1188,6 +1188,33 @@ final class LearnedWildcardRouteTests: XCTestCase {
         XCTAssertTrue(rm.activeRoutes.filter { $0.source == "*.example.com" }.isEmpty, "a stray was adopted")
     }
 
+    /// Stray removal decides under the route-operation gate, which every listed apply and
+    /// per-app add holds: while another operation has it, nothing is removed, and an add that
+    /// operation left pending keeps its address once the gate is free.
+    func testStrayRemovalWaitsForTheRouteGate() async {
+        let rm = RouteManager.shared
+        let engine = rm.wildcards
+        await engine.routesCleared()
+        defer { rm.pendingAppKernelAdds = [:]; rm.recentAppDeletes = [:] }
+        var removed: [String] = []
+        rm.removeRoutesBatchOverrideForTests = { dests in
+            removed += dests
+            return (dests.count, 0, [], nil)
+        }
+        XCTAssertTrue(rm.acquireRouteOperation(), "the gate was free")
+        engine.record(["34.4.4.1", "34.4.4.2"].map {
+            LearnedWildcardRoute(ip: $0, suffix: "example.com", gateway: "192.168.10.1")
+        })
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertTrue(removed.isEmpty, "a stray was removed under another operation's gate")
+        // The operation holding the gate put a per-app add out for one of them.
+        rm.pendingAppKernelAdds = ["34.4.4.2": "192.168.10.1"]
+        rm.releaseRouteOperation()
+        await engine.strayRemovalForTests?.value
+        XCTAssertEqual(removed, ["34.4.4.1"])
+        XCTAssertFalse(rm.isApplyingRoutes, "the stray removal kept the gate")
+    }
+
     /// A day-old route whose kernel removal failed is still installed: it keeps its entry and
     /// its ledger line, so the next expiry pass tries again instead of forgetting it.
     func testAnExpiredRouteWhoseRemovalFailedIsKeptForTheNextPass() async {
