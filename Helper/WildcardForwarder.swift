@@ -158,8 +158,15 @@ final class WildcardForwarder {
     func drain(acknowledging ack: WildcardDrainAck?) -> (Bool, [LearnedWildcardRoute], WildcardDrainAck) {
         queue.sync {
             lastRenew = .now()
+            // Stopped: a record protects nothing now (`learnedSinceDrain`), so this drain hands
+            // out the last ones and forgets them, as before receipts. Kept, they could come back
+            // to a later run of the app long after their routes went.
+            guard udpListener != nil else {
+                let handed = handover.handAndForget()
+                return (false, handed.routes, handed.ack)
+            }
             let handed = handover.hand(acknowledging: ack)
-            return (udpListener != nil, handed.routes, handed.ack)
+            return (true, handed.routes, handed.ack)
         }
     }
 

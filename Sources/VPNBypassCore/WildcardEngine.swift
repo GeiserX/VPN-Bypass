@@ -44,6 +44,9 @@ final class WildcardEngine {
     private var draining = false
     /// The receipt of the last drain whose routes were recorded, sent with the next drain.
     private var drainAck: WildcardDrainAck?
+    /// Moves at every Remove All: a tick's drain reply that comes back after one is dropped,
+    /// unrecorded and unconfirmed, and the stop's own drain hands its routes out instead.
+    private var drainGeneration = 0
     /// The kernel table adoption reads; tests hand in their own.
     var kernelTable: () -> [RouteKernel.KernelRoute]? = RouteKernel.currentTable
 
@@ -113,6 +116,7 @@ final class WildcardEngine {
     /// listed domains forget theirs.
     func routesCleared() async {
         suspended = true
+        drainGeneration &+= 1
         lastConfigured = nil
         stopTimer()
         if !ledger.seen.isEmpty {
@@ -339,7 +343,9 @@ final class WildcardEngine {
         guard !draining, !manager.isShuttingDown else { return }
         draining = true
         defer { draining = false }
+        let generation = drainGeneration
         guard let drained = await HelperManager.shared.drainWildcardRoutes(acknowledging: drainAck) else { return }
+        guard generation == drainGeneration else { return }
         if !drained.running && isServing {
             // The helper restarted and lost its list (and removed its files): set it again.
             helperRestarted()
@@ -367,8 +373,9 @@ final class WildcardEngine {
         guard !routes.isEmpty else { return }
         if suspended {
             let tracked = Set(manager.activeRoutes.map(\.destination))
-            let stray = Array(Set(routes.map(\.ip)).subtracting(tracked))
-            if !stray.isEmpty { Task { _ = await manager.removeRoutesBatchVia(stray) } }
+            let strays = routes.filter { !tracked.contains($0.ip) }
+            guard !strays.isEmpty else { return }
+            Task { await self.removeStrays(strays) }
             return
         }
         let now = Date()
@@ -384,6 +391,29 @@ final class WildcardEngine {
             }
         }
         ledgerDirty = true
+    }
+
+    /// Takes out routes the helper learned after a Remove All. Through the guarded delete when
+    /// the helper has it (2.12.0): only our tagged host route through the learned gateway goes,
+    /// so a route another program put at the address since is left. An older helper only has
+    /// the delete by destination, as before.
+    private func removeStrays(_ strays: [LearnedWildcardRoute]) async {
+        let helper = HelperManager.shared
+        guard helper.supportsAppRoutes else {
+            _ = await manager.removeRoutesBatchVia(Array(Set(strays.map(\.ip))))
+            return
+        }
+        // A tunnel wildcard's route goes to an interface (`iface:utunN`), which the guarded
+        // delete does not match: those keep the delete by destination.
+        let viaInterface = strays.filter { WildcardIPv4.parse($0.gateway) == nil }
+        if !viaInterface.isEmpty { _ = await manager.removeRoutesBatchVia(Array(Set(viaInterface.map(\.ip)))) }
+        let byGateway = Dictionary(grouping: strays.filter { WildcardIPv4.parse($0.gateway) != nil }, by: \.gateway)
+        for (gateway, routes) in byGateway.sorted(by: { $0.key < $1.key }) {
+            let ips = Array(Set(routes.map(\.ip))).sorted()
+            for start in stride(from: 0, to: ips.count, by: 64) {
+                _ = await helper.removeAppRoutes(Array(ips[start..<min(start + 64, ips.count)]), gateway: gateway)
+            }
+        }
     }
 
     // MARK: - Keeping learned routes right

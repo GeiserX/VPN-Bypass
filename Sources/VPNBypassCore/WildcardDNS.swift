@@ -1217,11 +1217,21 @@ public struct LearnedHandover: Sendable {
 
     public var isEmpty: Bool { entries.isEmpty }
 
+    /// The most records kept. The app confirms every 5 s, and the forwarder stops two minutes
+    /// after its last drain, so only an app that stopped draining comes near it; past it the
+    /// oldest go, as they went at a drain before receipts.
+    public static let maxEntries = 8192
+
     /// Records a route for the app. One still waiting for its receipt keeps its place.
     public mutating func record(_ route: LearnedWildcardRoute) {
         guard waiting.insert(route).inserted else { return }
         entries.append((next, route))
         next += 1
+        if entries.count > Self.maxEntries {
+            let dropped = entries.count - Self.maxEntries
+            for entry in entries.prefix(dropped) { waiting.remove(entry.route) }
+            entries.removeFirst(dropped)
+        }
     }
 
     /// Drops the records `ack` confirms, then hands out the rest with the receipt to send back.
@@ -1231,6 +1241,12 @@ public struct LearnedHandover: Sendable {
             entries.removeAll { $0.seq <= ack.last }
         }
         return (entries.map { $0.route }, WildcardDrainAck(instance: instance, last: next - 1))
+    }
+
+    /// Hands out everything and forgets it, with a receipt that confirms nothing left: the drain
+    /// of a stopped forwarder, whose records protect nothing any more.
+    public mutating func handAndForget() -> (routes: [LearnedWildcardRoute], ack: WildcardDrainAck) {
+        (handAll(), WildcardDrainAck(instance: instance, last: next - 1))
     }
 
     /// A drain from an app without receipts (before 6.7.0): hands out and forgets everything.
