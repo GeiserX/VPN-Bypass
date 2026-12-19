@@ -428,7 +428,7 @@ final class WildcardEngine {
     /// An entry that starts tracking an address while the delete is out (a learned wildcard
     /// route, say) gets its route back (`RouteManager.restoreAfterAppDelete`, R18). The gate is
     /// held for one chunk (`strayChunk`) at a time, so a slow helper delays an apply by one
-    /// call, not by a whole drain's worth of deletes.
+    /// call, not by a whole drain's worth of deletes. At quit, with no gate, one call takes all.
     private func removeStrays(_ routes: [LearnedWildcardRoute]) {
         guard !routes.isEmpty else { return }
         pendingStrays.formUnion(routes.map(\.ip))
@@ -445,7 +445,9 @@ final class WildcardEngine {
                 let tracked = Set(manager.activeRoutes.map(\.destination))
                     .union(manager.pendingKernelAdds)
                     .union(manager.pendingAppKernelAdds.keys)
-                let stray = Array(self.pendingStrays.subtracting(tracked).sorted().prefix(Self.strayChunk))
+                // Ungated (at quit) everything left goes in one call, as the helper finishes a
+                // call it has received even once the app is gone; later chunks would never go.
+                let stray = Array(self.pendingStrays.subtracting(tracked).sorted().prefix(gated ? Self.strayChunk : Int.max))
                 // Tracked ones are kept for good; the rest wait for the next chunk.
                 self.pendingStrays.subtract(tracked)
                 self.pendingStrays.subtract(stray)
