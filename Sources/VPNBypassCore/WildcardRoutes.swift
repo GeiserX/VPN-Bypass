@@ -245,8 +245,12 @@ enum WildcardPlanner {
                         out.leftOut[suffix] = "more than \(WildcardSpec.maxExcluded) names under it go to earlier rules"
                         continue
                     }
-                    add(WildcardDomain.entry(for: suffix), via, excluded: excluded,
-                        excludedLeavePhysical: excluded.contains(where: claimedAway.contains))
+                    // From every claim under the suffix, before the list is shortened: a name a kept
+                    // wildcard covers still reaches this suffix's resolver when that wildcard itself
+                    // is not served (left out past the limit, say).
+                    let leaves = (namesUnder[suffix] ?? []).contains(where: claimedAway.contains)
+                        || wildcardsHere.contains(where: claimedAway.contains)
+                    add(WildcardDomain.entry(for: suffix), via, excluded: excluded, excludedLeavePhysical: leaves)
                 }
                 if tooManyExcluded > 0 { out.refused[rule.id] = .tooManyExcluded(wildcards: tooManyExcluded) }
             }
@@ -372,6 +376,13 @@ enum WildcardPlanner {
             }
             guard !localUpstream || env.localUpstreamSupported else {
                 skipped[item.suffix] = "\(interface)'s only DNS server is on this Mac; the helper needs an update to ask it"
+                continue
+            }
+            // A name under it that an earlier rule sends into a tunnel or to a proxy would be asked
+            // of the resolver on this Mac (the forwarder answers an excluded name as its upstream
+            // does): left out as before 6.7.0, rather than show it that name.
+            guard !localUpstream || !item.excludedLeavePhysical else {
+                skipped[item.suffix] = "\(interface)'s only DNS server is on this Mac, and a name under it that an earlier rule sends into a tunnel or to a proxy would be asked there"
                 continue
             }
             let servers = Array(upstream.filter { localUpstream ? isUsableLocalUpstream($0) : isUsableUpstream($0) }.prefix(4))

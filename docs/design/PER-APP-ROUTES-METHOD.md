@@ -522,19 +522,20 @@ public enum AppRoutesState: Equatable, Sendable {
 
    - `physicalDNS` stays as a thin wrapper (`physicalUpstream(...).local ? [] : .servers`) for existing callers and tests.
    - `Environment` gains `physicalUpstream: PhysicalUpstream`, `localUpstreamSupported: Bool` and `localRefuseTeams: [String]`, filled in `WildcardEngine.environment` (`:233-262`).
-   - Used in the `.physical` branch (`:337-344`) **and** for the Block branch's upstream for excluded names (`:302-304`), but only when every excluded name's first claim is a Direct (or Block) rule (`Configured.excludedLeavePhysical`). An exception an earlier rule sends into a tunnel or to a proxy is never asked of the resolver on this Mac: it stays unanswered, as before 6.7.0, and the block holds. **Never** for `.vpn` or `.pinned`.
+   - Used in the `.physical` branch (`:337-344`) **and** for the Block branch's upstream for excluded names (`:302-304`), but only when every name an earlier rule claims under the suffix is claimed by a Direct (or Block) rule first (`Configured.excludedLeavePhysical`, computed from every claim under the suffix, before the excluded list is shortened). An exception an earlier rule sends into a tunnel or to a proxy is never asked of the resolver on this Mac through our forwarder: it stays unanswered, as before 6.7.0, and the block holds. A Direct wildcard in the same position is left out, as before 6.7.0 (its upstream is the only one it has, and it answers its excluded names through it), with the skip text below. **Never** for `.vpn` or `.pinned`. A name another resolver serves (`delegated`: a VPN's split DNS, Tailscale's MagicDNS) still goes to that resolver, whatever the wildcard; if that resolver is itself on loopback it sees the name, as it would without our resolver file.
    - When `local` holds and `localUpstreamSupported` holds → `WildcardSpec(..., upstream: servers.prefix(4), localUpstream: true, localRefuseTeams:)`.
    - Users whose wildcards work today keep the same upstream.
 2. **Spec validation** (`WildcardDNS.swift:1098-1117`): a `127.` upstream is accepted **only** when `local == "1"`, **every** upstream is in 127/8 and not `127.0.0.0`, and the spec is not `intoTunnel` (a Block spec with an upstream for its excluded names may carry it). Without `local`, today's refusal stays.
 3. **Skip texts** (English log, `WildcardEngine.swift:184-189`):
    - helper too old: `"en3's only DNS server is on this Mac (127.0.0.54); the helper needs an update to ask it"`
+   - an excluded name leaves the physical network: `"en3's only DNS server is on this Mac, and a name under it that an earlier rule sends into a tunnel or to a proxy would be asked there"`
    - nothing at all: `"no DNS server is known for en3, and Fallback DNS has no IPv4 server (DoH and DoT entries can't serve wildcards)"`
    - (dropped with the owner check, L8: `!local-vpn:` "belongs to a VPN app" and `!local-none:` "nothing answers")
    - once per change, info: `"Wildcards around the VPN ask the DNS server on this Mac (127.0.0.54): en3 has no other and Fallback DNS has no IPv4 server"`
 4. **`WildcardEngine.sync`** (`:205-216`) parses `"!local-…:"` entries from `result.unserved` separately from foreign-file suffixes.
 5. **Leak properties:**
    - No query goes to the VPN provider's resolver, unless the user's own local resolver forwards there, or the loopback resolver is the VPN provider's own: its owner is not checked (L8), so a VPN product's process listening there is asked directly and sees those names (R15).
-   - A Block wildcard's exception goes to the resolver on this Mac only when its earlier rule is Direct. One that rule sends into a tunnel or to a proxy gets no answer from the Block wildcard, as before 6.7.0. With a plain physical resolver it is answered there, the trade-off documented for Block since it shipped.
+   - A wildcard's exception goes to the resolver on this Mac only when its earlier rule is Direct. One that rule sends into a tunnel or to a proxy gets no answer from a Block wildcard, and a Direct wildcard over it is left out, both as before 6.7.0. With a plain physical resolver it is answered there, the trade-off documented since wildcards shipped. A name a domain-specific resolver serves (`delegated`) goes to that resolver in every case, as without our resolver file.
    - DNSCrypt's own upstream traffic stays encrypted inside utun10.
    - Learned routes still go via 192.168.1.254 and pass `WildcardSafetyGuard`.
    - Trade-off, documented: CDN answers are chosen from the DNSCrypt server's location.
