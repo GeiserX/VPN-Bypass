@@ -58,18 +58,21 @@ final class WildcardEngine {
     /// installed, as far as the app knows, until the next launch's sweep.
     private var strayExhausted: [String: String] = [:]
     private var strayRemoval: Task<Void, Never>?
-    /// The wildcard each stray was learned for, while it is queued, in flight or given up.
-    private var straySuffixes: [String: String] = [:]
-    /// The wildcards the engine means to serve now, with their gateways: what the last pass
-    /// planned while the engine was running, empty while it is suspended. A stray that this
-    /// list would learn the same way (same wildcard, same gateway) is a successor's route, or
-    /// one it would install itself on the next lookup: it is adopted, never deleted.
+    /// The wildcards each stray was learned for (two can share an address and gateway), while
+    /// it is queued, in flight or given up.
+    private var straySuffixes: [String: Set<String>] = [:]
+    /// The wildcards the engine serves now, with their gateways: the helper's acknowledged list
+    /// from the last pass while the engine was running, empty while it is suspended. A stray
+    /// that this list would learn the same way (same wildcard, same gateway) is a successor's
+    /// route, or one it would install itself on the next lookup: it is adopted, never deleted.
     private var plannedSpecs: [WildcardSpec] = []
     /// The guard planned with them: an adopted route must still pass it.
     private var plannedGuard = WildcardSafetyGuard()
     /// A pass has set the plan since the engine last suspended. A resumed engine without one
     /// decides no stray: what its plan would learn is not known yet.
     private var planReady = false
+    /// Stray selections made, for tests.
+    private(set) var strayPassesForTests = 0
     /// Failed deletes per stray address: retried up to `strayAttempts` times in all.
     private var strayFailures: [String: Int] = [:]
     static let strayAttempts = 3
@@ -314,14 +317,6 @@ final class WildcardEngine {
                 lastSkipped = planned.skipped
             }
         }
-        // Before the list is sent, so before any lookup under it is answered. Not from a pass
-        // that began before a Remove All (its plan is the old policy's).
-        if generation == drainGeneration {
-            plannedSpecs = suspended ? [] : specs
-            plannedGuard = safetyGuard
-            planReady = !suspended
-        }
-
         // With no wildcard at all there is nothing to stop: the helper removes its files at start
         // and when its lease runs out. Asking anyway would cost a call per pass, and an error per
         // pass from a helper older than 2.5.0 until it is replaced.
@@ -350,6 +345,15 @@ final class WildcardEngine {
                 servedSpecs = nil
                 manager.log(.error, "Wildcards could not be served: \(result.error ?? "the helper did not answer")")
             }
+        }
+
+        // The plan strays are decided by: what the helper acknowledged serving, once it has
+        // answered (until then they wait). Not from a pass that began before a Remove All (its
+        // list is the old policy's), and not after a failed send (what serves is unknown).
+        if generation == drainGeneration, !suspended, let served = servedSpecs, specs == sentSpecs {
+            plannedSpecs = served
+            plannedGuard = sentGuard ?? safetyGuard
+            planReady = true
         }
 
         // The list was read before the helper wrote its files, so the suffixes it serves are
@@ -533,6 +537,7 @@ final class WildcardEngine {
     /// table cannot be read: the strays wait for a read (given up, and reported, after
     /// `strayUnreadableLimit` in a row). At quit, with no successor, the delete goes ahead.
     private func takeStrays(limit: Int) -> [String: String]? {
+        strayPassesForTests += 1
         let owners = strayOwners()
         let table = kernelTable()
         // Unreadable, no gateway can be checked: wait for a read, rather than delete a
@@ -554,6 +559,21 @@ final class WildcardEngine {
             return [:]
         }
         strayUnreadableTables = 0
+        // At quit with no table, nothing can show that a route is still ours: only the guarded
+        // delete, which re-reads the table itself, goes ahead. A stray that would go by
+        // destination (`iface:`, an older helper) could take a route another program installed
+        // there since; it is left to the next launch's sweep.
+        if table == nil {
+            let blind = pendingStrays.filter { !guardedDelete(gateway: $0.value) }
+            if !blind.isEmpty {
+                for ip in blind.keys {
+                    pendingStrays[ip] = nil
+                    strayFailures[ip] = nil
+                }
+                strayExhausted.merge(blind) { _, new in new }
+                manager.log(.warning, "Wildcards: \(blind.count) route(s) learned before Remove All were left for the next launch: the routing table could not be read at quit")
+            }
+        }
         let hosts = table.map { Dictionary($0.filter(\.isHost).map { ($0.destinationString, $0) },
                                            uniquingKeysWith: { first, second in first.isOurs ? first : second }) } ?? [:]
         let committed = committedStrayOwners()
@@ -608,13 +628,18 @@ final class WildcardEngine {
                 wait(ip, gateway: gateway)
                 continue
             }
-            if let suffix = straySuffixes[ip], successorLearns(ip: ip, suffix: suffix, gateway: gateway) {
+            // Every wildcard the address was learned for that the plan still learns it for: one
+            // is enough to keep it, and each one records it.
+            let learners = (straySuffixes[ip] ?? []).filter { successorLearns(ip: ip, suffix: $0, gateway: gateway) }
+            if !learners.isEmpty {
                 // Remove All ends by itself: this wait is not counted toward giving up.
                 if clearing > 0 {
                     wait(ip, gateway: gateway, counted: false)
                     continue
                 }
-                if route != nil { adopted.append(LearnedWildcardRoute(ip: ip, suffix: suffix, gateway: gateway)) }
+                if route != nil {
+                    adopted += learners.sorted().map { LearnedWildcardRoute(ip: ip, suffix: $0, gateway: gateway) }
+                }
                 forgetStray(ip)
             }
         }
@@ -624,7 +649,7 @@ final class WildcardEngine {
         }
         if !adopted.isEmpty {
             record(adopted)
-            manager.log(.info, "Wildcards: \(adopted.count) route(s) learned before Remove All kept for the wildcards now served")
+            manager.log(.info, "Wildcards: \(Set(adopted.map(\.ip)).count) route(s) learned before Remove All kept for the wildcards now served")
         }
         var batch: [String: String] = [:]
         for ip in pendingStrays.keys.filter({ !waiting.contains($0) }).sorted().prefix(limit) {
@@ -703,10 +728,15 @@ final class WildcardEngine {
     /// would ignore what it may have kept. A route through an interface (`iface:`), which the
     /// guarded delete does not handle, and a helper older than the guarded calls, fall back to
     /// the delete by destination.
+    /// Whether a stray through `gateway` goes through the guarded delete (else by destination).
+    private func guardedDelete(gateway: String) -> Bool {
+        let helper = manager.appRoutes.helper
+        return helper.supportsAppRoutes && helper.isReadyForAppRoutes && !gateway.hasPrefix("iface:")
+    }
+
     private func deleteStrays(_ batch: [String: String]) async -> Set<String> {
         let manager = self.manager
         let helper = manager.appRoutes.helper
-        let guarded = helper.supportsAppRoutes && helper.isReadyForAppRoutes
         var byDestination: [String] = []
         var guardedCalls: [Task<Set<String>, Never>] = []
         let byGateway = Dictionary(grouping: batch.keys.sorted(), by: { batch[$0] ?? "" })
@@ -715,7 +745,7 @@ final class WildcardEngine {
         // could be cut off by the quit deadline.
         for gateway in byGateway.keys.sorted() {
             let ips = byGateway[gateway] ?? []
-            guard guarded, !gateway.hasPrefix("iface:") else {
+            guard guardedDelete(gateway: gateway) else {
                 byDestination += ips
                 continue
             }
@@ -755,8 +785,10 @@ final class WildcardEngine {
     private func removeStrays(_ routes: [LearnedWildcardRoute]) {
         guard !routes.isEmpty else { return }
         for route in routes {
+            // A handover through another gateway replaces the earlier one, its wildcards too.
+            if let earlier = pendingStrays[route.ip], earlier != route.gateway { straySuffixes[route.ip] = nil }
             pendingStrays[route.ip] = route.gateway
-            straySuffixes[route.ip] = route.suffix
+            straySuffixes[route.ip, default: []].insert(route.suffix)
         }
         guard strayRemoval == nil else { return }
         strayRemoval = Task { [weak self] in

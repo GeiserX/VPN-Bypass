@@ -6493,13 +6493,28 @@ final class RouteManager: ObservableObject {
         return reply
     }
 
-    /// The guarded per-app delete (`removeAppRoutes`), stamped as a kernel write: every RTM write
-    /// is broadcast to the routing sockets, so it counts toward apply-kill attribution as the batch
-    /// funnels do. Every guarded delete goes through here.
+    /// The guarded per-app delete (`removeAppRoutes`), stamped as a kernel write when it can write:
+    /// every RTM write is broadcast to the routing sockets, so it counts toward apply-kill
+    /// attribution as the batch funnels do. Stamped at submission, so a drop seen before the reply
+    /// still counts, but only when one of the addresses has a host route of ours now (or the table
+    /// cannot be read): the helper answers an address with no route as removed without writing,
+    /// and that must not count. Every guarded delete goes through here.
     func removeAppRoutesTracked(_ ips: [String], gateway: String, via helper: AppRoutesHelper) async -> AppRoutesRemoveReply? {
-        if !ips.isEmpty { lastKernelBurstAt = Date() }
+        if !ips.isEmpty, Self.anyOurHostRoute(at: ips, in: (appDeleteTableForTests ?? RouteKernel.currentTable)()) {
+            lastKernelBurstAt = Date()
+        }
         return await helper.removeAppRoutes(ips, gateway: gateway)
     }
+
+    /// Whether `table` has a host route of ours at one of `ips`; true when it could not be read.
+    static func anyOurHostRoute(at ips: [String], in table: [RouteKernel.KernelRoute]?) -> Bool {
+        guard let table else { return true }
+        let wanted = Set(ips)
+        return table.contains { $0.isHost && $0.isOurs && wanted.contains($0.destinationString) }
+    }
+
+    /// The table `removeAppRoutesTracked` reads, for tests.
+    var appDeleteTableForTests: (() -> [RouteKernel.KernelRoute]?)?
 
     /// Removes the per-app adds that never reached `activeRoutes` through the guarded delete, one
     /// call per gateway. An address another entry holds stays. An address the helper did not
