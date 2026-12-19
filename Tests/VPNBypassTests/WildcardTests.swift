@@ -1247,6 +1247,30 @@ final class LearnedWildcardRouteTests: XCTestCase {
         XCTAssertEqual(calls.count, 1, "the stray task sent something again")
     }
 
+    /// A delete the worker sent before the quit and that fails late is still tried again
+    /// before the quit's sweep returns: the sweep waits for the worker's batch in flight.
+    func testQuitWaitsForTheWorkersFailedDeleteToBeRetried() async {
+        let rm = RouteManager.shared
+        let engine = rm.wildcards
+        await engine.routesCleared()
+        defer { rm.resetShutdownStateForTests(); rm.recentAppDeletes = [:] }
+        var calls: [[String]] = []
+        rm.removeRoutesBatchOverrideForTests = { dests in
+            calls.append(dests.sorted())
+            guard calls.count == 1 else { return (dests.count, 0, [], nil) }
+            // The worker's first batch answers late, and fails.
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            return (0, dests.count, dests, "refused")
+        }
+        engine.record([LearnedWildcardRoute(ip: "34.7.8.1", suffix: "example.com", gateway: "192.168.10.1")])
+        for _ in 0..<100 where calls.isEmpty { await Task.yield() }
+        XCTAssertEqual(calls.count, 1, "the worker's batch was not in flight")
+        rm.beginShutdown()
+        await engine.removeStraysForQuit()
+        XCTAssertEqual(calls, [["34.7.8.1"], ["34.7.8.1"]], "the quit returned before the failed delete was tried again")
+        XCTAssertEqual(engine.pendingStrayCount, 0)
+    }
+
     /// A block on a stray's address is a reject route: a delete by destination would open it.
     /// A failed delete is tried again, with the owners checked afresh, up to three times.
     func testStraysLeaveBlocksAloneAndRetryAFailedDelete() async {

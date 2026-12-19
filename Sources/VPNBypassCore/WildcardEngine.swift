@@ -547,13 +547,18 @@ final class WildcardEngine {
     /// At quit: takes out every stray still waiting, in one call, and waits for it. Quit does
     /// not wait for the stray task, so a wait for the gate or a later chunk would never go;
     /// what that task has already sent is no longer waiting, and it finds nothing left after.
-    /// A tick still running is waited for first, since its drain reply may add strays.
+    /// A tick still running is waited for first, since its drain reply may add strays, and so
+    /// is the stray worker, whose batch in flight is no longer queued.
     func removeStraysForQuit() async {
         guard manager.isShuttingDown else { return }
         // A tick whose drain was out when the quit began hands its routes over as strays when
         // the reply comes (Remove All moved the generation), then ends: wait for it, which the
         // drain's deadline bounds, then sweep. A tick past its drain adds no stray: not waited.
         if tickDrainOut, let tick = tickTask { await tick.value }
+        // The worker's batch in flight is no longer queued, and its failures are tried again
+        // only by the worker: wait for it. While shutting down it neither waits for the gate
+        // nor sleeps between tries, and sends everything left in one call.
+        if let worker = strayRemoval { await worker.value }
         // A failed one is tried again at once while attempts are left: the app is going away.
         while !pendingStrays.isEmpty {
             let owners = strayOwners()
