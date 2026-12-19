@@ -151,6 +151,9 @@ final class AppRoutesEngineTests: XCTestCase {
         rm.pendingKernelAdds = saved.pending
         rm.pendingAppKernelAdds = saved.pendingApp
         rm.setPauseStateForTests(nil)
+        rm.reconcileTableForTests = nil
+        rm.addRoutesBatchOverrideForTests = nil
+        rm.removeRoutesBatchOverrideForTests = nil
         try? FileManager.default.removeItem(at: ledgerURL)
     }
 
@@ -589,26 +592,55 @@ final class AppRoutesEngineTests: XCTestCase {
     }
 
     /// Teardown takes no route lock (L2): a listed route that starts using the address while the
-    /// guarded delete is out loses its kernel route, so the engine asks for the restore.
+    /// guarded delete is out loses its kernel route, so it is put back at once (design R18).
     func testAListedRouteAddedDuringTheDeleteIsRestored() async {
         await learnOne()
+        var added: [String] = []
+        rm.reconcileTableForTests = { [unowned self] in self.helper.table }
+        rm.addRoutesBatchOverrideForTests = { batch in
+            added += batch.map { "\($0.destination) via \($0.gateway)" }
+            return (batch.count, 0, [], nil)
+        }
         helper.duringRemove = { [unowned self] in
             self.rm.activeRoutes.append(RouteManager.ActiveRoute(destination: "151.101.1.1", gateway: self.gw,
                                                                  source: "cdn.example", timestamp: self.clock))
         }
         rm.isVPNConnected = false
         await engine.syncForTests()
+        await rm.appDeleteRestore?.value
         XCTAssertTrue(appRoutes().isEmpty)
         XCTAssertEqual(rm.activeRoutes.map(\.source), ["cdn.example"])
-        XCTAssertEqual(engine.racedRestores, 1)
+        XCTAssertNil(helper.ours["151.101.1.1"], "the guarded delete did take the kernel route")
+        XCTAssertEqual(added, ["151.101.1.1 via \(gw)"], "the listed route's kernel route was not put back")
     }
 
-    func testAnUncontestedDeleteAsksForNoRestore() async {
+    func testAnUncontestedDeleteRestoresNothing() async {
         await learnOne()
+        var added = 0
+        rm.reconcileTableForTests = { [unowned self] in self.helper.table }
+        rm.addRoutesBatchOverrideForTests = { batch in added += batch.count; return (batch.count, 0, [], nil) }
         rm.isVPNConnected = false
         await engine.syncForTests()
+        await rm.appDeleteRestore?.value
         XCTAssertTrue(appRoutes().isEmpty)
-        XCTAssertEqual(engine.racedRestores, 0)
+        XCTAssertEqual(added, 0)
+    }
+
+    /// A restore that starts while Remove All runs would capture Remove All's epoch, put back a
+    /// route Remove All has just deleted, and Remove All would then forget it: stranded.
+    func testNoRestoreStartsWhileRemoveAllRuns() async {
+        rm.config.manageHostsFile = false
+        rm.activeRoutes = [RouteManager.ActiveRoute(destination: "9.9.9.9", gateway: gw, source: "dns.example", timestamp: clock)]
+        var added = 0
+        rm.reconcileTableForTests = { [] }
+        rm.addRoutesBatchOverrideForTests = { batch in added += batch.count; return (batch.count, 0, [], nil) }
+        rm.removeRoutesBatchOverrideForTests = { [unowned self] dests in
+            await self.rm.reconcileMissingRoutes()
+            return (dests.count, 0, [], nil)
+        }
+        await rm.removeAllRoutes(keepingBlocked: true)
+        XCTAssertEqual(added, 0, "a restore put a route back during Remove All")
+        XCTAssertTrue(rm.activeRoutes.isEmpty)
     }
 
     func testAListedRouteAtTheSameAddressKeepsTheKernelRoute() async {

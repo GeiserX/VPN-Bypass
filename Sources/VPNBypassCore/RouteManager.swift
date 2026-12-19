@@ -383,6 +383,8 @@ final class RouteManager: ObservableObject {
     private var dnsDiskCache: [String: [String]] = [:]  // Persistent cache: domain -> all resolved IPs
     private var orphanedServiceDomains: [String: [String]] = [:]  // Deleted service name -> its domains (for hosts reconstruction)
     private(set) var routeEpoch: UInt64 = 0  // Incremented by removeAllRoutes — lets in-flight applies detect preemption
+    /// How many `removeAllRoutes` run now; no restore starts while one does.
+    private var removingAll = 0
     /// When `localGateway` was last detected; set by tests to stand in for a fresh detection.
     var gatewayDetectedAt: Date?
     private var lastInterfaceReroute: Date?
@@ -3149,6 +3151,10 @@ final class RouteManager: ObservableObject {
     ///   across a quit, a pause, a mode switch's rebuild and a VPN drop (HostsBlocklist.swift).
     func removeAllRoutes(keepingBlocked: Bool = false, releasingBlocklist: Bool = false) async {
         routeEpoch &+= 1
+        // A restore must not start while this runs: it would capture the new epoch, put back a
+        // route this has already deleted, and this would then forget it (`reconcileMissingRoutes`).
+        removingAll += 1
+        defer { removingAll -= 1 }
         // Before the first await: the Routes method learns nothing more while this runs, so no
         // per-app route lands after its guarded release below.
         appRoutes.suspendForRemoveAll()
@@ -6271,8 +6277,9 @@ final class RouteManager: ObservableObject {
     /// run on a timer next to a VPN client that reads its own gateway route. Zero missing routes
     /// means zero writes.
     func reconcileMissingRoutes() async {
-        guard !isShuttingDown, !isPaused, !activeRoutes.isEmpty, HelperManager.shared.isHelperInstalled else { return }
-        guard let table = RouteKernel.currentTable() else { return }
+        guard !isShuttingDown, !isPaused, removingAll == 0, !activeRoutes.isEmpty,
+              HelperManager.shared.isHelperInstalled || addRoutesBatchOverrideForTests != nil else { return }
+        guard let table = (reconcileTableForTests ?? RouteKernel.currentTable)() else { return }
 
         let gatewayFor = Self.restorableGateways(activeRoutes)
         let missing = Self.missingDestinations(table: table, desired: Set(gatewayFor.keys))
@@ -6456,6 +6463,7 @@ final class RouteManager: ObservableObject {
             for start in stride(from: 0, to: ips.count, by: AppRoutesEngine.maxPerCall) {
                 let chunk = Array(ips[start..<min(start + AppRoutesEngine.maxPerCall, ips.count)])
                 guard let reply = await helper.removeAppRoutes(chunk, gateway: gateway) else { continue }
+                restoreAfterAppDelete(Set(reply.removed))
                 let stuck = engine.stillOurs(reply.kept, gateway: gateway)
                 for ip in reply.removed + reply.kept where !stuck.contains(ip) && pendingAppKernelAdds[ip] == gateway {
                     pendingAppKernelAdds[ip] = nil
@@ -6466,6 +6474,21 @@ final class RouteManager: ObservableObject {
             }
         }
     }
+
+    /// After a guarded per-app delete of `deleted`, which takes no route lock (design L2, R18):
+    /// if a route that is not per-app now relies on one of these addresses, an apply or a
+    /// wildcard drain joined it while the delete was out and its kernel route is gone, so put it
+    /// back now (`reconcileMissingRoutes`). The 30-second restore does it when the lock is busy.
+    func restoreAfterAppDelete(_ deleted: Set<String>) {
+        guard !deleted.isEmpty, activeRoutes.contains(where: {
+            deleted.contains($0.destination) && !AppRouteSource.isAppRoute($0.source)
+        }) else { return }
+        log(.warning, "Per-app routing (Routes): a listed route started using an address while Routes removed it; restoring it")
+        appDeleteRestore = Task { await reconcileMissingRoutes() }
+    }
+
+    /// The restore `restoreAfterAppDelete` started last, for tests to wait on.
+    private(set) var appDeleteRestore: Task<Void, Never>?
 
     /// Acquire exclusive route operation lock. Returns false if another operation is running.
     /// @MainActor guarantees atomic check-and-set between await suspension points.
@@ -6852,6 +6875,8 @@ final class RouteManager: ObservableObject {
     var routeEpochForTests: UInt64 { routeEpoch }
     /// The table the startup sweep reads; nil reads the kernel.
     var startupSweepTableForTests: (() -> [RouteKernel.KernelRoute]?)?
+    /// The table `reconcileMissingRoutes` reads; nil reads the kernel.
+    var reconcileTableForTests: (() -> [RouteKernel.KernelRoute]?)?
     /// Lets a test run the once-per-launch startup sweep again.
     func resetStartupSweepForTests() { didStartupSweep = false }
 
