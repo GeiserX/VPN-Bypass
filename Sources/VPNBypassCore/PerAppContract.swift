@@ -279,6 +279,9 @@ final class PerAppSwitch: ObservableObject {
         /// Addresses the last run recorded (app-routes.json) that the launch cleanup has not
         /// removed or adopted yet: they may still be in the kernel.
         var lastRun = 0
+        /// The startup sweep has not confirmed yet that no route a crashed run left unrecorded is
+        /// in the kernel (`RouteManager.startupSweepConfirmed`).
+        var sweepPending = false
     }
 
     /// The Routes switch off (`vpnb engine.off`), then the engine's pass at once rather than after
@@ -306,12 +309,13 @@ final class PerAppSwitch: ObservableObject {
             }
             let left = routesLeft()
             let passRan = engine.state == .off
-            if passRan && left.remaining == 0 && left.inFlight == 0 && left.lastRun == 0 {
+            let swept = manager.startupSweepConfirmed
+            if passRan && left.remaining == 0 && left.inFlight == 0 && left.lastRun == 0 && swept {
                 return RoutesOffOutcome(remaining: 0, inFlight: 0, settled: true)
             }
             if (passRan && !retryDueBefore && engine.retryScheduled) || Date() >= deadline {
                 return RoutesOffOutcome(remaining: left.remaining, inFlight: left.inFlight, settled: false,
-                                        lastRun: left.lastRun)
+                                        lastRun: left.lastRun, sweepPending: !swept)
             }
             try? await Task.sleep(nanoseconds: 50_000_000)
         }

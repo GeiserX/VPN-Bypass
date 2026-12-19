@@ -294,6 +294,12 @@ public enum ControlSurface {
         if outcome.remaining > 0 { left.append("\(outcome.remaining) of its routes are not removed yet") }
         if outcome.lastRun > 0 { left.append("\(outcome.lastRun) routes from the last run are not cleaned up yet") }
         if outcome.inFlight > 0 { left.append("\(outcome.inFlight) route adds still wait for the helper's answer") }
+        let sweepNote = outcome.sweepPending
+            ? ". The check for routes a crashed earlier run may have left has not run yet (it needs the helper); if the helper cannot run, restart the Mac before going back to an older version"
+            : ""
+        if left.isEmpty, outcome.sweepPending {
+            return "per-app routing (routes) is off and holds no route now, but the cleanup is not confirmed" + sweepNote
+        }
         if left.isEmpty {
             // Nothing held and nothing in flight, but the engine has not confirmed its pass (the
             // helper is not ready, say): say that, not that routes are still being removed.
@@ -304,7 +310,7 @@ public enum ControlSurface {
             : ""
         return "per-app routing (routes) is off, but " + left.joined(separator: " and ")
             + "; they are taken out as soon as the helper can. engine.routes lists the routes left, engine.status counts them"
-            + lastRunNote
+            + lastRunNote + sweepNote
     }
 
     /// `engine.remove` under Routes: the extension goes, the Routes method stays as it is.

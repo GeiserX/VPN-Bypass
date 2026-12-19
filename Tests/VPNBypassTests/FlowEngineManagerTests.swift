@@ -1112,6 +1112,9 @@ final class ProcessRuleServingTests: XCTestCase {
         XCTAssertEqual(routesList?.ok, true)
         XCTAssertNotNil(routesList?.result?.appRoutes)
 
+        let sweepConfirmed = RouteManager.shared.startupSweepConfirmed
+        RouteManager.shared.setStartupSweepConfirmedForTests(true)
+        defer { RouteManager.shared.setStartupSweepConfirmedForTests(sweepConfirmed) }
         let routesOff = await ControlSurface.engine("engine.off")
         XCTAssertEqual(routesOff?.ok, true)
         XCTAssertTrue(routesOff?.result?.message?.contains("routes were removed") == true)
