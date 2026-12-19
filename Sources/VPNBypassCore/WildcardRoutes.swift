@@ -66,6 +66,9 @@ enum WildcardPlanner {
         let via: Via
         /// Names under it an earlier rule claims (`WildcardSpec.excluded`).
         var excluded: [String] = []
+        /// One of those names goes another way than around the VPN (a tunnel, a proxy): a Block
+        /// wildcard then never asks a resolver on this Mac for it.
+        var excludedLeavePhysical = false
     }
 
     /// The most wildcards all GeoSite lists together may ask for: one list's limit
@@ -97,14 +100,14 @@ enum WildcardPlanner {
     static func selection(_ config: Config, geosite: [String: GeoSiteExpansion]? = nil) -> Selection {
         var out = Selection()
         var seen: Set<String> = []
-        func add(_ entry: String, _ via: Configured.Via, excluded: [String] = []) {
+        func add(_ entry: String, _ via: Configured.Via, excluded: [String] = [], excludedLeavePhysical: Bool = false) {
             guard let suffix = WildcardDomain.suffix(of: entry), seen.insert(suffix).inserted else { return }
             // Never more than the helper takes: it refuses the whole list past its limit.
             guard out.items.count < WildcardSpec.maxSpecs else {
                 out.leftOut[suffix] = "more than \(WildcardSpec.maxSpecs) wildcards are configured"
                 return
             }
-            out.items.append(Configured(suffix: suffix, via: via, excluded: excluded))
+            out.items.append(Configured(suffix: suffix, via: via, excluded: excluded, excludedLeavePhysical: excludedLeavePhysical))
         }
 
         if RouteManager.usesCustomEngine(schemaVersion: config.schemaVersion, routingMode: config.routingMode) {
@@ -188,6 +191,9 @@ enum WildcardPlanner {
             // domain, in the order they were claimed: what a wildcard at that domain must exclude.
             var namesUnder: [String: [String]] = [:]
             var wildcardsUnder: [String: [String]] = [:]
+            // The claimed names and wildcards (`*.suffix`) whose first claim sends them another way
+            // than around the VPN: into a tunnel, or to a proxy.
+            var claimedAway: Set<String> = []
             func domains(of name: String) -> [String] { WildcardDomain.ancestors(of: name) }
             for rule in ordered {
                 // A route that is off, gone, or of a type this build does not know is inert: the rule
@@ -199,14 +205,21 @@ enum WildcardPlanner {
                 let (suffixes, names, blocked) = wildcards(of: rule, on: routeVia)
                 // On Block an exact name claims its suffix for the rules below, not only the name.
                 let blockedNames = route.egress == .block ? names : []
+                let away: Bool
+                switch via(of: route) {
+                case .physical?, .block?: away = false
+                default: away = true
+                }
                 defer {
                     for suffix in suffixes + blockedNames {
                         claimedSuffixes.insert(suffix)
                         guard claimedEntries.insert(suffix).inserted else { continue }
                         let entry = WildcardDomain.entry(for: suffix)
+                        if away { claimedAway.insert(entry) }
                         for above in domains(of: suffix) { wildcardsUnder[above, default: []].append(entry) }
                     }
                     for name in names where claimedNameSet.insert(name).inserted {
+                        if away { claimedAway.insert(name) }
                         for above in domains(of: name) { namesUnder[above, default: []].append(name) }
                     }
                 }
@@ -232,7 +245,8 @@ enum WildcardPlanner {
                         out.leftOut[suffix] = "more than \(WildcardSpec.maxExcluded) names under it go to earlier rules"
                         continue
                     }
-                    add(WildcardDomain.entry(for: suffix), via, excluded: excluded)
+                    add(WildcardDomain.entry(for: suffix), via, excluded: excluded,
+                        excludedLeavePhysical: excluded.contains(where: claimedAway.contains))
                 }
                 if tooManyExcluded > 0 { out.refused[rule.id] = .tooManyExcluded(wildcards: tooManyExcluded) }
             }
@@ -311,9 +325,11 @@ enum WildcardPlanner {
                 // rule claims; with none, those names get no answer and the rest are blocked.
                 let known = env.localGateway != nil && env.physicalInterface != nil
                 // A local server an older helper can't ask leaves the excluded names unanswered,
-                // as before 6.7.0; the block itself still holds.
+                // as before 6.7.0; the block itself still holds. So does one an excluded name would
+                // reach although its rule sends it into a tunnel or to a proxy: asking the resolver
+                // on this Mac would show it a name that before 6.7.0 got no answer at all.
                 let physical = effectivePhysical(env)
-                let askable = !physical.local || env.localUpstreamSupported
+                let askable = !physical.local || (env.localUpstreamSupported && !item.excludedLeavePhysical)
                 let servers = askable ? Array(physical.servers.filter {
                     physical.local ? isUsableLocalUpstream($0) : isUsableUpstream($0)
                 }.prefix(4)) : []

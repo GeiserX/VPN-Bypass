@@ -196,6 +196,28 @@ final class BlockRoutePlanTests: XCTestCase {
         XCTAssertEqual(spec?.localUpstream, true)
     }
 
+    /// An exception an earlier rule sends into a tunnel (or to a proxy) never reaches the
+    /// resolver on this Mac through a Block wildcard: it stays unanswered, as before 6.7.0, and
+    /// the block holds. One an earlier Direct rule claims is still asked there.
+    func testABlocksExceptionThatLeavesThePhysicalNetworkNeverReachesTheLoopbackResolver() {
+        var local = env
+        local.physicalDNS = []
+        local.physicalUpstream = WildcardPlanner.PhysicalUpstream(servers: ["127.0.0.54"], local: true)
+        for away in [proxy, Route(name: "Tunnel", egress: .vpnDefault, vpnSelector: VPNSelector(kind: .interface, interfaceName: "utun4"))] {
+            var c = custom([rule(.domain, "ok.ads.example.com", away, order: 0), rule(.suffix, "ads.example.com", block, order: 1)])
+            if !c.routes.contains(where: { $0.id == away.id }) { c.routes.append(away) }
+            let plan = WildcardPlanner.plan(c, env: local)
+            let spec = plan.specs.first { $0.suffix == "ads.example.com" }
+            XCTAssertEqual(spec?.block, true, away.name)
+            XCTAssertEqual(spec?.excluded, ["ok.ads.example.com"], away.name)
+            XCTAssertEqual(spec?.upstream, [], "\(away.name): a name its rule sends elsewhere was given to the resolver on this Mac")
+            XCTAssertEqual(spec?.localUpstream, false, away.name)
+        }
+        let plan = WildcardPlanner.plan(custom([rule(.domain, "ok.ads.example.com", direct, order: 0),
+                                                rule(.suffix, "ads.example.com", block, order: 1)]), env: local)
+        XCTAssertEqual(plan.specs.first { $0.suffix == "ads.example.com" }?.upstream, ["127.0.0.54"])
+    }
+
     func testAnOlderHelperStillBlocksWhenTheOnlyResolverIsOnThisMac() {
         var old = env
         old.physicalDNS = []
