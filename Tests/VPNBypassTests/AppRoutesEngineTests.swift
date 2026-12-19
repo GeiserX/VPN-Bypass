@@ -879,6 +879,56 @@ final class AppRoutesEngineTests: XCTestCase {
         XCTAssertTrue(rm.activeRoutes.isEmpty)
     }
 
+    /// A service apply that began during Remove All can commit after it: the watch outlives
+    /// Remove All, and a check during it waits for its end.
+    func testTheDeleteWatchOutlivesRemoveAll() async {
+        rm.config.manageHostsFile = false
+        rm.activeRoutes = [RouteManager.ActiveRoute(destination: "9.9.9.9", gateway: gw, source: "dns.example", timestamp: clock)]
+        rm.recentAppDeletes = ["151.101.1.1": Date()]
+        var added: [String] = []
+        rm.reconcileTableForTests = { [] }
+        rm.addRoutesBatchOverrideForTests = { batch in added += batch.map(\.destination); return (batch.count, 0, [], nil) }
+        rm.removeRoutesBatchOverrideForTests = { [unowned self] dests in
+            self.rm.activeRoutes.append(RouteManager.ActiveRoute(destination: "151.101.1.1", gateway: self.gw,
+                                                                 source: "svc.example", timestamp: self.clock))
+            self.rm.checkJoinedOwners()
+            return (dests.count, 0, [], nil)
+        }
+        await rm.removeAllRoutes(keepingBlocked: true)
+        await rm.appDeleteRestore?.value
+        XCTAssertTrue(added.isEmpty, "a restore ran during Remove All")
+        XCTAssertNotNil(rm.recentAppDeletes["151.101.1.1"], "Remove All dropped the watch")
+
+        rm.removeRoutesBatchOverrideForTests = nil
+        rm.activeRoutes.append(RouteManager.ActiveRoute(destination: "151.101.1.1", gateway: gw,
+                                                        source: "svc.example", timestamp: clock))
+        for _ in 0..<50 where added.isEmpty {
+            await Task.yield()
+            await rm.appDeleteRestore?.value
+        }
+        XCTAssertEqual(added, ["151.101.1.1"], "the owner that committed after Remove All was not restored")
+    }
+
+    /// An address an entry already tracked when the delete returned is restored once a busy
+    /// route gate is released.
+    func testAnOwnedAddressesRestoreWaitsForABusyRouteGate() async {
+        rm.activeRoutes = [RouteManager.ActiveRoute(destination: "151.101.1.1", gateway: gw, source: "cdn.example", timestamp: clock)]
+        var added: [String] = []
+        rm.reconcileTableForTests = { [] }
+        rm.addRoutesBatchOverrideForTests = { batch in added += batch.map(\.destination); return (batch.count, 0, [], nil) }
+        XCTAssertTrue(rm.acquireRouteOperation())
+        rm.restoreAfterAppDelete(["151.101.1.1"])
+        for _ in 0..<10 { await Task.yield() }
+        XCTAssertTrue(added.isEmpty, "a restore ran under another operation's gate")
+        rm.releaseRouteOperationForTests()
+        for _ in 0..<50 where added.isEmpty {
+            await Task.yield()
+            await rm.appDeleteRestore?.value
+        }
+        XCTAssertEqual(added, ["151.101.1.1"])
+        XCTAssertTrue(rm.recentAppDeletes.isEmpty)
+    }
+
     func testAListedRouteAtTheSameAddressKeepsTheKernelRoute() async {
         await learnOne()
         rm.activeRoutes.append(RouteManager.ActiveRoute(destination: "151.101.1.1", gateway: gw, source: "cdn.example", timestamp: clock))
@@ -1112,10 +1162,11 @@ final class AppRoutesEngineTests: XCTestCase {
     // MARK: - Ledger: launch adoption and cleanup
 
     private func seedLedger(_ entries: [(rule: String, ip: String, seen: Date)],
-                            gateways: [String: String]? = nil) throws {
+                            gateways: [String: String]? = nil, pending: [String: String]? = nil) throws {
         var ledger = WildcardLedger()
         for e in entries { ledger.record(e.ip, suffix: e.rule, at: e.seen) }
         ledger.gateways = gateways
+        ledger.pendingGateways = pending
         try ledger.save(to: ledgerURL)
         engine = makeEngine()
     }
@@ -1145,17 +1196,40 @@ final class AppRoutesEngineTests: XCTestCase {
         XCTAssertTrue(appRoutes().isEmpty)
         XCTAssertNil(engine.ledger.seen[iinaID.uuidString]?["151.101.1.2"])
         XCTAssertNil(WildcardLedger.load(from: ledgerURL).gateways, "the gateway outlived its row")
+
+        // The startup sweep of a later launch keeps it while it still goes there.
+        XCTAssertEqual(WildcardLedger.load(from: ledgerURL).relinquished, ["151.101.1.2": "192.168.1.1"])
+        XCTAssertTrue(engine.sweepKeeps(table: helper.table).contains("151.101.1.2"),
+                      "the startup sweep would delete another program's route")
+        // Moved again (or gone): no longer kept, and forgotten.
+        helper.ours["151.101.1.2"] = "192.168.1.7"
+        XCTAssertFalse(engine.sweepKeeps(table: helper.table).contains("151.101.1.2"))
+        XCTAssertNil(WildcardLedger.load(from: ledgerURL).relinquished)
     }
 
-    /// Each row records the gateway its route went in through, on disk before the add.
-    func testAnInstallRecordsItsGatewayInTheLedger() async {
-        var onDiskDuringAdd: String?
-        helper.duringAdd = { [unowned self] in
-            onDiskDuringAdd = WildcardLedger.load(from: self.ledgerURL).gateways?["151.101.1.1"]
-        }
+    /// A crash after the add but before the confirmation's save: the row names the old gateway
+    /// and the add's own is pending. The route through the pending gateway is still ours.
+    func testALastRunsRouteThroughItsPendingGatewayIsCleanedUp() async throws {
+        helper.ours = ["151.101.1.2": "192.168.1.1"]
+        try seedLedger([(iinaID.uuidString, "151.101.1.2", clock)], gateways: ["151.101.1.2": "192.168.1.9"],
+                       pending: ["151.101.1.2": "192.168.1.1"])
+        await activate()
+        for _ in 0..<20 where helper.ours["151.101.1.2"] != nil { await Task.yield() }
+        XCTAssertNil(helper.ours["151.101.1.2"], "the cleanup left our own route")
+        XCTAssertEqual(helper.removes.first?.gateway, "192.168.1.1")
+        XCTAssertNil(engine.ledger.relinquished)
+    }
+
+    /// The add's gateway is on disk before the add, apart from the confirmed one, and becomes
+    /// the confirmed one when the add succeeds.
+    func testAnInstallSavesItsPendingGatewayBeforeTheAdd() async {
+        var onDiskDuringAdd: WildcardLedger?
+        helper.duringAdd = { [unowned self] in onDiskDuringAdd = WildcardLedger.load(from: self.ledgerURL) }
         await learnOne()
-        XCTAssertEqual(onDiskDuringAdd, gw)
+        XCTAssertEqual(onDiskDuringAdd?.pendingGateways?["151.101.1.1"], gw)
+        XCTAssertNil(onDiskDuringAdd?.gateways?["151.101.1.1"], "the add's gateway was recorded as confirmed before the add")
         XCTAssertEqual(engine.ledger.gateways?["151.101.1.1"], gw)
+        XCTAssertNil(engine.ledger.pendingGateways?["151.101.1.1"])
     }
 
     func testTheLastRunsRoutesAreCleanedUpWhenRoutesIsOff() async throws {

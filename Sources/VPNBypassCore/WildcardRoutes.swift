@@ -449,6 +449,21 @@ struct WildcardLedger: Codable, Equatable {
     /// so the launch cleanup never deletes a route another program changed in place (another
     /// gateway, our tag kept). Nil in the wildcard ledger and in a file without it.
     var gateways: [String: String]?
+    /// The Routes method's ledger only: the gateway of an add sent to the helper and not
+    /// confirmed yet, saved before the add (design R10). A crash before the confirmation's save
+    /// leaves the route there through this gateway, and the launch cleanup still knows it as ours.
+    var pendingGateways: [String: String]?
+    /// The Routes method's ledger only: addresses whose route another program changed in place
+    /// (another gateway, our tag kept), with that gateway. No row any more, so the launch cleanup
+    /// leaves them, and the startup sweep keeps them while the route still goes there.
+    var relinquished: [String: String]?
+
+    /// Sets or clears one address in one of the optional maps above; an empty map is nil.
+    static func update(_ map: inout [String: String]?, _ ip: String, to value: String?) {
+        var m = map ?? [:]
+        m[ip] = value
+        map = m.isEmpty ? nil : m
+    }
 
     mutating func record(_ ip: String, suffix: String, at date: Date) {
         seen[suffix, default: [:]][ip] = date

@@ -3155,7 +3155,14 @@ final class RouteManager: ObservableObject {
         // A restore must not start while this runs: it would capture the new epoch, put back a
         // route this has already deleted, and this would then forget it (`reconcileMissingRoutes`).
         removingAll += 1
-        defer { removingAll -= 1 }
+        defer {
+            removingAll -= 1
+            // A late owner's restore waited for this to finish (`checkJoinedOwners`).
+            if removingAll == 0, joinedOwnerRestorePending {
+                joinedOwnerRestorePending = false
+                checkJoinedOwners()
+            }
+        }
         // Before the first await: the Routes method learns nothing more while this runs, so no
         // per-app route lands after its guarded release below.
         appRoutes.suspendForRemoveAll()
@@ -3289,10 +3296,6 @@ final class RouteManager: ObservableObject {
                 removeFailures.removeAll { released.contains($0.target) }
             }
         }
-        // Nothing is tracked now: a late owner of one of these addresses is a fresh apply, which
-        // adds its own route.
-        recentAppDeletes = [:]
-
         // A removal with nothing installed is a no-op and must not hide the last apply's result.
         // Per-app routes count as installed: removing only those is an operation too. After the
         // second per-app release, so a route it removed is not reported as left.
@@ -6305,12 +6308,15 @@ final class RouteManager: ObservableObject {
     /// run on a timer next to a VPN client that reads its own gateway route. Zero missing routes
     /// means zero writes.
     ///
-    /// False when it could not look or act now and nothing else settles it (no helper, the
-    /// table unreadable, the route gate busy): `checkJoinedOwners` keeps its watch then. True
+    /// False when it could not look or act now (Remove All running, no helper, the table
+    /// unreadable, the route gate busy): `checkJoinedOwners` keeps its watch then. True
     /// otherwise, including when nothing is missing or the state makes a restore moot.
     @discardableResult
     func reconcileMissingRoutes() async -> Bool {
-        guard !isShuttingDown, !isPaused, removingAll == 0, !activeRoutes.isEmpty else { return true }
+        // Remove All running: not now (a restore would put back what it deletes); the late-owner
+        // watch retries when it ends.
+        guard removingAll == 0 else { return false }
+        guard !isShuttingDown, !isPaused, !activeRoutes.isEmpty else { return true }
         guard HelperManager.shared.isHelperInstalled || addRoutesBatchOverrideForTests != nil else { return false }
         guard let table = (reconcileTableForTests ?? RouteKernel.currentTable)() else { return false }
 
@@ -6388,7 +6394,8 @@ final class RouteManager: ObservableObject {
         guard let table = (startupSweepTableForTests ?? RouteKernel.currentTable)() else { return }
         // A per-app route in the ledger is the Routes engine's to remove, through the guarded
         // delete at its launch cleanup, whether Routes is still on or not.
-        let orphans = Self.orphanedDestinations(table: table, desired: Set(desired).union(appRoutes.ledgerAllDestinations()))
+        // A route another program changed in place (`relinquished`) is that program's: kept too.
+        let orphans = Self.orphanedDestinations(table: table, desired: Set(desired).union(appRoutes.sweepKeeps(table: table)))
         guard !orphans.isEmpty else { return }
         log(.warning, "Startup sweep: removing \(orphans.count) route(s) left by a previous run")
         _ = await removeRoutesBatchVia(orphans)
@@ -6516,24 +6523,20 @@ final class RouteManager: ObservableObject {
     /// After a guarded per-app delete of `deleted`, which takes no route lock (design L2, R18):
     /// if a route that is not per-app now relies on one of these addresses, an apply or a
     /// wildcard drain joined it while the delete was out and its kernel route is gone, so put it
-    /// back now (`reconcileMissingRoutes`). The 30-second restore does it when the lock is busy.
+    /// back now (`reconcileMissingRoutes`); a busy route gate or Remove All defers it to their end.
     ///
     /// An owner can also commit just after the delete returns: an apply or a wildcard drain whose
     /// helper call overlapped the delete (the helper keeps an address a wildcard learned only
-    /// until the drain hands it over, R17). So a deleted address no entry tracked yet is watched
-    /// for `joinedOwnerWatch`; an entry that starts tracking it then gets the same restore at
+    /// until the app's receipt for it, R17). So every deleted address is watched for
+    /// `joinedOwnerWatch`; an entry that starts tracking one then gets the same restore at
     /// once, not after up to 30 seconds through the VPN.
     func restoreAfterAppDelete(_ deleted: Set<String>) {
         guard !deleted.isEmpty else { return }
-        let owned = Set(activeRoutes.lazy
-            .filter { deleted.contains($0.destination) && !AppRouteSource.isAppRoute($0.source) }
-            .map(\.destination))
+        // Every deleted address is watched, those an entry tracks already too: their restore
+        // then takes the same path, which waits out a busy route gate or Remove All.
         let now = Date()
-        recentAppDeletes = recentAppDeletes.filter { now.timeIntervalSince($0.value) < Self.joinedOwnerWatch }
-        for ip in deleted.subtracting(owned) { recentAppDeletes[ip] = now }
-        guard !owned.isEmpty else { return }
-        log(.warning, "Per-app routing (Routes): a listed route started using an address while Routes removed it; restoring it")
-        appDeleteRestore = Task { _ = await reconcileMissingRoutes() }
+        for ip in deleted { recentAppDeletes[ip] = now }
+        checkJoinedOwners()
     }
 
     /// The restore `restoreAfterAppDelete` or `checkJoinedOwners` started last, for tests to wait on.
@@ -6568,8 +6571,9 @@ final class RouteManager: ObservableObject {
         guard !joined.isEmpty else { return }
         // One restore at a time; an owner that joins meanwhile is checked once it is done.
         if joinedOwnerRestoreRunning { joinedOwnerRecheck = true; return }
-        // The watch stays until a restore has run: a busy route gate retries it on release.
-        if isApplyingRoutes { joinedOwnerRestorePending = true; return }
+        // The watch stays until a restore has run: a busy route gate retries it on release, and
+        // Remove All when it ends (a restore during it would put back what it just deleted).
+        if isApplyingRoutes || removingAll > 0 { joinedOwnerRestorePending = true; return }
         log(.warning, "Per-app routing (Routes): a route started using an address Routes had just removed; restoring it")
         joinedOwnerRestoreRunning = true
         appDeleteRestore = Task { [weak self] in
@@ -6583,7 +6587,7 @@ final class RouteManager: ObservableObject {
                 // Only after a restore that ran: one that could not act keeps its watch, and the
                 // next change or the gate's release checks again, so this never loops.
                 if recheck { self.checkJoinedOwners() }
-            } else if self.isApplyingRoutes {
+            } else if self.isApplyingRoutes || self.removingAll > 0 {
                 self.joinedOwnerRestorePending = true
             }
         }
@@ -6591,7 +6595,8 @@ final class RouteManager: ObservableObject {
     private var joinedOwnerRestoreRunning = false
     /// An owner joined while a restore ran: check once more when it is done.
     private var joinedOwnerRecheck = false
-    /// A joined owner's restore found the route gate busy: `releaseRouteOperation` checks again.
+    /// A joined owner's restore found the route gate busy or Remove All running: the gate's
+    /// release (`releaseRouteOperation`) or Remove All's end checks again.
     private var joinedOwnerRestorePending = false
 
     /// Acquire exclusive route operation lock. Returns false if another operation is running.

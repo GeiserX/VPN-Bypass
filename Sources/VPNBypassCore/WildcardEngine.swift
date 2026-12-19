@@ -42,6 +42,8 @@ final class WildcardEngine {
     private var syncTask: Task<Void, Never>?
     private var syncAgain = false
     private var draining = false
+    /// The receipt of the last drain whose routes were recorded, sent with the next drain.
+    private var drainAck: WildcardDrainAck?
     /// The kernel table adoption reads; tests hand in their own.
     var kernelTable: () -> [RouteKernel.KernelRoute]? = RouteKernel.currentTable
 
@@ -126,8 +128,9 @@ final class WildcardEngine {
             // A lookup that finished just before the stop may have added a route the app has
             // not drained yet. Nothing installs after the stop, so one drain gets them all;
             // `record` takes them out again while suspended.
-            if result.ok, let drained = await HelperManager.shared.drainWildcardRoutes() {
+            if result.ok, let drained = await HelperManager.shared.drainWildcardRoutes(acknowledging: drainAck) {
                 record(drained.routes)
+                drainAck = drained.ack
             }
         }
     }
@@ -336,12 +339,15 @@ final class WildcardEngine {
         guard !draining, !manager.isShuttingDown else { return }
         draining = true
         defer { draining = false }
-        guard let drained = await HelperManager.shared.drainWildcardRoutes() else { return }
+        guard let drained = await HelperManager.shared.drainWildcardRoutes(acknowledging: drainAck) else { return }
         if !drained.running && isServing {
             // The helper restarted and lost its list (and removed its files): set it again.
             helperRestarted()
         }
         record(drained.routes)
+        // Recorded: the next drain's receipt lets the helper forget them. A reply lost to the
+        // deadline left this unchanged, so the helper hands those routes out again.
+        drainAck = drained.ack
         // A table read that failed at the last pass is tried again here, not only at the next
         // change that starts a pass.
         if !suspended && !adoptedLedger {

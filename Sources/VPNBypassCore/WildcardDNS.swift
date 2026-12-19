@@ -1188,6 +1188,66 @@ public struct WildcardDelegation: Equatable, Sendable {
     }
 }
 
+/// The app's receipt for a drain: the helper run that answered and the last record it handed
+/// out. Sent back with the next drain, it lets the helper forget what the app now has.
+public struct WildcardDrainAck: Equatable, Sendable {
+    public let instance: String
+    public let last: Int
+
+    public init(instance: String, last: Int) {
+        self.instance = instance
+        self.last = last
+    }
+}
+
+/// The routes the forwarder learned, kept until the app confirms it has them (design R17).
+/// A drain hands out every record the app has not confirmed; the next drain's receipt drops
+/// those it covers. So a drain reply the app never got (an XPC deadline, a lost connection)
+/// is handed out again, and the helper keeps a per-app release off the route until then
+/// (`holds`). A receipt from another helper run confirms nothing.
+public struct LearnedHandover: Sendable {
+    public let instance: String
+    private var next = 1
+    private var entries: [(seq: Int, route: LearnedWildcardRoute)] = []
+    private var waiting: Set<LearnedWildcardRoute> = []
+
+    public init(instance: String = UUID().uuidString) {
+        self.instance = instance
+    }
+
+    public var isEmpty: Bool { entries.isEmpty }
+
+    /// Records a route for the app. One still waiting for its receipt keeps its place.
+    public mutating func record(_ route: LearnedWildcardRoute) {
+        guard waiting.insert(route).inserted else { return }
+        entries.append((next, route))
+        next += 1
+    }
+
+    /// Drops the records `ack` confirms, then hands out the rest with the receipt to send back.
+    public mutating func hand(acknowledging ack: WildcardDrainAck?) -> (routes: [LearnedWildcardRoute], ack: WildcardDrainAck) {
+        if let ack, ack.instance == instance {
+            for entry in entries where entry.seq <= ack.last { waiting.remove(entry.route) }
+            entries.removeAll { $0.seq <= ack.last }
+        }
+        return (entries.map { $0.route }, WildcardDrainAck(instance: instance, last: next - 1))
+    }
+
+    /// A drain from an app without receipts (before 6.7.0): hands out and forgets everything.
+    public mutating func handAll() -> [LearnedWildcardRoute] {
+        defer {
+            entries.removeAll()
+            waiting.removeAll()
+        }
+        return entries.map { $0.route }
+    }
+
+    /// Whether a record for this address and gateway waits for the app's receipt.
+    public func holds(ip: String, gateway: String) -> Bool {
+        waiting.contains { $0.ip == ip && $0.gateway == gateway }
+    }
+}
+
 /// A route the helper added for a wildcard, as it reports it to the app. No name: the app
 /// needs the address, the wildcard and the gateway, and nothing more crosses the boundary.
 public struct LearnedWildcardRoute: Equatable, Hashable, Sendable {

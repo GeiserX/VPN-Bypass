@@ -669,6 +669,13 @@ class HelperTool: NSObject, HelperProtocol {
         reply(running, routes.map(\.dictionary))
     }
 
+    func drainWildcardRoutes(acknowledging instance: String, through last: Int,
+                             withReply reply: @escaping (Bool, [[String: String]], String, Int) -> Void) {
+        let ack = instance.isEmpty ? nil : WildcardDrainAck(instance: instance, last: last)
+        let (running, routes, receipt) = WildcardForwarder.shared.drain(acknowledging: ack)
+        reply(running, routes.map(\.dictionary), receipt.instance, receipt.last)
+    }
+
     // MARK: - Per-app routing's scoped default (R12)
 
     func setScopedDefaultRoute(interface: String, gateway: String, withReply reply: @escaping (Bool, String) -> Void) {

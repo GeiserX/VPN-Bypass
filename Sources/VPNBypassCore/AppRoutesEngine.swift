@@ -693,17 +693,19 @@ final class AppRoutesEngine: ObservableObject {
                 }
                 // Another program changed our route in place (another gateway, our tag kept): it
                 // is that program's route now, a VPN client's server pin say. Never deleted here.
-                if let installed = ledger.gateways?[ip], installed != kernelGateway {
+                // The gateways we put it in through: confirmed, or an add a crash cut short.
+                let ownGateways = [ledger.gateways?[ip], ledger.pendingGateways?[ip]].compactMap { $0 }
+                if !ownGateways.isEmpty, !ownGateways.contains(kernelGateway) {
                     ledger.remove(ip, suffix: rule)
+                    WildcardLedger.update(&ledger.relinquished, ip, to: kernelGateway)
                     ledgerDirty = true
                     continue
                 }
                 if wanted.contains(rule), kernelGateway == gateway, now.timeIntervalSince(seen) <= Self.unownedCap,
                    safetyGuard.refusal(for: ip) == nil {
                     if !manager.activeRoutes.contains(where: { $0.destination == ip && $0.source == source }) {
-                        var gateways = ledger.gateways ?? [:]
-                        gateways[ip] = kernelGateway
-                        ledger.gateways = gateways
+                        WildcardLedger.update(&ledger.gateways, ip, to: kernelGateway)
+                        WildcardLedger.update(&ledger.pendingGateways, ip, to: nil)
                         manager.activeRoutes.append(RouteManager.ActiveRoute(destination: ip, gateway: kernelGateway,
                                                                              source: source, timestamp: seen))
                         firstSeen[Self.key(rule, ip)] = seen
@@ -1037,17 +1039,29 @@ final class AppRoutesEngine: ObservableObject {
         // a row in app-routes.json, which the next launch's cleanup removes through the guarded
         // delete and `engine.off` counts until then. With the usual delayed save a crash could
         // leave a route nothing records (design R10). No add when the save fails.
+        // The add's gateway is saved apart from the confirmed one (`pendingGateways`), for every
+        // address whose row does not name it yet: a crash before the confirmation's save then
+        // leaves a route the launch cleanup still knows as ours.
         let writtenAhead = batch.filter { ledger.seen[$0.rule]?[$0.ip] == nil }
-        for entry in writtenAhead { recordRow(entry.ip, rule: entry.rule, gateway: gateway, at: now(), confirmed: false) }
-        if !writtenAhead.isEmpty {
+        let newGateway = Array(Set(ips.filter { ledger.gateways?[$0] != gateway }))
+        let pendingBefore = ledger.pendingGateways
+        for entry in writtenAhead { ledger.record(entry.ip, suffix: entry.rule, at: now()) }
+        for ip in newGateway { WildcardLedger.update(&ledger.pendingGateways, ip, to: gateway) }
+        installing.formUnion(ips)
+        if !writtenAhead.isEmpty || !newGateway.isEmpty {
             ledgerDirty = true
             saveLedger()
             guard !ledgerDirty else {
                 for entry in writtenAhead { ledger.remove(entry.ip, suffix: entry.rule) }
+                ledger.pendingGateways = pendingBefore
+                installing.subtract(ips)
                 return
             }
         }
-        defer { forgetWrittenAhead(writtenAhead) }
+        defer {
+            installing.subtract(ips)
+            forgetWrittenAhead(writtenAhead)
+        }
         guard let reply = await manager.addAppRoutesTracked(ips, gateway: gateway, guard: addGuard, via: helper) else {
             // No answer: the routes may or may not be in. Nothing may keep them.
             await removeStrays(ips, gateway: gateway)
@@ -1197,23 +1211,56 @@ final class AppRoutesEngine: ObservableObject {
         }
     }
 
-    /// A ledger row with the gateway its route goes through (`WildcardLedger.gateways`). A row
-    /// written ahead of an add (`confirmed` false) leaves the gateway another rule's row records
-    /// for the address: its route is the one in the kernel until the add confirms its own.
-    private func recordRow(_ ip: String, rule: String, gateway: String, at date: Date, confirmed: Bool = true) {
+    /// A ledger row for a route that is ours through `gateway` (`WildcardLedger.gateways`): no
+    /// add pending through another gateway, and no longer another program's.
+    private func recordRow(_ ip: String, rule: String, gateway: String, at date: Date) {
         ledger.record(ip, suffix: rule, at: date)
-        var gateways = ledger.gateways ?? [:]
-        let otherRows = ledger.seen.contains { $0.key != rule && $0.value[ip] != nil }
-        if confirmed || !otherRows || gateways[ip] == nil { gateways[ip] = gateway }
-        ledger.gateways = gateways
+        WildcardLedger.update(&ledger.gateways, ip, to: gateway)
+        WildcardLedger.update(&ledger.pendingGateways, ip, to: nil)
+        WildcardLedger.update(&ledger.relinquished, ip, to: nil)
+    }
+
+    /// The addresses of the adds between their write-ahead save and their return.
+    private var installing: Set<String> = []
+
+    /// What the startup sweep must leave: every ledger address (the launch cleanup's to adopt or
+    /// remove through the guarded delete), and each relinquished one whose route still goes
+    /// through the other program's gateway. A relinquished address whose route went or moved
+    /// again is forgotten.
+    func sweepKeeps(table: [RouteKernel.KernelRoute]) -> Set<String> {
+        var keep = ledgerAllDestinations()
+        guard let relinquished = ledger.relinquished else { return keep }
+        let ours = Self.ourHostRoutes(table)
+        var changed = false
+        for (ip, gw) in relinquished {
+            if let kernel = ours[ip], Self.gatewayString(kernel) == gw {
+                keep.insert(ip)
+            } else {
+                WildcardLedger.update(&ledger.relinquished, ip, to: nil)
+                changed = true
+            }
+        }
+        if changed {
+            ledgerDirty = true
+            saveLedger()
+        }
+        return keep
     }
 
     private func saveLedger() {
         // A gateway goes with the last row of its address.
+        let rows = Set(ledger.seen.values.flatMap(\.keys))
         if let gateways = ledger.gateways {
-            let rows = Set(ledger.seen.values.flatMap(\.keys))
             let kept = gateways.filter { rows.contains($0.key) }
             ledger.gateways = kept.isEmpty ? nil : kept
+        }
+        // A pending gateway goes once its add is over and nothing may still put the route in:
+        // not before the launch cleanup, which needs the last run's.
+        if launchLedgerHandled, let pending = ledger.pendingGateways {
+            let kept = pending.filter { ip, _ in
+                rows.contains(ip) && (installing.contains(ip) || manager.pendingAppKernelAdds[ip] != nil)
+            }
+            ledger.pendingGateways = kept.isEmpty ? nil : kept
         }
         do {
             try ledger.save(to: ledgerURL)
