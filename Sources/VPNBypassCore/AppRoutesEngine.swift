@@ -561,17 +561,16 @@ final class AppRoutesEngine: ObservableObject {
                     failed.formUnion(chunk)
                     continue
                 }
+                // A teardown takes no route lock (design L2), so a listed or wildcard route may
+                // have started relying on one of these kernel routes while the delete was out.
+                // Restored per call, so the next call does not hold the repair up (R18).
+                manager.restoreAfterAppDelete(Set(reply.removed))
                 failed.formUnion(stillOurs(reply.kept, gateway: gateway))
             }
         }
         let gone = doomed.filter { !failed.contains($0.destination) }
         let goneIDs = Set(gone.map(\.id))
         manager.activeRoutes.removeAll { goneIDs.contains($0.id) }
-        // A teardown takes no route lock (design L2), so a listed or wildcard route may have
-        // started relying on one of these kernel routes while the delete was out. Its entry is in
-        // activeRoutes now and its kernel route is gone: the restore puts it back at once, and
-        // the 30-second one does if an apply holds the lock now.
-        manager.restoreAfterAppDelete(Set(deleting.map(\.destination)).subtracting(failed))
         for route in gone {
             guard let rule = AppRouteSource.ruleID(of: route.source) else { continue }
             ledger.remove(route.destination, suffix: rule)
