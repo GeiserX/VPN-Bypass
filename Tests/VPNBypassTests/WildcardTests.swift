@@ -1348,11 +1348,11 @@ final class LearnedWildcardRouteTests: XCTestCase {
         XCTAssertEqual(calls, WildcardEngine.strayAttempts)
         XCTAssertEqual(engine.pendingStrayCount, 0)
         XCTAssertEqual(engine.exhaustedStrayCount, 1, "a route given up was not reported as left")
-        // The same address handed over again and removed is no longer reported.
-        rm.removeRoutesBatchOverrideForTests = { dests in (dests.count, 0, [], nil) }
-        engine.record([LearnedWildcardRoute(ip: "34.7.7.9", suffix: "example.com", gateway: "192.168.10.1")])
-        await engine.strayRemovalForTests?.value
+        // An owner that takes the address over makes it its own: not reported, even after it goes.
+        rm.activeRoutes = [.init(destination: "34.7.7.9", gateway: "192.168.10.1", source: "listed.example.org", timestamp: Date())]
         XCTAssertEqual(engine.exhaustedStrayCount, 0)
+        rm.activeRoutes = []
+        XCTAssertEqual(engine.exhaustedStrayCount, 0, "a route an owner took over came back as left")
     }
 
     /// Remove All fences the wildcard engine before its first await, so before it lists the

@@ -148,9 +148,15 @@ final class WildcardEngine {
 
     /// Addresses the helper learned that are still waiting for their delete or whose delete is
     /// out now, for the report of a Remove All.
-    var pendingStrayCount: Int { pendingStrays.count + strayInFlight.count }
-    /// Addresses whose stray delete was given up, an owner aside: left for the next launch.
-    var exhaustedStrayCount: Int { Set(strayExhausted.keys).subtracting(strayOwners()).count }
+    var pendingStrayCount: Int { Set(pendingStrays.keys).union(strayInFlight).count }
+    /// Addresses whose stray delete was given up: left for the next launch. One that an owner
+    /// has taken over since is that owner's now, and is forgotten here.
+    var exhaustedStrayCount: Int {
+        guard !strayExhausted.isEmpty else { return 0 }
+        let owners = strayOwners()
+        for ip in strayExhausted.keys where owners.contains(ip) { strayExhausted[ip] = nil }
+        return strayExhausted.count
+    }
 
     /// Remove All Routes ran (the button, a mode switch, VPN Only losing its VPN, quit). Its
     /// learned routes went with the rest; stop the forwarder and forget the ledger, as the
@@ -450,6 +456,8 @@ final class WildcardEngine {
         }
         let now = Date()
         for route in routes {
+            // A route given up as a stray is this wildcard's now.
+            strayExhausted[route.ip] = nil
             ledger.record(route.ip, suffix: route.suffix, at: now)
             let source = WildcardDomain.entry(for: route.suffix)
             if let i = manager.activeRoutes.firstIndex(where: { $0.destination == route.ip && $0.source == source }) {
