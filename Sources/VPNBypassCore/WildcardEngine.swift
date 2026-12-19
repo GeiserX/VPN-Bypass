@@ -58,9 +58,9 @@ final class WildcardEngine {
     /// installed, as far as the app knows, until the next launch's sweep.
     private var strayExhausted: [String: String] = [:]
     private var strayRemoval: Task<Void, Never>?
-    /// The wildcards each stray was learned for (two can share an address and gateway), while
-    /// it is queued, in flight or given up.
-    private var straySuffixes: [String: Set<String>] = [:]
+    /// The wildcards each stray was learned for (two can share an address and gateway), with
+    /// the gateway they were learned through, while it is queued, in flight or given up.
+    private var straySuffixes: [String: (gateway: String, suffixes: Set<String>)] = [:]
     /// The wildcards the engine serves now, with their gateways: the helper's acknowledged list
     /// from the last pass while the engine was running, empty while it is suspended. A stray
     /// that this list would learn the same way (same wildcard, same gateway) is a successor's
@@ -630,7 +630,8 @@ final class WildcardEngine {
             }
             // Every wildcard the address was learned for that the plan still learns it for: one
             // is enough to keep it, and each one records it.
-            let learners = (straySuffixes[ip] ?? []).filter { successorLearns(ip: ip, suffix: $0, gateway: gateway) }
+            let learned = straySuffixes[ip].flatMap { $0.gateway == gateway ? $0.suffixes : nil } ?? []
+            let learners = learned.filter { successorLearns(ip: ip, suffix: $0, gateway: gateway) }
             if !learners.isEmpty {
                 // Remove All ends by itself: this wait is not counted toward giving up.
                 if clearing > 0 {
@@ -785,10 +786,14 @@ final class WildcardEngine {
     private func removeStrays(_ routes: [LearnedWildcardRoute]) {
         guard !routes.isEmpty else { return }
         for route in routes {
-            // A handover through another gateway replaces the earlier one, its wildcards too.
-            if let earlier = pendingStrays[route.ip], earlier != route.gateway { straySuffixes[route.ip] = nil }
+            // A handover through another gateway replaces the earlier one (queued, in flight or
+            // given up), its wildcards too.
             pendingStrays[route.ip] = route.gateway
-            straySuffixes[route.ip, default: []].insert(route.suffix)
+            if let earlier = straySuffixes[route.ip], earlier.gateway == route.gateway {
+                straySuffixes[route.ip] = (route.gateway, earlier.suffixes.union([route.suffix]))
+            } else {
+                straySuffixes[route.ip] = (route.gateway, [route.suffix])
+            }
         }
         guard strayRemoval == nil else { return }
         strayRemoval = Task { [weak self] in
