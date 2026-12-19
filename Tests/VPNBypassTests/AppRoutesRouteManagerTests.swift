@@ -3,7 +3,6 @@
 // learned wildcard routes alone, and its per-app writes stay on the guarded helper calls
 // (issue #297, design C.6 and L1).
 
-import Darwin
 import XCTest
 @testable import VPNBypassCore
 
@@ -19,8 +18,6 @@ final class AppRoutesRouteManagerTests: XCTestCase {
     /// config.json as it was (a removed service and the Routes switch save it).
     private var savedFile: Data?
 
-    private var sweepConfirmed = false
-
     override func setUp() async throws {
         savedFile = try? Data(contentsOf: rm.configURL)
         saved = (rm.config, rm.activeRoutes, rm.pendingKernelAdds, rm.pendingAppKernelAdds, rm.appRoutes.helper, rm.localGateway)
@@ -31,8 +28,6 @@ final class AppRoutesRouteManagerTests: XCTestCase {
         rm.pendingKernelAdds = []
         rm.pendingAppKernelAdds = [:]
         rm.setPauseStateForTests(nil)
-        sweepConfirmed = rm.startupSweepConfirmed
-        rm.setStartupSweepConfirmedForTests(true)
     }
 
     override func tearDown() async throws {
@@ -46,8 +41,6 @@ final class AppRoutesRouteManagerTests: XCTestCase {
         rm.addBlockRoutesBatchOverrideForTests = nil
         rm.updateHostsFileOverrideForTests = nil
         rm.setPauseStateForTests(nil)
-        rm.setStartupSweepConfirmedForTests(sweepConfirmed)
-        rm.startupSweepTableForTests = nil
         if let savedFile {
             try savedFile.write(to: rm.configURL, options: .atomic)
         } else {
@@ -504,50 +497,5 @@ final class AppRoutesRouteManagerTests: XCTestCase {
         XCTAssertEqual(response?.ok, false, "a script must see the cleanup is not confirmed")
         XCTAssertEqual(response?.error?.code, "cleanup_pending")
         XCTAssertNotNil(response?.result?.engine)
-    }
-
-    /// After a crash before the ledger save, a route the last run installed has no record
-    /// anywhere; only the startup sweep finds it. Until that sweep is confirmed, `engine.off`
-    /// must not call the cleanup done.
-    func testEngineOffIsNotCleanUntilTheStartupSweepIsConfirmed() async {
-        rm.setStartupSweepConfirmedForTests(false)
-        rm.appRoutes.helper = FakeAppRoutesHelper()
-        rm.config.flowEngine = FlowEngineSetting().with(method: .routes).switched(true)
-        rm.activeRoutes = []
-        let outcome = await PerAppSwitch.shared.turnRoutesOffAndWait(timeout: 1)
-        XCTAssertFalse(outcome.settled)
-        XCTAssertTrue(outcome.sweepPending)
-        XCTAssertTrue(ControlSurface.routesOffMessage(outcome).contains("not confirmed"))
-
-        rm.config.flowEngine = FlowEngineSetting().with(method: .routes).switched(true)
-        let response = await ControlSurface.engine("engine.off")
-        XCTAssertEqual(response?.ok, false)
-        XCTAssertEqual(response?.error?.code, "cleanup_pending")
-    }
-
-    func testTheStartupSweepIsConfirmedOnlyWhenItsRemovalsSucceed() async {
-        let leftover = RouteKernel.KernelRoute(destination: WildcardIPv4.parse("9.9.9.11")!, prefix: nil,
-                                               gatewayAddress: WildcardIPv4.parse(gw), gatewayInterfaceIndex: nil,
-                                               flags: Int32(RTF_UP | RTF_STATIC | RTF_HOST | RTF_GATEWAY | RTF_PROTO1))
-        rm.startupSweepTableForTests = { [leftover] }
-
-        rm.setStartupSweepConfirmedForTests(false)
-        rm.resetStartupSweepForTests()
-        rm.removeRoutesBatchOverrideForTests = { dests in (0, dests.count, dests, "helper not ready") }
-        await rm.startupSweepIfNeeded(desired: [])
-        XCTAssertFalse(rm.startupSweepConfirmed)
-
-        rm.resetStartupSweepForTests()
-        var removed: [String] = []
-        rm.removeRoutesBatchOverrideForTests = { dests in removed += dests; return (dests.count, 0, [], nil) }
-        await rm.startupSweepIfNeeded(desired: [])
-        XCTAssertEqual(removed, ["9.9.9.11"])
-        XCTAssertTrue(rm.startupSweepConfirmed)
-
-        rm.setStartupSweepConfirmedForTests(false)
-        rm.resetStartupSweepForTests()
-        rm.startupSweepTableForTests = { [] }
-        await rm.startupSweepIfNeeded(desired: [])
-        XCTAssertTrue(rm.startupSweepConfirmed, "nothing left over is a confirmed sweep")
     }
 }

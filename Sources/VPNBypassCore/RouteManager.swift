@@ -6234,11 +6234,6 @@ final class RouteManager: ObservableObject {
     
     /// One sweep per launch: has the orphan sweep already run this session?
     private var didStartupSweep = false
-    /// The startup sweep read the table and removed every leftover it found (or found none).
-    /// Until then a route a crashed run installed but never recorded (no pending add, no ledger
-    /// row: the ledger save is delayed) may still be in the kernel, so `engine.off` does not call
-    /// the per-app cleanup confirmed. Stays false for this launch when the read or a removal failed.
-    private(set) var startupSweepConfirmed = false
 
     /// Which table entries are OUR orphans: tagged RTF_PROTO1 (only this app sets it) yet not
     /// wanted by the current session. Pure so it can be unit-tested against synthetic tables.
@@ -6368,16 +6363,9 @@ final class RouteManager: ObservableObject {
         // A per-app route in the ledger is the Routes engine's to remove, through the guarded
         // delete at its launch cleanup, whether Routes is still on or not.
         let orphans = Self.orphanedDestinations(table: table, desired: Set(desired).union(appRoutes.ledgerAllDestinations()))
-        guard !orphans.isEmpty else {
-            startupSweepConfirmed = true
-            return
-        }
+        guard !orphans.isEmpty else { return }
         log(.warning, "Startup sweep: removing \(orphans.count) route(s) left by a previous run")
-        let result = await removeRoutesBatchVia(orphans)
-        startupSweepConfirmed = result.failureCount == 0
-        if result.failureCount > 0 {
-            log(.warning, "Startup sweep: \(result.failureCount) leftover route(s) not removed; restart the Mac to clear them")
-        }
+        _ = await removeRoutesBatchVia(orphans)
     }
 
     /// The startup sweep at an apply's start (once per launch, on every apply path): keeps what
@@ -6899,8 +6887,6 @@ final class RouteManager: ObservableObject {
     var reconcileTableForTests: (() -> [RouteKernel.KernelRoute]?)?
     /// Lets a test run the once-per-launch startup sweep again.
     func resetStartupSweepForTests() { didStartupSweep = false }
-    /// Sets whether the startup sweep is confirmed, as a test needs it.
-    func setStartupSweepConfirmedForTests(_ confirmed: Bool) { startupSweepConfirmed = confirmed }
 
     private func applyRoutesForDomain(_ domain: String, gateway: String, source: String? = nil, persistCache: Bool = true) async -> [ActiveRoute]? {
         // Paused: an entry turned on is saved and routed by Resume, not a failure to retry.

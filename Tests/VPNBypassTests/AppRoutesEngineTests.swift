@@ -390,6 +390,31 @@ final class AppRoutesEngineTests: XCTestCase {
         connections = []
     }
 
+    /// A crash right after the add must leave the route recorded: the ledger row is on disk
+    /// before the helper is asked, and a row whose route did not stay goes again.
+    func testTheLedgerRowIsSavedBeforeTheAddAndForgottenWhenTheRouteDoesNotStay() async {
+        await activate()
+        var onDiskDuringAdd: [String: Date]?
+        helper.duringAdd = { [unowned self] in
+            onDiskDuringAdd = WildcardLedger.load(from: self.ledgerURL).seen[self.iinaID.uuidString]
+        }
+        connections = [conn("151.101.1.1")]
+        await engine.tickForTests()
+        XCTAssertNotNil(onDiskDuringAdd?["151.101.1.1"], "the row was not on disk when the helper added the route")
+        XCTAssertNotNil(engine.ledger.seen[iinaID.uuidString]?["151.101.1.1"])
+
+        // No answer: the stray removal takes the route out again, and its row goes with it.
+        helper.duringAdd = nil
+        helper.answerAdds = false
+        connections = [conn("151.101.1.2")]
+        await engine.tickForTests()
+        XCTAssertTrue(helper.adds.joined().contains("151.101.1.2"))
+        XCTAssertNil(helper.ours["151.101.1.2"])
+        XCTAssertFalse(appRoutes().contains { $0.destination == "151.101.1.2" })
+        XCTAssertNil(engine.ledger.seen[iinaID.uuidString]?["151.101.1.2"], "a route that did not stay kept its written-ahead row")
+        XCTAssertNotNil(engine.ledger.seen[iinaID.uuidString]?["151.101.1.1"])
+    }
+
     func testAnIdleRouteWithNoOpenConnectionGoesAfterTenMinutes() async {
         await learnOne()
         clock = clock.addingTimeInterval(AppRoutesEngine.idleTTL - 1)

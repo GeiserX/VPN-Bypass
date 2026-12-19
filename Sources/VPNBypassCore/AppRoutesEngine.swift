@@ -987,6 +987,21 @@ final class AppRoutesEngine: ObservableObject {
         let routeEpoch = manager.routeEpoch
         let addGuard = safetyGuard
         let ips = batch.map(\.ip)
+        // Written ahead and saved before the add: a crash right after it leaves each route with
+        // a row in app-routes.json, which the next launch's cleanup removes through the guarded
+        // delete and `engine.off` counts until then. With the usual delayed save a crash could
+        // leave a route nothing records (design R10). No add when the save fails.
+        let writtenAhead = batch.filter { ledger.seen[$0.rule]?[$0.ip] == nil }
+        for entry in writtenAhead { ledger.record(entry.ip, suffix: entry.rule, at: now()) }
+        if !writtenAhead.isEmpty {
+            ledgerDirty = true
+            saveLedger()
+            guard !ledgerDirty else {
+                for entry in writtenAhead { ledger.remove(entry.ip, suffix: entry.rule) }
+                return
+            }
+        }
+        defer { forgetWrittenAhead(writtenAhead) }
         guard let reply = await manager.addAppRoutesTracked(ips, gateway: gateway, guard: addGuard, via: helper) else {
             // No answer: the routes may or may not be in. Nothing may keep them.
             await removeStrays(ips, gateway: gateway)
@@ -1027,6 +1042,23 @@ final class AppRoutesEngine: ObservableObject {
             }
         }
         if !strays.isEmpty { await removeStrays(strays, gateway: gateway) }
+    }
+
+    /// The written-ahead rows of an add whose route did not stay: no entry holds it and no
+    /// removal is pending for it. A row whose route may still be in the kernel stays.
+    private func forgetWrittenAhead(_ entries: [(ip: String, rule: String)]) {
+        var forgot = false
+        for entry in entries {
+            let source = AppRouteSource.source(for: entry.rule)
+            let held = manager.activeRoutes.contains { $0.destination == entry.ip && $0.source == source }
+            guard !held, manager.pendingAppKernelAdds[entry.ip] == nil else { continue }
+            ledger.remove(entry.ip, suffix: entry.rule)
+            forgot = true
+        }
+        if forgot {
+            ledgerDirty = true
+            scheduleLedgerSave()
+        }
     }
 
     private var directRuleIDs: Set<String> {
