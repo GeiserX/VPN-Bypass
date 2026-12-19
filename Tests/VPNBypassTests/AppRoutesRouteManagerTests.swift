@@ -303,6 +303,10 @@ final class AppRoutesRouteManagerTests: XCTestCase {
         fake.ours = ["2.2.2.2": gw]
         fake.keepOnce = ["2.2.2.2"]
         rm.appRoutes.helper = fake
+        let savedTable = rm.appRoutes.kernelTable
+        defer { rm.appRoutes.kernelTable = savedTable }
+        // A kept address still ours in the table is a failed delete, and keeps its entry.
+        rm.appRoutes.kernelTable = { fake.table }
         rm.removeRoutesBatchOverrideForTests = { dests in (dests.count, 0, [], nil) }
         rm.activeRoutes = [route("2.2.2.2", appSource)]
         await rm.removeAllRoutes()
