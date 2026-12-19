@@ -6304,17 +6304,22 @@ final class RouteManager: ObservableObject {
     /// nothing and broadcasts nothing to routing-socket listeners, which is what makes it safe to
     /// run on a timer next to a VPN client that reads its own gateway route. Zero missing routes
     /// means zero writes.
-    func reconcileMissingRoutes() async {
-        guard !isShuttingDown, !isPaused, removingAll == 0, !activeRoutes.isEmpty,
-              HelperManager.shared.isHelperInstalled || addRoutesBatchOverrideForTests != nil else { return }
-        guard let table = (reconcileTableForTests ?? RouteKernel.currentTable)() else { return }
+    ///
+    /// False when it could not look or act now and nothing else settles it (no helper, the
+    /// table unreadable, the route gate busy): `checkJoinedOwners` keeps its watch then. True
+    /// otherwise, including when nothing is missing or the state makes a restore moot.
+    @discardableResult
+    func reconcileMissingRoutes() async -> Bool {
+        guard !isShuttingDown, !isPaused, removingAll == 0, !activeRoutes.isEmpty else { return true }
+        guard HelperManager.shared.isHelperInstalled || addRoutesBatchOverrideForTests != nil else { return false }
+        guard let table = (reconcileTableForTests ?? RouteKernel.currentTable)() else { return false }
 
         let gatewayFor = Self.restorableGateways(activeRoutes)
         let missing = Self.missingDestinations(table: table, desired: Set(gatewayFor.keys))
-        guard !missing.isEmpty else { return }
+        guard !missing.isEmpty else { return true }
 
         // Take the gate only once there is real work, so a no-op reconcile never blocks an apply.
-        guard acquireRouteOperation() else { return }
+        guard acquireRouteOperation() else { return false }
         defer { releaseRouteOperation() }
         // removeAllRoutes() does NOT take that gate — it bumps routeEpoch instead, so a teardown
         // can complete while the batch below is in flight. Captured before the await, checked
@@ -6327,7 +6332,7 @@ final class RouteManager: ObservableObject {
         // under GlobalProtect the desired set IS the catch-alls, and putting those back would
         // route every packet around the tunnel and tear GP down. The guard also sweeps any
         // catch-alls already stranded, so reaching it is useful rather than merely defensive.
-        if refuseVPNOnlyUnderGlobalProtect() { return }
+        if refuseVPNOnlyUnderGlobalProtect() { return true }
 
         log(.warning, "\(missing.count) route(s) vanished from the routing table — restoring")
         let batch = missing.compactMap { destination -> (destination: String, gateway: String, isNetwork: Bool)? in
@@ -6341,7 +6346,7 @@ final class RouteManager: ObservableObject {
             log(.warning, "Route restore aborted: routes were cleared during the operation")
             await unstrandRoutes(attempted: Set(batch.map(\.destination)),
                                  addFailed: Set(result.failedDestinations))
-            return
+            return true
         }
         // These destinations were already in activeRoutes — restoring them only had to put them
         // back in the kernel, so all that is left is to clear them from the pending set.
@@ -6353,6 +6358,7 @@ final class RouteManager: ObservableObject {
         } else {
             log(.success, "Restored \(result.successCount) vanished route(s)")
         }
+        return true
     }
 
     /// What `reconcileMissingRoutes` may put back, destination -> gateway. Deduplicated first:
@@ -6527,7 +6533,7 @@ final class RouteManager: ObservableObject {
         for ip in deleted.subtracting(owned) { recentAppDeletes[ip] = now }
         guard !owned.isEmpty else { return }
         log(.warning, "Per-app routing (Routes): a listed route started using an address while Routes removed it; restoring it")
-        appDeleteRestore = Task { await reconcileMissingRoutes() }
+        appDeleteRestore = Task { _ = await reconcileMissingRoutes() }
     }
 
     /// The restore `restoreAfterAppDelete` or `checkJoinedOwners` started last, for tests to wait on.
@@ -6559,11 +6565,25 @@ final class RouteManager: ObservableObject {
         let joined = Set(activeRoutes.lazy
             .filter { self.recentAppDeletes[$0.destination] != nil && !AppRouteSource.isAppRoute($0.source) }
             .map(\.destination))
-        guard !joined.isEmpty else { return }
-        for ip in joined { recentAppDeletes[ip] = nil }
+        guard !joined.isEmpty, !joinedOwnerRestoreRunning else { return }
+        // The watch stays until a restore has run: a busy route gate retries it on release.
+        if isApplyingRoutes { joinedOwnerRestorePending = true; return }
         log(.warning, "Per-app routing (Routes): a route started using an address Routes had just removed; restoring it")
-        appDeleteRestore = Task { await reconcileMissingRoutes() }
+        joinedOwnerRestoreRunning = true
+        appDeleteRestore = Task { [weak self] in
+            guard let self else { return }
+            let settled = await self.reconcileMissingRoutes()
+            self.joinedOwnerRestoreRunning = false
+            if settled {
+                for ip in joined { self.recentAppDeletes[ip] = nil }
+            } else if self.isApplyingRoutes {
+                self.joinedOwnerRestorePending = true
+            }
+        }
     }
+    private var joinedOwnerRestoreRunning = false
+    /// A joined owner's restore found the route gate busy: `releaseRouteOperation` checks again.
+    private var joinedOwnerRestorePending = false
 
     /// Acquire exclusive route operation lock. Returns false if another operation is running.
     /// @MainActor guarantees atomic check-and-set between await suspension points.
@@ -6576,6 +6596,10 @@ final class RouteManager: ObservableObject {
     /// Release exclusive route operation lock.
     func releaseRouteOperation() {
         isApplyingRoutes = false
+        if joinedOwnerRestorePending {
+            joinedOwnerRestorePending = false
+            checkJoinedOwners()
+        }
         if pendingModeApply { applyRoutingModeChange() }
     }
     

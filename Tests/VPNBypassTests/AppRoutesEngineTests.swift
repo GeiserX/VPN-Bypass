@@ -159,6 +159,7 @@ final class AppRoutesEngineTests: XCTestCase {
         rm.setPauseStateForTests(nil)
         rm.reconcileTableForTests = nil
         rm.recentAppDeletes = [:]
+        if rm.isApplyingRoutes { rm.releaseRouteOperationForTests() }
         rm.addRoutesBatchOverrideForTests = nil
         rm.removeRoutesBatchOverrideForTests = nil
         try? FileManager.default.removeItem(at: ledgerURL)
@@ -776,6 +777,39 @@ final class AppRoutesEngineTests: XCTestCase {
         }
         XCTAssertEqual(added, ["151.101.1.1 via \(gw)"], "the late owner's route was not put back")
         XCTAssertNil(rm.recentAppDeletes["151.101.1.1"], "the address stays watched after its restore")
+    }
+
+    /// The owner commits while another route operation holds the gate: the restore cannot run
+    /// then, so the watch stays and the release of the gate runs it.
+    func testALateOwnersRestoreWaitsForABusyRouteGate() async {
+        await learnOne()
+        var added: [String] = []
+        rm.reconcileTableForTests = { [unowned self] in self.helper.table }
+        rm.addRoutesBatchOverrideForTests = { batch in
+            added += batch.map { "\($0.destination) via \($0.gateway)" }
+            return (batch.count, 0, [], nil)
+        }
+        rm.isVPNConnected = false
+        await engine.syncForTests()
+        await rm.appDeleteRestore?.value
+        XCTAssertNil(helper.ours["151.101.1.1"])
+
+        XCTAssertTrue(rm.acquireRouteOperation(), "the gate was free")
+        rm.activeRoutes.append(RouteManager.ActiveRoute(destination: "151.101.1.1", gateway: gw,
+                                                        source: "*.cdn.example", timestamp: clock))
+        for _ in 0..<20 { await Task.yield() }
+        await rm.appDeleteRestore?.value
+        XCTAssertTrue(added.isEmpty, "a restore ran under another operation's gate")
+        XCTAssertNotNil(rm.recentAppDeletes["151.101.1.1"], "the watch went before any restore ran")
+
+        rm.releaseRouteOperationForTests()
+        for _ in 0..<50 where added.isEmpty {
+            await Task.yield()
+            await rm.appDeleteRestore?.value
+        }
+        XCTAssertEqual(added, ["151.101.1.1 via \(gw)"], "the gate's release did not run the restore")
+        XCTAssertNil(rm.recentAppDeletes["151.101.1.1"])
+        XCTAssertFalse(rm.isApplyingRoutes)
     }
 
     /// An owner that joins long after the delete is a new route like any other: no restore.
