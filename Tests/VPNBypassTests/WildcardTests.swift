@@ -1429,6 +1429,9 @@ final class LearnedWildcardRouteTests: XCTestCase {
         XCTAssertTrue(byDestination.isEmpty, "a stray was deleted by destination with no table read")
         XCTAssertEqual(engine.exhaustedStrayCount, 1, "the interface stray was not reported as left")
         XCTAssertEqual(engine.pendingStrayCount, 0)
+        // Leaves the shared engine clean: a committed owner takes the given-up address over.
+        rm.activeRoutes.append(.init(destination: "34.9.3.2", gateway: "iface:utun4", source: "listed.example.org", timestamp: Date()))
+        XCTAssertEqual(engine.exhaustedStrayCount, 0)
     }
 
     /// With the guarded per-app delete available, strays go through it, by gateway: one a
