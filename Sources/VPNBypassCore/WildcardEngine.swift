@@ -630,6 +630,17 @@ final class WildcardEngine {
         // only by the worker: wait for it. While shutting down it neither waits for the gate
         // nor sleeps between tries, and sends everything left in one call.
         if let worker = strayRemoval { await worker.value }
+        // Strays given up earlier (failed deletes, an unreadable table) get a last try: no
+        // successor exists at quit, and otherwise they stay until the next launch.
+        if !strayExhausted.isEmpty {
+            let committed = Set(manager.activeRoutes.map(\.destination))
+                .union(manager.ruleBlocks.map(\.destination))
+                .union(manager.blockedDestinations)
+            for (ip, gateway) in strayExhausted where !committed.contains(ip) && pendingStrays[ip] == nil {
+                pendingStrays[ip] = gateway
+            }
+            strayExhausted = [:]
+        }
         // A failed one is tried again at once while attempts are left: the app is going away.
         while !pendingStrays.isEmpty {
             // Never nil here: at quit an unreadable table deletes by destination.

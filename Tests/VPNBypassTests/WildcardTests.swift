@@ -1338,6 +1338,38 @@ final class LearnedWildcardRouteTests: XCTestCase {
         XCTAssertEqual(engine.exhaustedStrayCount, 0)
     }
 
+    /// A stray given up earlier gets a last try at quit, when no successor exists; one a
+    /// committed owner holds is left to it.
+    func testQuitTriesTheStraysGivenUpEarlier() async {
+        let rm = RouteManager.shared
+        let engine = rm.wildcards
+        await engine.routesCleared()
+        let saved = engine.kernelTable
+        let savedLimit = WildcardEngine.strayUnreadableLimit
+        defer {
+            engine.kernelTable = saved
+            WildcardEngine.strayUnreadableLimit = savedLimit
+            rm.resetShutdownStateForTests()
+            rm.recentAppDeletes = [:]
+        }
+        engine.kernelTable = { nil }
+        WildcardEngine.strayUnreadableLimit = 1
+        var calls: [[String]] = []
+        rm.removeRoutesBatchOverrideForTests = { dests in
+            calls.append(dests.sorted())
+            return (dests.count, 0, [], nil)
+        }
+        engine.record(["34.9.7.1", "34.9.7.2"].map { LearnedWildcardRoute(ip: $0, suffix: "example.com", gateway: "192.168.10.1") })
+        await engine.strayRemovalForTests?.value
+        XCTAssertTrue(calls.isEmpty)
+        XCTAssertEqual(engine.exhaustedStrayCount, 2)
+        rm.activeRoutes = [.init(destination: "34.9.7.2", gateway: "192.168.10.1", source: "listed.example.org", timestamp: Date())]
+        rm.beginShutdown()
+        await engine.removeStraysForQuit()
+        XCTAssertEqual(calls, [["34.9.7.1"]], "a stray given up earlier was not tried at quit, or an owned one was")
+        XCTAssertEqual(engine.exhaustedStrayCount, 0)
+    }
+
     /// A block on a stray's address is a reject route: a delete by destination would open it.
     /// A failed delete is tried again, with the owners checked afresh, up to three times.
     func testStraysLeaveBlocksAloneAndRetryAFailedDelete() async {
