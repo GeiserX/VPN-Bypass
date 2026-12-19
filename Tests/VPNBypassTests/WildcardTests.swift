@@ -1206,7 +1206,8 @@ final class LearnedWildcardRouteTests: XCTestCase {
         engine.record(["34.4.4.1", "34.4.4.2"].map {
             LearnedWildcardRoute(ip: $0, suffix: "example.com", gateway: "192.168.10.1")
         })
-        for _ in 0..<20 { await Task.yield() }
+        // Longer than two of the worker's 250 ms retries, so one that fell through would show.
+        try? await Task.sleep(nanoseconds: 600_000_000)
         XCTAssertTrue(removed.isEmpty, "a stray was removed under another operation's gate")
         // The operation holding the gate put a per-app add out for one of them.
         rm.pendingAppKernelAdds = ["34.4.4.2": "192.168.10.1"]
@@ -1236,7 +1237,8 @@ final class LearnedWildcardRouteTests: XCTestCase {
         let ips = (1...40).map { "34.5.5.\($0)" }
         engine.record(ips.map { LearnedWildcardRoute(ip: $0, suffix: "example.com", gateway: "192.168.10.1") })
         rm.activeRoutes = [.init(destination: "34.5.5.40", gateway: "192.168.10.1", source: "kept.example.org", timestamp: Date())]
-        for _ in 0..<20 { await Task.yield() }
+        // Longer than two of the worker's 250 ms retries, so one that fell through would show.
+        try? await Task.sleep(nanoseconds: 600_000_000)
         XCTAssertTrue(calls.isEmpty, "a stray was removed under another operation's gate")
         rm.beginShutdown()
         await engine.removeStraysForQuit()
