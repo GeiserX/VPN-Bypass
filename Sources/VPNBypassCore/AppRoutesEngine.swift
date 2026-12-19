@@ -668,6 +668,9 @@ final class AppRoutesEngine: ObservableObject {
         for (rule, ips) in ledger.seen {
             let source = AppRouteSource.source(for: rule)
             for (ip, seen) in ips {
+                // An add still waiting for the helper wrote this row ahead (`install`): it is that
+                // add's to keep or forget, and the kernel may not show its route yet.
+                if manager.pendingAppKernelAdds[ip] != nil { continue }
                 guard let kernel = ours[ip], let kernelGateway = Self.gatewayString(kernel) else {
                     // Not ours in the kernel: nothing to remove.
                     ledger.remove(ip, suffix: rule)
@@ -701,8 +704,10 @@ final class AppRoutesEngine: ObservableObject {
                 // After the apply commit a listed route (or a route adopted for another rule) at
                 // the same address is in activeRoutes: the kernel route is its now, and stays.
                 let held = Set(manager.activeRoutes.map(\.destination)).union(manager.pendingKernelAdds)
+                // An add that started during this cleanup owns its address and its row now.
+                let inFlight = Set(chunk.filter { manager.pendingAppKernelAdds[$0] != nil })
                 var confirmed = Set(chunk.filter { held.contains($0) })
-                let free = chunk.filter { !held.contains($0) }
+                let free = chunk.filter { !held.contains($0) && !inFlight.contains($0) }
                 if !free.isEmpty {
                     if let reply = await helper.removeAppRoutes(free, gateway: gw) {
                         let stuck = stillOurs(reply.kept, gateway: gw)
@@ -737,7 +742,8 @@ final class AppRoutesEngine: ObservableObject {
         }
         var changed = false
         for (rule, ips) in ledger.seen {
-            for ip in ips.keys where !(held[rule]?.contains(ip) ?? false) {
+            // A row an add still in flight wrote ahead stays: the route may land.
+            for ip in ips.keys where !(held[rule]?.contains(ip) ?? false) && manager.pendingAppKernelAdds[ip] == nil {
                 ledger.remove(ip, suffix: rule)
                 changed = true
             }

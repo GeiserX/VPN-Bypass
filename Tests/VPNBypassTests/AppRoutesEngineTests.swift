@@ -415,6 +415,29 @@ final class AppRoutesEngineTests: XCTestCase {
         XCTAssertNotNil(engine.ledger.seen[iinaID.uuidString]?["151.101.1.1"])
     }
 
+    /// The launch cleanup can run while an add waits for the helper, before the kernel shows its
+    /// route: it must leave that add's written-ahead row, or a crash then leaves the route with
+    /// no record.
+    func testTheLaunchCleanupLeavesTheRowOfAnAddStillInFlight() async {
+        await activate()
+        var rowDuringAdd: Date?
+        var handledDuringAdd = false
+        helper.duringAdd = { [unowned self] in
+            let installed = self.helper.ours.removeValue(forKey: "151.101.1.1")
+            self.engine.recordLastRunForTests("151.101.9.9", rule: self.iinaID.uuidString, at: self.clock)
+            await self.engine.syncForTests()
+            handledDuringAdd = self.engine.launchLedgerHandled
+            rowDuringAdd = WildcardLedger.load(from: self.ledgerURL).seen[self.iinaID.uuidString]?["151.101.1.1"]
+            self.helper.ours["151.101.1.1"] = installed
+        }
+        connections = [conn("151.101.1.1")]
+        await engine.tickForTests()
+        XCTAssertTrue(handledDuringAdd, "the launch cleanup ran during the add")
+        XCTAssertNotNil(rowDuringAdd, "the launch cleanup dropped the row of an add still in flight")
+        XCTAssertEqual(appRoutes().map(\.destination), ["151.101.1.1"])
+        XCTAssertNil(engine.ledger.seen[iinaID.uuidString]?["151.101.9.9"])
+    }
+
     func testAnIdleRouteWithNoOpenConnectionGoesAfterTenMinutes() async {
         await learnOne()
         clock = clock.addingTimeInterval(AppRoutesEngine.idleTTL - 1)
