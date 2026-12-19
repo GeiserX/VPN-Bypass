@@ -416,7 +416,7 @@ final class RouteManager: ObservableObject {
     }
     private var reconnectDeferrals = 0
     /// Apply-kill backoff (the resonance breaker). `lastKernelBurstAt` is stamped by the two
-    /// batch funnels every kernel write goes through; a VPN drop detected within
+    /// batch funnels and the guarded per-app calls every kernel write goes through; a VPN drop detected within
     /// `ReconnectSettle.killWindow` of it counts a strike, and each strike doubles the next
     /// settle delay. Deferrals count drops DURING the wait (apply is the victim); strikes
     /// count drops AFTER the apply (apply is the suspected cause) — opposite responses.
@@ -6493,6 +6493,14 @@ final class RouteManager: ObservableObject {
         return reply
     }
 
+    /// The guarded per-app delete (`removeAppRoutes`), stamped as a kernel write: every RTM write
+    /// is broadcast to the routing sockets, so it counts toward apply-kill attribution as the batch
+    /// funnels do. Every guarded delete goes through here.
+    func removeAppRoutesTracked(_ ips: [String], gateway: String, via helper: AppRoutesHelper) async -> AppRoutesRemoveReply? {
+        if !ips.isEmpty { lastKernelBurstAt = Date() }
+        return await helper.removeAppRoutes(ips, gateway: gateway)
+    }
+
     /// Removes the per-app adds that never reached `activeRoutes` through the guarded delete, one
     /// call per gateway. An address another entry holds stays. An address the helper did not
     /// answer for, or kept while the kernel still shows our host route there (a failed delete),
@@ -6513,7 +6521,7 @@ final class RouteManager: ObservableObject {
             let ips = entries.map(\.key).sorted()
             for start in stride(from: 0, to: ips.count, by: AppRoutesEngine.maxPerCall) {
                 let chunk = Array(ips[start..<min(start + AppRoutesEngine.maxPerCall, ips.count)])
-                guard let reply = await helper.removeAppRoutes(chunk, gateway: gateway) else { continue }
+                guard let reply = await removeAppRoutesTracked(chunk, gateway: gateway, via: helper) else { continue }
                 restoreAfterAppDelete(Set(reply.removed))
                 let stuck = engine.stillOurs(reply.kept, gateway: gateway)
                 for ip in reply.removed + reply.kept where !stuck.contains(ip) && pendingAppKernelAdds[ip] == gateway {

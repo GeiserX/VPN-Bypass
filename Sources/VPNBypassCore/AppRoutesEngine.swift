@@ -567,7 +567,7 @@ final class AppRoutesEngine: ObservableObject {
             let ips = Array(Set(routes.map(\.destination))).sorted()
             for start in stride(from: 0, to: ips.count, by: Self.maxPerCall) {
                 let chunk = Array(ips[start..<min(start + Self.maxPerCall, ips.count)])
-                guard let reply = await helper.removeAppRoutes(chunk, gateway: gateway) else {
+                guard let reply = await manager.removeAppRoutesTracked(chunk, gateway: gateway, via: helper) else {
                     failed.formUnion(chunk)
                     continue
                 }
@@ -631,7 +631,7 @@ final class AppRoutesEngine: ObservableObject {
         var pending = 0
         for start in stride(from: 0, to: strays.count, by: Self.maxPerCall) {
             let chunk = Array(strays[start..<min(start + Self.maxPerCall, strays.count)])
-            guard let reply = await helper.removeAppRoutes(chunk, gateway: gateway) else {
+            guard let reply = await manager.removeAppRoutesTracked(chunk, gateway: gateway, via: helper) else {
                 for ip in chunk { manager.pendingAppKernelAdds[ip] = gateway }
                 pending += chunk.count
                 continue
@@ -739,7 +739,7 @@ final class AppRoutesEngine: ObservableObject {
                 var confirmed = Set(chunk.filter { held.contains($0) })
                 let free = chunk.filter { !held.contains($0) && !inFlight.contains($0) && !waiting.contains($0) }
                 if !free.isEmpty {
-                    if let reply = await helper.removeAppRoutes(free, gateway: gw) {
+                    if let reply = await manager.removeAppRoutesTracked(free, gateway: gw, via: helper) {
                         let stuck = stillOurs(reply.kept, gateway: gw)
                         removed += reply.removed.count
                         manager.restoreAfterAppDelete(Set(reply.removed))
