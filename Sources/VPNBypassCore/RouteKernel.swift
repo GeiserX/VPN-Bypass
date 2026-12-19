@@ -338,6 +338,30 @@ public enum RouteKernel {
         return routeMatches(current, spec: spec) ? .alreadyCorrect : .change
     }
 
+    /// The deliberately conservative decision used by the Routes method. Per-app installs
+    /// never rewrite an existing route because a VPN client may be pinning its own server.
+    public enum AppRouteStep: Equatable, Sendable {
+        case add
+        case alreadyInPlace
+        case refuse
+    }
+
+    public static func appRouteInstallStep(current: KernelRoute?, gateway: String) -> AppRouteStep {
+        guard let current else { return .add }
+        if appRouteMayGo(current: current, gateway: gateway) { return .alreadyInPlace }
+        return .refuse
+    }
+
+    /// True only for one of our unscoped, non-blocking host routes through this gateway.
+    public static func appRouteMayGo(current: KernelRoute?, gateway: String) -> Bool {
+        guard let current,
+              current.isOurs,
+              current.isHost,
+              !current.isOurBlock,
+              let address = current.gatewayAddress else { return false }
+        return dotted(address) == gateway
+    }
+
     /// Whether the kernel entry already IS the route we want: same kind, same egress, and not
     /// a block.
     public static func routeMatches(_ kernel: KernelRoute, spec: Spec) -> Bool {

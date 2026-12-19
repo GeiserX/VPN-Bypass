@@ -69,6 +69,8 @@ final class WildcardForwarder {
     /// older one installs nothing: the app has already stopped listening for its routes.
     private var generation: UInt64 = 0
     private var lastLimitLog: UInt64 = 0
+    private var localInFlight: [String: Int] = [:]
+    private var localInFlightTotal = 0
     private var leaseTimer: DispatchSourceTimer?
     private var udpListener: UDPListener?
     private var tcpFD: Int32 = -1
@@ -131,6 +133,14 @@ final class WildcardForwarder {
     func shutdown() {
         let changed = queue.sync { stopLocked(reason: "stopped: the helper is quitting") }
         if changed { HelperTool.flushResolverCaches() }
+    }
+
+    /// Whether a wildcard learned this route since the last drain: the app does not know yet
+    /// that a wildcard relies on it, so a per-app release must leave it (`removeAppRoutes`).
+    /// Only while the forwarder runs: a stopped one serves no wildcard, and its records wait for
+    /// a drain that may never come, so they must not keep a per-app route for ever.
+    func learnedSinceDrain(ip: String, gateway: String) -> Bool {
+        queue.sync { udpListener != nil && learned.contains { $0.ip == ip && $0.gateway == gateway } }
     }
 
     /// The routes learned since the last drain, and whether the forwarder runs. Renews the lease.
@@ -346,14 +356,19 @@ final class WildcardForwarder {
         }
         return WildcardLookup.reply(
             to: bytes, overTCP: overTCP, specs: index.specs, guard: safetyGuard, ttlCap: Self.ttlCap, index: index,
-            forward: { query, spec in Self.forward(bytes, query: query, spec: spec, overTCP: overTCP) },
+            forward: { query, spec in self.forward(bytes, query: query, spec: spec, overTCP: overTCP) },
             delegate: { query, owner in Self.forward(bytes, query: query, to: owner, overTCP: overTCP) },
             routed: { candidates, spec in
                 // Already ours, to this gateway: answered now, and reported so the app's
                 // "last seen" moves, without waiting on the route queue.
                 let inPlace = HelperTool.learnedRoutesInPlace(candidates, gateway: spec.gateway)
-                if !inPlace.isEmpty, self.queue.sync(execute: { self.generation == generation }) {
-                    self.record(candidates.filter(inPlace.contains), suffix: spec.suffix, gateway: spec.gateway)
+                if !inPlace.isEmpty {
+                    // Recorded now, not queued: from here a per-app release keeps the route
+                    // (`learnedSinceDrain`) until the app's drain names the wildcard its owner.
+                    self.queue.sync {
+                        guard self.generation == generation else { return }
+                        self.recordLocked(candidates.filter(inPlace.contains), suffix: spec.suffix, gateway: spec.gateway)
+                    }
                 }
                 return inPlace
             },
@@ -371,6 +386,31 @@ final class WildcardForwarder {
             },
             install: { ips, spec in self.installRoutes(ips, spec: spec, generation: generation) }
         )
+    }
+
+    /// A local resolver may forward a question back to the system stub. Keep that recursion
+    /// bounded and return SERVFAIL for the excess query so the client retries later.
+    private func forward(_ bytes: [UInt8], query: DNSWire.Message, spec: WildcardSpec, overTCP: Bool) -> [UInt8]? {
+        guard spec.localUpstream else { return Self.forward(bytes, query: query, spec: spec, overTCP: overTCP) }
+        let name = query.questions.first?.name ?? ""
+        let type = query.questions.first?.type ?? 0
+        let key = "\(name.lowercased()):\(type)"
+        let admitted = queue.sync { () -> Bool in
+            guard LocalUpstreamGate.admit(name: name, type: type, inFlight: localInFlight,
+                                          totalInFlight: localInFlightTotal) else { return false }
+            localInFlight[key, default: 0] += 1
+            localInFlightTotal += 1
+            return true
+        }
+        guard admitted else { return nil }
+        defer {
+            queue.sync {
+                localInFlight[key, default: 1] -= 1
+                if localInFlight[key] == 0 { localInFlight.removeValue(forKey: key) }
+                localInFlightTotal = max(0, localInFlightTotal - 1)
+            }
+        }
+        return Self.forward(bytes, query: query, spec: spec, overTCP: overTCP)
     }
 
     /// One install handed to `routeQueue`. The lookup gives up on it after `routeWait`; if it
@@ -424,11 +464,7 @@ final class WildcardForwarder {
         return WildcardLookup.Install(installed: pending.installed)
     }
 
-    private func record(_ ips: [String], suffix: String, gateway: String) {
-        queue.async { self.recordLocked(ips, suffix: suffix, gateway: gateway) }
-    }
-
-    /// `record` for a caller already on `queue`.
+    /// Records learned routes for the app's next drain. Call it on `queue`.
     private func recordLocked(_ ips: [String], suffix: String, gateway: String) {
         for ip in ips {
             let route = LearnedWildcardRoute(ip: ip, suffix: suffix, gateway: gateway)
@@ -442,8 +478,9 @@ final class WildcardForwarder {
     /// over TCP or the UDP answer came back truncated.
     static func forward(_ bytes: [UInt8], query: DNSWire.Message, spec: WildcardSpec, overTCP: Bool) -> [UInt8]? {
         let index = if_nametoindex(spec.interface)
-        guard index != 0 else { return nil }
-        return exchange(bytes, query: query, servers: spec.upstream, port: 53, ifIndex: index, overTCP: overTCP)
+        guard spec.localUpstream || index != 0 else { return nil }
+        return exchange(bytes, query: query, servers: spec.upstream, port: 53,
+                        ifIndex: spec.localUpstream ? nil : index, overTCP: overTCP)
     }
 
     /// The answer of the resolver that serves the name: its servers, on its port, out of the

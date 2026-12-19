@@ -14,7 +14,7 @@ import Foundation
 public enum RuleServedBy: String, Codable, Equatable, Sendable {
     /// The routing table, /etc/hosts and the wildcard forwarder: every destination rule.
     case kernel
-    /// Per-app routing (the Network Extension engine): process rules, while it is active.
+    /// Per-app routing, by the chosen method: process rules, while it is active.
     case perAppEngine
     /// Nothing serves the rule; `SanitizedRule.inactiveReason` says why.
     case none

@@ -23,12 +23,15 @@ enum AppsPage {
     }
 
     /// The rows the search leaves. `counters` reads a rule id's counts from the extension's
-    /// last reply; an entry's rule id is its own id.
-    /// `turnedDown` (`BypassApps.isTurnedDown`) marks an entry the extension declines: its row
+    /// last reply; an entry's rule id is its own id. Under the Routes method, `routesCounts`
+    /// supplies each app's live running / routed-server counts.
+    /// `turnedDown` (`BypassApps.isTurnedDown`) marks an entry per-app routing declines: its row
     /// says so, whatever the engine does.
     static func rows(_ apps: [BypassApp], engine: FlowEngineState, listIsLive: Bool, search: String,
                      counters: (String) -> FlowEngineRuleCounters? = { _ in nil },
                      turnedDown: (BypassApp) -> Bool = { _ in false },
+                     method: PerAppMethod = .systemExtension,
+                     routesCounts: (String) -> AppRoutesRuleCount? = { _ in nil },
                      bundle: Bundle = .main) -> [Row] {
         apps.filter { SettingsSidebar.matches($0.displayName, search: search) || SettingsSidebar.matches($0.pattern, search: search) }
             .map { app in
@@ -38,18 +41,52 @@ enum AppsPage {
                 if serving.reason == .vpnClientApp {
                     parts.append(ProcessRule.rowNote(.vpnClientApp, in: bundle))
                 } else if served {
-                    let c = counters(app.id.uuidString)
-                    parts.append(ProcessRule.rowNote(nil, claimed: c?.claimed ?? 0, bound: c?.bound ?? 0, in: bundle))
+                    if method == .routes {
+                        if let detail = AppRoutesWords.appRowDetail(count: routesCounts(app.id.uuidString), in: bundle) {
+                            parts.append(detail)
+                        }
+                    } else {
+                        let c = counters(app.id.uuidString)
+                        parts.append(ProcessRule.rowNote(nil, claimed: c?.claimed ?? 0, bound: c?.bound ?? 0, in: bundle))
+                    }
                 }
                 let detail = parts.isEmpty ? nil : parts.joined(separator: " · ")
                 return Row(app: app, detail: detail, isServed: served)
             }
     }
 
-    /// The line above the list while per-app routing does not serve it, or nil while it does. In
-    /// another mode the page is read-only and its own line says so, so this says nothing more.
-    static func notice(engine: FlowEngineState, listIsLive: Bool, bundle: Bundle = .main) -> String? {
+    /// The Routes method's counts by rule id. The first entry wins: two process rules a hand-edited
+    /// or imported config gave one id carry the same counts, and a duplicate must not trap.
+    static func routesLookup(_ status: AppRoutesStatus) -> [String: AppRoutesRuleCount] {
+        Dictionary((status.rules ?? []).map { ($0.ruleId, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// The line above the list while per-app routing does not serve it, or the shared-destination
+    /// caveat under the Routes method. In another mode the page is read-only and its own line says
+    /// so, so this says nothing more.
+    static func notice(engine: FlowEngineState, listIsLive: Bool,
+                       method: PerAppMethod = .systemExtension,
+                       routesState: AppRoutesState? = nil,
+                       routesStatus: AppRoutesStatus? = nil,
+                       hasActiveProfile: Bool = false,
+                       bundle: Bundle = .main) -> String? {
         guard listIsLive else { return nil }
+        if method == .routes, let rState = routesState {
+            switch rState {
+            case .active:
+                return AppRoutesWords.appsSharedDestinationNotice(in: bundle)
+            case .waitingForVPN:
+                return rState.line(status: routesStatus, hasActiveProfile: hasActiveProfile, in: bundle)
+                    + " " + AppRoutesWords.appsSharedDestinationNotice(in: bundle)
+            case .off:
+                return String(localized: "Per-app routing is off, so the apps on this list still use the VPN. Turn it on in General to let them skip it.", bundle: bundle)
+            case .noApps:
+                return rState.line(status: routesStatus, hasActiveProfile: hasActiveProfile, in: bundle)
+            case .waitingForHelper, .noNetwork, .waitingForRoutes, .paused:
+                return String(localized: "Until per-app routing is active, the apps on this list use the VPN.", bundle: bundle)
+                    + " " + rState.line(status: routesStatus, hasActiveProfile: hasActiveProfile, in: bundle)
+            }
+        }
         switch engine {
         case .active:
             return nil
@@ -72,6 +109,8 @@ struct AppsTab: View {
     @EnvironmentObject var routeManager: RouteManager
     @EnvironmentObject var settingsUndo: SettingsUndo
     @ObservedObject private var engine = FlowEngineManager.shared
+    @ObservedObject private var perApp = PerAppSwitch.shared
+    @ObservedObject private var appRoutes = RouteManager.shared.appRoutes
     @Environment(\.settingsSearch) private var searchText
     @State private var showingChooser = AppsTab.chooserForScreenshots
     /// Why the last pick was refused.
@@ -86,13 +125,22 @@ struct AppsTab: View {
 
     var body: some View {
         let apps = routeManager.config.bypassApps
-        let declined = engine.confirmed?.declinedTeams ?? []
-        let rows = AppsPage.rows(apps, engine: engine.state, listIsLive: listIsLive, search: searchText,
+        let method = routeManager.config.flowEngine.method
+        let serving = perApp.servingState
+        let declined = perApp.declinedTeams
+        let rStatus = perApp.routesStatus() ?? appRoutes.status
+        let routesByRule = AppsPage.routesLookup(rStatus)
+        let rows = AppsPage.rows(apps, engine: serving, listIsLive: listIsLive, search: searchText,
                                  counters: { engine.counters(forRule: $0) },
-                                 turnedDown: { BypassApps.isTurnedDown($0, declinedTeams: declined) })
+                                 turnedDown: { BypassApps.isTurnedDown($0, declinedTeams: declined) },
+                                 method: method,
+                                 routesCounts: { routesByRule[$0] })
         VStack(alignment: .leading, spacing: Theme.Space.s) {
-            if let notice = AppsPage.notice(engine: engine.state, listIsLive: listIsLive) {
-                noticeLine(notice)
+            if let notice = AppsPage.notice(engine: serving, listIsLive: listIsLive,
+                                            method: method, routesState: appRoutes.state,
+                                            routesStatus: rStatus,
+                                            hasActiveProfile: routeManager.config.activeProfileId != nil) {
+                noticeLine(notice, serving: serving)
             }
             GroupSection(String(localized: "Apps list")) {
                 if apps.isEmpty {
@@ -135,7 +183,7 @@ struct AppsTab: View {
         }
     }
 
-    private func noticeLine(_ text: String) -> some View {
+    private func noticeLine(_ text: String, serving: FlowEngineState) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
             Image(systemName: "info.circle")
                 .foregroundColor(Theme.textSecondary)
@@ -145,7 +193,7 @@ struct AppsTab: View {
                     .font(Theme.Font.detail)
                     .foregroundColor(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if AppsPage.offersSettings(engine.state) {
+                if AppsPage.offersSettings(serving) {
                     Button(String(localized: "Per-App Routing Settings…")) {
                         SettingsPageRequest.shared.page = .general
                     }

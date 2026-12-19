@@ -690,6 +690,124 @@ class HelperTool: NSObject, HelperProtocol {
         }
     }
 
+    // MARK: - Per-app routes (Routes method)
+
+    /// The complete unscoped table, including other programs' reject routes. The ordinary
+    /// batch index intentionally omits those, while the per-app guard must refuse them.
+    private func appRouteSnapshot() -> [String: RouteKernel.KernelRoute]? {
+        guard let table = RouteKernel.currentTable() else { return nil }
+        var result: [String: RouteKernel.KernelRoute] = [:]
+        for route in table where route.flags & RTF_UP != 0
+            && route.flags & RTF_WASCLONED == 0
+            && route.flags & RTF_IFSCOPE == 0 {
+            result[route.destinationString] = route
+        }
+        return result
+    }
+
+    private func appRouteRefusal(_ refusal: WildcardSafetyGuard.Refusal) -> String {
+        switch refusal {
+        case .notPublic: return "notPublic"
+        case .protected: return "protected"
+        case .excludedHost: return "excludedHost"
+        case .insideExcludedRange, .connectedNetwork: return "insideExcludedRange"
+        }
+    }
+
+    private static func appRouteRefusals(_ ips: [String], reason: String) -> [String: String] {
+        ips.reduce(into: [:]) { $0[$1] = reason }
+    }
+
+    func addAppRoutes(ips: [String], gateway: String, context: [String: String],
+                      withReply reply: @escaping ([String], [String: String]) -> Void) {
+        guard ips.count <= 64, isValidGateway(gateway) else {
+            reply([], Self.appRouteRefusals(ips, reason: "invalid"))
+            return
+        }
+        let guardContext = WildcardSafetyGuard(dictionary: context)
+        Self.priorityLane.submit(on: Self.routeQueue) { [weak self] in
+            guard let self else { reply([], Self.appRouteRefusals(ips, reason: "failed")); return }
+            guard let snapshot = self.appRouteSnapshot() else {
+                reply([], Self.appRouteRefusals(ips, reason: "failed"))
+                return
+            }
+            var installed: [String] = []
+            var refused: [String: String] = [:]
+            var seen = Set<String>()
+            // Each address once: a repeat would read the stale snapshot, try a second
+            // RTM_ADD and come back EEXIST, refusing a route this call just installed.
+            for ip in ips where seen.insert(ip).inserted {
+                guard isValidIP(ip) else { refused[ip] = "invalid"; continue }
+                if let reason = guardContext.refusal(for: ip) {
+                    refused[ip] = self.appRouteRefusal(reason)
+                    continue
+                }
+                switch RouteKernel.appRouteInstallStep(current: snapshot[ip], gateway: gateway) {
+                case .alreadyInPlace:
+                    installed.append(ip)
+                case .refuse:
+                    refused[ip] = "routedOtherwise"
+                case .add:
+                    guard let spec = self.specFor(destination: ip, gateway: gateway, isNetwork: false) else {
+                        refused[ip] = "invalid"
+                        continue
+                    }
+                    let err = self.routeSocketPerform(type: RTM_ADD, spec: spec)
+                    if err == nil {
+                        installed.append(ip)
+                    } else {
+                        // EEXIST is intentionally a refusal. It must never become RTM_CHANGE.
+                        refused[ip] = err == EEXIST ? "routedOtherwise" : "failed"
+                    }
+                }
+            }
+            reply(installed, refused)
+        }
+    }
+
+    func removeAppRoutes(ips: [String], gateway: String,
+                         withReply reply: @escaping ([String], [String], [String]) -> Void) {
+        guard ips.count <= 64, isValidGateway(gateway) else {
+            reply([], ips, ips)
+            return
+        }
+        Self.priorityLane.submit(on: Self.routeQueue) { [weak self] in
+            guard let self else { reply([], ips, ips); return }
+            var removed: [String] = []
+            var kept: [String] = []
+            // Kept with no write to the routing socket: the app does not count these as a burst.
+            var unwritten: [String] = []
+            var seen = Set<String>()
+            for ip in ips where seen.insert(ip).inserted {
+                guard isValidIP(ip) else { kept.append(ip); unwritten.append(ip); continue }
+                // The route table can change while this paced batch is running. Re-read ownership
+                // immediately before each delete so a replacement by another program is kept.
+                guard let snapshot = self.appRouteSnapshot() else { kept.append(ip); unwritten.append(ip); continue }
+                guard let current = snapshot[ip] else {
+                    removed.append(ip)
+                    continue
+                }
+                guard RouteKernel.appRouteMayGo(current: current, gateway: gateway) else {
+                    kept.append(ip)
+                    unwritten.append(ip)
+                    continue
+                }
+                // A wildcard answered with this route and its record waits for the app's next
+                // drain: the route is the wildcard's too. Kept; the app retries, and once the
+                // drain lists the wildcard as an owner it drops its own entry without a delete.
+                if WildcardForwarder.shared.learnedSinceDrain(ip: ip, gateway: gateway) {
+                    kept.append(ip)
+                    unwritten.append(ip)
+                    continue
+                }
+                // A failed delete was still written to the routing socket: kept, not unwritten.
+                let result = self.deleteRoute(destination: ip)
+                result.success ? removed.append(ip) : kept.append(ip)
+            }
+            reply(removed, kept, unwritten)
+        }
+    }
+
     /// Writes one message for a default route scoped to `interfaceIndex`. Nil on success, else
     /// the errno. Call it on `routeQueue`; only `ScopedDefaultKeeper` does.
     func writeScopedDefault(type: Int32, interfaceIndex: UInt16, gateway: String) -> Int32? {

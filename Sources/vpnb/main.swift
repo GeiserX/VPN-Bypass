@@ -92,22 +92,27 @@ func printUsage() {
                                                  unless every enabled rule goes Direct
       resume                                    Put the routes back (one apply, after the
                                                  tunnel settles)
-      engine.status                             Per-app routing: its switch, state, policy
-                                                 generation and per-rule counts
-      engine.on [anyway=yes]                    Turn per-app routing on (macOS then asks to allow
-                                                 the extension and its proxy configuration)
-                                                 It waits while another app's transparent
-                                                 proxy runs (two can stall every connection);
-                                                 anyway=yes starts it beside the ones running now.
-                                                 Approval lasts until VPN Bypass quits or you
-                                                 turn per-app routing off
+      engine.status                             Per-app routing: its method, switch, state, app
+                                                 rules, and counts (routes or extension)
+      engine.method method=routes|extension     Choose the per-app routing method (alias:
+                                                 systemExtension); keeps the switch on or off
+      engine.on [method=routes|extension] [anyway=yes]
+                                                 Turn per-app routing on (optionally choosing the
+                                                 method). Under the extension method, macOS asks
+                                                 to allow the extension and proxy configuration,
+                                                 and anyway=yes starts beside another transparent
+                                                 proxy (approval lasts until quit or engine.off).
+                                                 Under Routes, anyway is not accepted
       engine.off                                Turn per-app routing off: every app follows the
-                                                 routes again. If it was on, its extension is
-                                                 removed (macOS asks for an administrator
-                                                 password); if it was already off, nothing
-                                                 changes, so use engine.remove
+                                                 routes again. Under Routes, removes learned
+                                                 per-app routes and waits up to 5 s for that;
+                                                 exits non-zero if some are not removed yet.
+                                                 Under the extension, removes the extension
+                                                 (asks for a password)
       engine.remove                             Remove the extension and its configuration, also
-                                                 when per-app routing is already off
+                                                 under Routes or when per-app routing is off
+      engine.routes                             Learned per-app routes under the Routes method
+                                                 (read-only)
 
       help | --help | -h                        Show this help
 

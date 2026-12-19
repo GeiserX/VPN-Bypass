@@ -194,7 +194,30 @@ public enum VPNBCLI {
                     line += "  \(a.enabled ? "enabled" : "disabled")"
                     if a.servedBy == .perAppEngine { line += "  served by per-app routing" }
                     if a.servedBy == RuleServedBy.none, a.inactiveReason != nil { line += "  " + ProcessRule.inactiveNote(reason: a.inactiveReason) }
+                    if let running = a.running { line += running ? "  running" : "  not running" }
+                    if let routed = a.routedAddresses { line += "  \(routed) routed" }
                     out.append(line)
+                }
+            }
+        }
+
+        if let appRoutes = result.appRoutes {
+            if appRoutes.isEmpty {
+                out.append("no learned per-app routes")
+            } else {
+                let now = Date()
+                for r in appRoutes {
+                    let label = result.appRouteLabels?[r.ruleId] ?? r.ruleId
+                    let seenSec = max(0, Int(now.timeIntervalSince(r.lastSeen)))
+                    let seenText = seenSec < 60 ? "\(seenSec) s ago" : "\(seenSec / 60) min ago"
+                    let goesText: String
+                    if let exp = r.expiresAt {
+                        let mins = max(1, Int(ceil(exp.timeIntervalSince(now) / 60)))
+                        goesText = "≤\(mins) min"
+                    } else {
+                        goesText = "≤10 min"
+                    }
+                    out.append("\(r.address)  \(label)  via \(r.gateway)  last seen \(seenText)  goes in \(goesText)")
                 }
             }
         }
@@ -226,7 +249,7 @@ public enum VPNBCLI {
             if let killSwitch = runtime.killSwitch { line += "  kill switch: \(killSwitch.joined(separator: ","))" }
             if let paused = runtime.paused { line += "  paused: \(paused)" }
             out.append(line)
-            if let engine = runtime.flowEngine, engine.enabled || engine.state != "unavailable" {
+            if let engine = runtime.flowEngine, engine.enabled || engine.state != "unavailable" || engine.method == "routes" {
                 out += engine.textLines
             }
             if let converted = runtime.convertedEntries, !converted.isEmpty {

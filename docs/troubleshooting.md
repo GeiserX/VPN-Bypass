@@ -64,13 +64,45 @@ If routes are applied but verification fails, the card says why:
 
 What it does and what it leaves to the routes: [How it works](how-it-works.md#per-app-routing). Turning it off in Settings > General (or `vpnb engine.off`) takes it out of the way completely and leaves the app as it is without it, so that is the first step whenever you suspect it.
 
+### Wildcard not routed: no DNS server is known
+
+Wildcards around the VPN use the physical interface's own DNS server first, then a plain IPv4
+server from Fallback DNS. Only when neither exists and the interface has a resolver on this Mac
+(such as 127.0.0.54) does VPN Bypass ask that resolver, with helper 2.12.0 or newer. DoH and DoT
+entries in Fallback DNS cannot serve a wildcard. If the status says the helper needs an update, update it in
+Settings > Status and try again.
+
+### A Bypass domain is routed but the site still uses the VPN
+
+Check `vpnb why <host>` and the route shown by `vpnb routes.active`. A CDN name may resolve under a
+wildcard whose other addresses were skipped. Check whether `/etc/hosts` pins are off, whether the
+site uses IPv6, and whether Proxifier sends the app to a proxy rule. A kill switch can also block
+the direct path. Refresh routes after changing DNS or a proxy rule.
+
+### Per-app routing says no app is turned on
+
+The Apps list belongs to the current network profile. Turn on an app in Settings > General > Apps,
+then check the selected profile. In Custom mode, at least one rule for an app must use the Direct
+route. `engine.status` reports `emptyList`, `allOff`, or `noDirectRule`.
+
+### An app listed with Routes still uses the VPN
+
+The first connection to a new server goes through the VPN. If it is still open when its route is
+added, it may stall until the app reconnects. `vpnb engine.status` reports `via VPN` as a count of
+sockets seen on the VPN in the latest scan, so a connection that closes between scans may never be
+counted. Routes learns TCP and connected UDP destinations to public IPv4 addresses. Unconnected
+UDP, IPv6, and connections with no address keep their normal path. Processes whose sockets Routes
+cannot read (for example apps run by another user) cannot be inspected. A direct-path failure in
+the first 20 seconds after a route is installed can also put a server back on the VPN for 30
+minutes. Use `vpnb engine.routes` to check the learned addresses, then let the app reconnect.
+
 ### A listed app still uses the VPN
 
 Settings > General > Per-app routing says why in its status line, and `vpnb engine.status` gives the same state as a code. The usual reasons:
 
 - it is off, waiting for one of the two approvals, paused, or stopped after a crash: the line says which;
 - you are in VPN Only mode, or the VPN sends every connection into its tunnel (`includeAllNetworks` or `enforceRoutes`), which no app can get around;
-- the app's connection went to an IPv6, local or private address, or used UDP: only TCP to public IPv4 addresses is taken;
+- the app's connection went to an IPv6, local or private address, or (under the System extension method) used UDP: the System extension method takes only TCP to public IPv4 addresses, while the Routes method learns TCP and connected UDP destinations to public IPv4 addresses;
 - the app bound its connection to a network interface itself: the group counts those as "bound to a network interface", and they keep their route;
 - in Custom mode, the rule for the app is not the first rule that matches it, or its route is not Direct.
 

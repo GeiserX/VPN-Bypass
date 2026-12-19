@@ -518,6 +518,13 @@ enum StatusPage {
         }
     }
 
+    /// Per-app routing's one-line summary for the Addresses section.
+    static func perAppLine(method: PerAppMethod, routesState: AppRoutesState, routesStatus: AppRoutesStatus?,
+                           extensionState: FlowEngineState, bundle: Bundle = .main) -> Line {
+        Line(text: AppRoutesWords.statusLine(method: method, routesState: routesState,
+                                             routesStatus: routesStatus, extensionState: extensionState, in: bundle))
+    }
+
     // MARK: Recent warnings
 
     /// The newest warnings and errors, newest first, as the log keeps them.
@@ -557,7 +564,9 @@ extension DropdownStatus.Input {
             ? .custom
             : (config.routingMode == .vpnOnly ? .vpnOnly : .bypass)
         let routed = Set(routeManager.activeRoutes.map(\.destination))
-        let declinedTeams = FlowEngineManager.shared.confirmed?.declinedTeams ?? []
+        let perApp = PerAppSwitch.shared
+        let declinedTeams = perApp.declinedTeams
+        let serving = perApp.servingState
         var input = DropdownStatus.Input(
             isVPNConnected: routeManager.isVPNConnected,
             vpnName: routeManager.vpnType.flatMap { $0 == .unknown ? nil : $0.rawValue },
@@ -598,10 +607,10 @@ extension DropdownStatus.Input {
             pause: routeManager.pauseState,
             configUnreadable: routeManager.isConfigLoadFailed,
             enabledApps: mode == .bypass ? Self.countedApps(config.bypassApps, declinedTeams: declinedTeams) : 0,
-            appsServed: FlowEngineManager.shared.state == .active && BypassAppServing.listIsLive(config)
+            appsServed: serving == .active && BypassAppServing.listIsLive(config)
         )
         if mode == .custom {
-            input.countAppRules(config.rules, config: config, engine: FlowEngineManager.shared.state,
+            input.countAppRules(config.rules, config: config, engine: serving,
                                 declinedTeams: declinedTeams)
         }
         return input
@@ -628,6 +637,9 @@ extension DropdownStatus.Input {
 struct StatusTab: View {
     @EnvironmentObject var routeManager: RouteManager
     @ObservedObject private var helperManager = HelperManager.shared
+    @ObservedObject private var flowEngine = FlowEngineManager.shared
+    @ObservedObject private var perApp = PerAppSwitch.shared
+    @ObservedObject private var appRoutes = RouteManager.shared.appRoutes
     /// Opens the Logs page with Warnings selected.
     private let onShowWarnings: () -> Void
     /// Opens the Logs page on every line, for the route check's results.
@@ -883,6 +895,14 @@ struct StatusTab: View {
                                                        helperReady: input.helperReady))
             StatusDivider()
             StatusLineRow(label: String(localized: "From"), line: StatusPage.fromLine(input))
+            if routeManager.config.flowEngine.isOn || routeManager.config.flowEngine.method == .routes {
+                StatusDivider()
+                StatusLineRow(label: String(localized: "Per-app routing"),
+                              line: StatusPage.perAppLine(method: routeManager.config.flowEngine.method,
+                                                          routesState: appRoutes.state,
+                                                          routesStatus: perApp.routesStatus() ?? appRoutes.status,
+                                                          extensionState: flowEngine.state))
+            }
             StatusDivider()
             let check = StatusPage.lastCheck(routeManager, now: now)
             StatusLineRow(label: String(localized: "Last check"), line: check.line) {

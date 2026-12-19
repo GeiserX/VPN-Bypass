@@ -21,10 +21,7 @@ what follows.
 **Routes cannot** decide anything per application. The routing table has no field for the app that
 sent a connection, so every route is about *where traffic is going*, never about *what sent it*.
 
-Per-app routing is the one exception. It is off by default. When you turn it on, it adds a Network
-Extension, a transparent proxy, that takes the listed apps' TCP connections around the VPN. With it on,
-VPN Bypass shares the Mac with every other transparent proxy, which brings the limits in
-[Other transparent proxies](#other-transparent-proxies-per-app-routing).
+Per-app routing is the one exception. It is off by default and offers two methods: **System extension** (a Network Extension transparent proxy that moves each listed app's new TCP connections around the VPN) and **Routes** (learns which servers listed apps connect to and adds guarded `/32` host routes around the VPN). With the System extension method on, VPN Bypass shares the Mac with every other transparent proxy, which brings the limits in [Other transparent proxies](#other-transparent-proxies-per-app-routing). With the Routes method on, there is no transparent proxy to chain.
 
 ---
 
@@ -162,7 +159,13 @@ It reports invalid and extra entries in `vpnb engine.status`, diagnostics and th
 are valid, status shows `invalidTargets`. Use `[]` to disable checks intentionally. Reopen VPN Bypass.
 The checks use the path taken by unlisted apps. They do not test the physical interface separately.
 
-**While it waits, listed apps are routed like every other app.** Apps list entries and `process`
+**Use Routes instead (recommended beside Proxifier).** When another transparent proxy blocks the System extension method, Settings > General offers **Use Routes Instead** (or run `vpnb engine.method method=routes`). The Routes method installs no Network Extension, needs no coexistence guard or safety net, and routes the servers that listed apps connect to via guarded `/32` host routes:
+
+- **Proxifier Direct rule vs proxy rule:** Routes moves connections that Proxifier lets go out directly (Direct rule). Connections that Proxifier sends to a proxy server keep going through that proxy server — set the app to Direct in Proxifier if you want it to skip the VPN via Routes.
+- **"Resolve hostnames through proxy":** if Proxifier hands an app a fake IP (`198.18.0.0/15` or `240.0.0.0/4`), the Routes guard refuses it (RFC 6890 non-public space) so nothing is broken or leaked.
+- **Unaddressed sockets:** if another proxy carries a socket with no remote address visible to the app, Routes counts it as `no address` (`unaddressed`) and installs nothing for it.
+
+**While the System extension method waits, listed apps are routed like every other app.** Apps list entries and `process`
 rules have no route of their own: routes work per destination and cannot tell apps apart. A listed
 app goes where your domain, service, IP and wildcard routes send its destination, and otherwise
 where the VPN sends it. Those routes also apply to the connections Proxifier opens itself, because
@@ -182,13 +185,7 @@ filter, do not block per-app routing. **Report a problem** copies the names and 
 transparent proxies, DNS proxies and content filters to the clipboard. The GitHub link fills
 in only the app version. Review the copy before sharing it.
 
-**A local DNS resolver on loopback.** If your Mac's DNS server is a local resolver such as
-DNSCrypt on `127.0.0.54`, a listed app that connects by name may get no answer from the physical
-interface's scoped lookup. VPN Bypass keeps that lookup scoped and fails the claimed flow instead
-of sending the name to the system or VPN resolver. After two consecutive failures,
-new connections use normal routing (usually the VPN) for 30 seconds.
-Configure a resolver reachable on the physical interface, or use an address when the app permits
-it. The engine status and diagnostics count these failures as `nameLookupFailed`.
+**A local DNS resolver on loopback.** For **wildcards** around the VPN, when the physical interface's scoped resolver is a local server on loopback (such as DNSCrypt on `127.0.0.54`) and Fallback DNS has no plain IPv4 server, helper 2.12.0+ can now ask that local server directly without binding the socket to the physical interface. A wildcard asks it for a name an earlier rule claims only when that rule is Direct or Block (including a narrower Block wildcard that is itself left out, for example with more than 64 exceptions); the system would ask the same server for that name without VPN Bypass. When an earlier rule sends a name under the wildcard into a tunnel or to a proxy, a Block wildcard leaves that name unanswered and a Direct wildcard is left out, both as before, so the local server never sees it through VPN Bypass. A name another resolver serves (a VPN's split DNS, Tailscale) still goes to that resolver. For the **System extension** method of per-app routing, however, `NameLookup` stays fail-closed: if your Mac's DNS server is a local resolver on `127.0.0.54`, a listed app that connects by name may get no answer from the physical interface's scoped lookup. VPN Bypass keeps that lookup scoped and fails the claimed flow instead of sending the name to the system or VPN resolver. After two consecutive failures, new connections use normal routing (usually the VPN) for 30 seconds. Configure a resolver reachable on the physical interface, switch per-app routing to the **Routes** method (which needs no lookups), or use an address when the app permits it. The engine status and diagnostics count these failures as `nameLookupFailed`.
 
 ---
 

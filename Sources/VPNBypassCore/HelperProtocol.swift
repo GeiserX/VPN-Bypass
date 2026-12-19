@@ -159,6 +159,29 @@ protocol HelperProtocol {
     ///   - reply: `(true, nil)` when the section says `names`, `(false, reason)` when nothing
     ///     was written.
     func setBlockedHosts(names: [String], withReply reply: @escaping (Bool, String?) -> Void)
+
+    // MARK: Since 2.12.0
+
+    /// Routes for the servers per-app routing's Routes method found the listed apps connected to.
+    /// Each address must pass `WildcardSafetyGuard(dictionary: context)` (around the VPN: public only,
+    /// no excluded host or range), then `RouteKernel.appRouteInstallStep` over one silent table read
+    /// (clones ignored): added (RTF_PROTO1 host route to `gateway`) only where nothing comparable is
+    /// there; already in place when our host route to `gateway` is; refused otherwise (another
+    /// program's host route, our route through another gateway, a block). EEXIST on the add refuses,
+    /// never rewrites. Runs on `routeQueue` through `priorityLane`. At most 64 addresses. Since 2.12.0.
+    /// - reply: addresses that now have the route; refused ones -> reason code
+    ///   (notPublic, protected, excludedHost, insideExcludedRange, routedOtherwise, invalid, failed).
+    func addAppRoutes(ips: [String], gateway: String, context: [String: String],
+                      withReply reply: @escaping ([String], [String: String]) -> Void)
+
+    /// Removes the host routes at `ips` that are ours (RTF_PROTO1), not blocks, and go to `gateway`;
+    /// leaves every other route alone. An absent route counts as removed. On `routeQueue`, one table
+    /// read. At most 64. Since 2.12.0.
+    /// - reply: removed; kept (not ours, another gateway, a block, a wildcard's record waiting for
+    ///   the next drain, or the delete failed); and the kept ones for which nothing was written to
+    ///   the routing socket (every kept one but a failed delete).
+    func removeAppRoutes(ips: [String], gateway: String,
+                         withReply reply: @escaping ([String], [String], [String]) -> Void)
 }
 
 // MARK: - Helper Constants
@@ -263,7 +286,11 @@ struct HelperConstants {
     // 2.11.1: the wildcard forwarder gives up on its upstreams after 4 s in all and answers
     // SERVFAIL; a TCP connect to a server the bound interface cannot reach no longer blocks
     // for minutes.
-    static let helperVersion = "2.11.1"
+    // 2.12.0: addAppRoutes/removeAppRoutes (per-app routing by routes: guarded add, refuse on
+    // another program's route, guarded delete); a wildcard around the VPN may ask a DNS server on
+    // this Mac (spec "local": loopback upstream, socket not bound) (#297). A 2.8.0 or later helper
+    // installs this one itself.
+    static let helperVersion = "2.12.0"
     static let bundleID = "com.geiserx.vpnbypass.helper"
     static let hostMarkerStart = "# VPN-BYPASS-MANAGED - START"
     static let hostMarkerEnd = "# VPN-BYPASS-MANAGED - END"

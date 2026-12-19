@@ -263,6 +263,30 @@ public struct FlowEngineStatus: Codable, Equatable, Sendable {
     /// blocked or allowed at start, unapproved if a new proxy appears, unreadable if
     /// the store could not be checked. Omitted for a clear result or when switched off.
     public var coexistence: String? = nil
+    /// `PerAppMethod` raw value: "systemExtension" or "routes". Omitted by builds before 6.7.0.
+    public var method: String? = nil
+    /// The compiled Direct matchers (listed apps and process rules that skip the VPN).
+    public var appRules: Int? = nil
+    /// Why no app is routed when `appRules` is 0: emptyList, allOff or noDirectRule.
+    /// Omitted when some app is, in VPN Only mode, and by builds before 6.7.0.
+    public var noAppsCause: String? = nil
+    /// The extension may still be installed, though the Routes method does not use it.
+    public var extensionInstalled: Bool? = nil
+    /// The Routes method's counts; omitted under the system extension method.
+    public var routes: AppRoutesStatus? = nil
+
+    /// Per-app routing by the Routes method: `state` and `reason` are `AppRoutesState.code` and
+    /// `reasonCode`, which an older `vpnb` prints as they are.
+    public init(routes: AppRoutesStatus, enabled: Bool, appRules: Int, extensionInstalled: Bool) {
+        self.enabled = enabled
+        self.state = routes.state
+        self.reason = routes.reason
+        self.method = PerAppMethod.routes.rawValue
+        self.appRules = appRules
+        if routes.state == AppRoutesState.noApps(.allOff).code { self.noAppsCause = routes.reason }
+        self.extensionInstalled = extensionInstalled
+        self.routes = routes
+    }
 
     public init(enabled: Bool, state: FlowEngineState, reply: FlowEngineReplySummary? = nil, appVersion: String? = nil,
                 removal: FlowEngineRemoval? = nil, retry: FlowEngineStartRetry? = nil, safetyNet: String? = nil,
@@ -298,7 +322,9 @@ public struct FlowEngineStatus: Codable, Equatable, Sendable {
     public var textLines: [String] {
         var line = "per-app routing: \(state)"
         if let reason { line += " (\(reason))" }
+        if let method { line += "  method: \(method)" }
         line += enabled ? "  switch: on" : "  switch: off"
+        if let appRules { line += "  app rules: \(appRules)" }
         if let policyGeneration { line += "  generation: \(policyGeneration)" }
         if let extensionVersion { line += "  extension: \(extensionVersion)" }
         if updateWaiting == true { line += "  update waiting" }
@@ -311,6 +337,18 @@ public struct FlowEngineStatus: Codable, Equatable, Sendable {
         case nil: break
         }
         var out = [line]
+        if let r = routes {
+            var routeLine = "  routes: \(r.addresses) addresses for \(r.runningApps) running apps; via VPN \(r.viaVPN ?? 0); ipv6 \(r.ipv6 ?? 0); no address \(r.unaddressed ?? 0); unreadable \(r.unreadable ?? 0)"
+            if let ref = r.refused, !ref.isEmpty {
+                let parts = ref.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
+                routeLine += "; refused \(parts)"
+            }
+            out.append(routeLine)
+            out.append("  routes are per address: any app that reaches these addresses skips the VPN too")
+        }
+        if appRules == 0, enabled, let noAppsCause {
+            out.append("  no app to route: \(noAppsCause)")
+        }
         if shutdownUnconfirmed == true {
             out.append("  shutdown unconfirmed. The existing configuration or session may still be active. Retrying.")
         }

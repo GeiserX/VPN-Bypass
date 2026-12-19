@@ -91,6 +91,8 @@ final class HelperManager: ObservableObject {
                 // A helper that was not ready at launch (a first run, a repair from Status) gets
                 // the blocklist now, VPN or not; with nothing new to send this makes no call.
                 RouteManager.shared.requestBlockedHostsSync()
+                // The Routes method waits for a ready helper to add or clean up anything.
+                RouteManager.shared.appRoutes.helperRestarted()
             }
         }
         return ready
@@ -115,6 +117,8 @@ final class HelperManager: ObservableObject {
         // routes must not wait for it.
         if reapplyRoutes { await reapplyRoutesAfterUpdate() }
         await DNSLookupsMonitor.shared.helperRestarted()
+        // The Routes method may be waiting for this helper (design E.2, waitingForHelper).
+        RouteManager.shared.appRoutes.helperRestarted()
         // Last: a new helper removed per-app routing's scoped default route at start (R12).
         await afterHelperRestart?()
     }
@@ -509,6 +513,10 @@ final class HelperManager: ObservableObject {
         static let blockedNames = "2.10.0"
         /// The blocklist section of /etc/hosts (`setBlockedHosts`).
         static let blockedHosts = "2.11.0"
+        /// Per-app routing's Routes method: the guarded `addAppRoutes` / `removeAppRoutes`.
+        static let appRoutes = "2.12.0"
+        /// A wildcard around the VPN that asks a DNS server on this Mac (`WildcardSpec` "local").
+        static let localUpstream = "2.12.0"
         /// The oldest helper the app routes through while its update waits. Older ones lack
         /// the VPN Only blocks or the wildcards (a listed name would leave outside the tunnel)
         /// or the route batches (1.5.0), so the app waits for their update instead.
@@ -535,6 +543,40 @@ final class HelperManager: ObservableObject {
     /// The running helper answers a blackhole wildcard; an older one reads it as a wildcard with no
     /// gateway and refuses it. An unknown version counts as new enough, as for every method.
     var supportsBlockedNames: Bool { runningHelperSupports(MethodSince.blockedNames) }
+    /// The running helper has the guarded per-app route calls. There is no fallback for an older one.
+    var supportsAppRoutes: Bool { runningHelperSupports(MethodSince.appRoutes) }
+    /// The running helper serves a wildcard from a DNS server on this Mac; an older one drops such a spec.
+    var supportsLocalUpstream: Bool { runningHelperSupports(MethodSince.localUpstream) }
+
+    // MARK: - Per-app route calls (2.12.0)
+
+    func addAppRoutes(_ ips: [String], gateway: String, guard g: WildcardSafetyGuard) async -> AppRoutesInstallReply? {
+        guard isHelperInstalled, supportsAppRoutes, ips.count <= 64 else { return nil }
+        let connection = getOrCreateConnection()
+        return await withXPCDeadline(seconds: xpcTimeout, fallback: AppRoutesInstallReply?.none) { once in
+            guard let helper = connection.remoteObjectProxyWithErrorHandler({ _ in once.complete(nil) }) as? HelperProtocol else {
+                once.complete(nil)
+                return
+            }
+            helper.addAppRoutes(ips: ips, gateway: gateway, context: g.dictionary) { installed, refused in
+                once.complete(AppRoutesInstallReply(installed: installed, refused: refused))
+            }
+        }
+    }
+
+    func removeAppRoutes(_ ips: [String], gateway: String) async -> AppRoutesRemoveReply? {
+        guard isHelperInstalled, supportsAppRoutes, ips.count <= 64 else { return nil }
+        let connection = getOrCreateConnection()
+        return await withXPCDeadline(seconds: xpcTimeout, fallback: AppRoutesRemoveReply?.none) { once in
+            guard let helper = connection.remoteObjectProxyWithErrorHandler({ _ in once.complete(nil) }) as? HelperProtocol else {
+                once.complete(nil)
+                return
+            }
+            helper.removeAppRoutes(ips: ips, gateway: gateway) { removed, kept, unwritten in
+                once.complete(AppRoutesRemoveReply(removed: removed, kept: kept, unwritten: unwritten))
+            }
+        }
+    }
 
     // MARK: - XPC Connection
 

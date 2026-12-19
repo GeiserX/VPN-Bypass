@@ -69,9 +69,15 @@ enum PerAppRouting {
     }
 
     /// The line under the switch: the state's, with the other proxies' names while the guard
-    /// holds it (`ProxyCoexistence`).
+    /// holds it (`ProxyCoexistence`). With 0 compiled Direct matchers while active, says so.
     static func stateLine(_ state: FlowEngineState, coexistence: ProxyCoexistenceReport?,
-                          shutdownUnconfirmed: Bool = false, in bundle: Bundle = .main) -> String {
+                          shutdownUnconfirmed: Bool = false, appRules: Int? = nil,
+                          noAppsCause: AppRoutesState.NoAppsCause? = nil,
+                          hasActiveProfile: Bool = false, in bundle: Bundle = .main) -> String {
+        if state == .active, appRules == 0 {
+            return AppRoutesWords.noAppsLine(cause: noAppsCause ?? .allOff,
+                                             hasActiveProfile: hasActiveProfile, in: bundle)
+        }
         if state == .blocked(.otherTransparentProxy), let names = coexistence?.activeNames, !names.isEmpty {
             if shutdownUnconfirmed {
                 return String(localized: "Another proxy is active (\(names)). macOS hasn't confirmed that per-app routing stopped. Retrying.", bundle: bundle)
@@ -103,98 +109,174 @@ enum PerAppRouting {
 struct PerAppRoutingGroup: View {
     @EnvironmentObject var routeManager: RouteManager
     @ObservedObject var engine: FlowEngineManager = .shared
+    @ObservedObject var perApp: PerAppSwitch = .shared
+    @ObservedObject var appRoutes: AppRoutesEngine = RouteManager.shared.appRoutes
+
+    private var method: PerAppMethod { routeManager.config.flowEngine.method }
+    private var isOn: Bool { routeManager.config.flowEngine.isOn }
+    private var hasActiveProfile: Bool { routeManager.config.activeProfileId != nil }
+    private var extensionAvailable: Bool { PerAppRouting.switchEnabled(engine.state) }
+
+    private var currentStateLine: String {
+        switch method {
+        case .routes:
+            return appRoutes.state.line(status: perApp.routesStatus() ?? appRoutes.status,
+                                        hasActiveProfile: hasActiveProfile)
+        case .systemExtension:
+            return PerAppRouting.stateLine(engine.state, coexistence: engine.coexistence,
+                                           shutdownUnconfirmed: engine.shutdownUnconfirmed,
+                                           appRules: perApp.appRules, noAppsCause: perApp.noAppsCause,
+                                           hasActiveProfile: hasActiveProfile)
+        }
+    }
 
     var body: some View {
         GroupSection(GeneralPage.Group.perAppRouting.title()) {
             GeneralRow(String(localized: "Use per-app routing"),
-                       detail: PerAppRouting.stateLine(engine.state, coexistence: engine.coexistence,
-                                                       shutdownUnconfirmed: engine.shutdownUnconfirmed), detailLines: nil) {
+                       detail: currentStateLine, detailLines: nil) {
                 Toggle(String(localized: "Use per-app routing"), isOn: Binding(
-                    get: { routeManager.config.flowEngine.enabled },
-                    set: { engine.setEnabled($0) }
+                    get: { isOn },
+                    set: { perApp.setOn($0) }
                 ))
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .labelsHidden()
                 .tint(Theme.accent)
-                .disabled(!PerAppRouting.switchEnabled(engine.state))
+                .disabled(method == .systemExtension && !extensionAvailable)
                 .accessibilityLabel(String(localized: "Use per-app routing"))
             }
             InsetDivider.plain
+            GeneralRow(String(localized: "Method"),
+                       detail: method.detail(), detailLines: nil) {
+                Picker("", selection: Binding(
+                    get: { method },
+                    set: { perApp.setMethod($0) }
+                )) {
+                    Text(PerAppMethod.systemExtension.label(extensionAvailable: extensionAvailable))
+                        .tag(PerAppMethod.systemExtension)
+                    Text(PerAppMethod.routes.label(extensionAvailable: true))
+                        .tag(PerAppMethod.routes)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .accessibilityLabel(String(localized: "Per-app routing method"))
+            }
+            InsetDivider.plain
             VStack(alignment: .leading, spacing: Theme.Space.s) {
-                note(PerAppRouting.explanation())
-                if !routeManager.config.flowEngine.enabled || engine.state.waitsInSystemSettings
-                    || engine.state == .awaitingConfigApproval {
-                    note(PerAppRouting.approvals())
-                }
-                if routeManager.config.flowEngine.enabled {
-                    if let mode = PerAppRouting.modeNote(routeManager.config.routingMode) { note(mode) }
-                    if engine.state == .active, let counts = PerAppRouting.countsLine(engine.reply) { note(counts) }
-                    if engine.updateWaiting, engine.state != .updateWaiting { note(PerAppRouting.updateNote()) }
-                    note(PerAppRouting.pauseNote())
-                    note(PerAppRouting.offNote())
-                }
-                if !routeManager.config.flowEngine.enabled, let removal = engine.removal {
-                    note(removal.line())
-                }
-                if routeManager.config.flowEngine.enabled {
-                    let safety = engine.status().safetyNet
-                    if safety == "noBaseline" {
-                        note(String(localized: "No connection test has succeeded."))
-                    } else if safety == "recoveryArmed" {
-                        note(String(localized: "No connection test has succeeded yet. The recovery check is ready."))
-                    } else if safety == "invalidTargets" {
-                        note(String(localized: "Safety net inactive. No valid targets in safetyNetTargets."))
-                    } else if safety == "inactive" {
-                        note(String(localized: "Safety net disabled."))
-                    }
-                    if engine.coexistenceVerdict == .unreadable {
-                        note(String(localized: "Couldn't check other proxies."))
-                    } else if engine.coexistenceVerdict == .unapproved, let names = engine.coexistence?.activeNames {
-                        note(String(localized: "Another proxy is running without approval (\(names))."))
-                    }
-                }
-                if engine.state == .blocked(.otherTransparentProxy), let displayed = engine.coexistence {
-                    if !engine.shutdownUnconfirmed { note(PerAppRouting.otherProxyRoutesNote()) }
-                    note(String(localized: "Approval lasts until you quit VPN Bypass."))
-                    Button(String(localized: "Turn On Anyway")) {
-                        engine.turnOnAnyway(displayed: displayed)
-                    }
-                    .controlSize(.small)
-                } else if routeManager.config.flowEngine.enabled, engine.coexistenceVerdict == .allowed,
-                          let names = engine.coexistence?.activeNames {
-                    note(PerAppRouting.allowedNote(names: names))
-                    Button(String(localized: "Stop Allowing")) {
-                        engine.withdrawAllowance()
-                    }
-                    .controlSize(.small)
-                }
-                if engine.state.waitsInSystemSettings {
-                    Button(String(localized: "Open System Settings")) {
-                        NSWorkspace.shared.open(PerAppRouting.extensionsSettingsURL)
-                    }
-                    .controlSize(.small)
-                    .accessibilityLabel(String(localized: "Open System Settings to allow per-app routing"))
-                }
-                if PerAppRouting.showsRemoveButton(enabled: routeManager.config.flowEngine.enabled, state: engine.state,
-                                                   mayBeInstalled: engine.mayBeInstalled, removal: engine.removal) {
-                    Button(String(localized: "Remove Extension")) {
-                        engine.removeExtension()
-                    }
-                    .controlSize(.small)
-                    .accessibilityLabel(String(localized: "Remove the per-app routing extension from this Mac"))
+                if method == .routes {
+                    routesNotes
+                } else {
+                    extensionNotes
                 }
             }
             .padding(.horizontal, ListRow.inset)
             .padding(.vertical, Theme.Space.s)
         }
         // The counts line reads the extension while it shows, not only at the heartbeat.
-        .task(id: engine.state == .active) {
-            guard engine.state == .active else { return }
+        .task(id: method == .systemExtension && engine.state == .active) {
+            guard method == .systemExtension, engine.state == .active else { return }
             while !Task.isCancelled {
                 await engine.refreshCounts()
                 try? await Task.sleep(nanoseconds: UInt64(FlowEngineManager.countsRefreshSeconds * 1_000_000_000))
             }
+        }
+    }
+
+    @ViewBuilder
+    private var routesNotes: some View {
+        note(AppRoutesWords.explanation())
+        if isOn {
+            if let mode = PerAppRouting.modeNote(routeManager.config.routingMode) { note(mode) }
+            note(AppRoutesWords.pauseNote())
+            note(AppRoutesWords.offNote())
+        }
+        if let removal = engine.removal {
+            note(removal.line())
+        }
+        if PerAppRouting.showsRemoveButton(enabled: routeManager.config.flowEngine.enabled, state: engine.state,
+                                           mayBeInstalled: engine.mayBeInstalled, removal: engine.removal) {
+            note(AppRoutesWords.extensionInstalledUnusedNote())
+            Button(String(localized: "Remove Extension")) {
+                engine.removeExtension()
+            }
+            .controlSize(.small)
+            .accessibilityLabel(String(localized: "Remove the per-app routing extension from this Mac"))
+        }
+    }
+
+    @ViewBuilder
+    private var extensionNotes: some View {
+        note(PerAppRouting.explanation())
+        if !routeManager.config.flowEngine.enabled || engine.state.waitsInSystemSettings
+            || engine.state == .awaitingConfigApproval {
+            note(PerAppRouting.approvals())
+        }
+        if routeManager.config.flowEngine.enabled {
+            if let mode = PerAppRouting.modeNote(routeManager.config.routingMode) { note(mode) }
+            if engine.state == .active, let counts = PerAppRouting.countsLine(engine.reply) { note(counts) }
+            if engine.updateWaiting, engine.state != .updateWaiting { note(PerAppRouting.updateNote()) }
+            note(PerAppRouting.pauseNote())
+            note(PerAppRouting.offNote())
+        }
+        if !routeManager.config.flowEngine.enabled, let removal = engine.removal {
+            note(removal.line())
+        }
+        if routeManager.config.flowEngine.enabled {
+            let safety = engine.status().safetyNet
+            if safety == "noBaseline" {
+                note(String(localized: "No connection test has succeeded."))
+            } else if safety == "recoveryArmed" {
+                note(String(localized: "No connection test has succeeded yet. The recovery check is ready."))
+            } else if safety == "invalidTargets" {
+                note(String(localized: "Safety net inactive. No valid targets in safetyNetTargets."))
+            } else if safety == "inactive" {
+                note(String(localized: "Safety net disabled."))
+            }
+            if engine.coexistenceVerdict == .unreadable {
+                note(String(localized: "Couldn't check other proxies."))
+            } else if engine.coexistenceVerdict == .unapproved, let names = engine.coexistence?.activeNames {
+                note(String(localized: "Another proxy is running without approval (\(names))."))
+            }
+        }
+        if engine.state == .blocked(.otherTransparentProxy), let displayed = engine.coexistence {
+            if !engine.shutdownUnconfirmed { note(PerAppRouting.otherProxyRoutesNote()) }
+            if !displayed.activeNames.isEmpty {
+                note(AppRoutesWords.useRoutesInsteadNote(names: displayed.activeNames))
+            }
+            note(String(localized: "Approval lasts until you quit VPN Bypass."))
+            HStack(spacing: Theme.Space.s) {
+                Button(String(localized: "Use Routes Instead")) {
+                    perApp.setMethod(.routes)
+                }
+                .controlSize(.small)
+                Button(String(localized: "Turn On Anyway")) {
+                    engine.turnOnAnyway(displayed: displayed)
+                }
+                .controlSize(.small)
+            }
+        } else if routeManager.config.flowEngine.enabled, engine.coexistenceVerdict == .allowed,
+                  let names = engine.coexistence?.activeNames {
+            note(PerAppRouting.allowedNote(names: names))
+            Button(String(localized: "Stop Allowing")) {
+                engine.withdrawAllowance()
+            }
+            .controlSize(.small)
+        }
+        if engine.state.waitsInSystemSettings {
+            Button(String(localized: "Open System Settings")) {
+                NSWorkspace.shared.open(PerAppRouting.extensionsSettingsURL)
+            }
+            .controlSize(.small)
+            .accessibilityLabel(String(localized: "Open System Settings to allow per-app routing"))
+        }
+        if PerAppRouting.showsRemoveButton(enabled: routeManager.config.flowEngine.enabled, state: engine.state,
+                                           mayBeInstalled: engine.mayBeInstalled, removal: engine.removal) {
+            Button(String(localized: "Remove Extension")) {
+                engine.removeExtension()
+            }
+            .controlSize(.small)
+            .accessibilityLabel(String(localized: "Remove the per-app routing extension from this Mac"))
         }
     }
 
