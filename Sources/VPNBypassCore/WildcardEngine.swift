@@ -140,11 +140,21 @@ final class WildcardEngine {
         // still running (the stop failed, or the app had lost track of it) is stopped once more
         // and drained again, rather than left serving routes no drain would collect. Not at
         // quit: a second round could double the wait on a slow helper, and the lease stops it.
+        // At quit with nothing believed served, no drain either: the wait would only delay the
+        // quit, and the next launch's startup sweep takes out what the helper learned.
+        if manager.isShuttingDown && sentSpecs == [] { return }
         for attempt in 0..<(manager.isShuttingDown ? 1 : 2) {
             if attempt > 0 || sentSpecs != [] {
                 let result = await HelperManager.shared.setWildcards([], guard: WildcardSafetyGuard())
                 sentSpecs = result.ok ? [] : nil
                 servedSpecs = sentSpecs
+                if !suspended {
+                    // An apply resumed the engine during the stop, and its pass may have kept the
+                    // old list as already sent: the helper has stopped, so send the list again.
+                    sentSpecs = nil
+                    servedSpecs = nil
+                    requestSync()
+                }
             }
             guard let drained = await HelperManager.shared.drainWildcardRoutes() else { return }
             removeStrays(drained.routes)
@@ -407,13 +417,18 @@ final class WildcardEngine {
         ledgerDirty = true
     }
 
+    /// Addresses per stray delete, the route-operation gate held for each.
+    static let strayChunk = 32
+
     /// Takes out learned routes no entry tracks, as after a Remove All. Which ones is decided
     /// under the route-operation gate, which every listed apply and per-app add holds, so no
     /// add is out between that check and the delete; an address an entry tracks, or an add
     /// from before the gate (in the pending sets) is still out for, stays. At quit the gate is
     /// refused to everyone, so nothing new can start and the delete goes ahead without it.
     /// An entry that starts tracking an address while the delete is out (a learned wildcard
-    /// route, say) gets its route back (`RouteManager.restoreAfterAppDelete`, R18).
+    /// route, say) gets its route back (`RouteManager.restoreAfterAppDelete`, R18). The gate is
+    /// held for one chunk (`strayChunk`) at a time, so a slow helper delays an apply by one
+    /// call, not by a whole drain's worth of deletes.
     private func removeStrays(_ routes: [LearnedWildcardRoute]) {
         guard !routes.isEmpty else { return }
         pendingStrays.formUnion(routes.map(\.ip))
@@ -430,12 +445,16 @@ final class WildcardEngine {
                 let tracked = Set(manager.activeRoutes.map(\.destination))
                     .union(manager.pendingKernelAdds)
                     .union(manager.pendingAppKernelAdds.keys)
-                let stray = Array(self.pendingStrays.subtracting(tracked))
-                self.pendingStrays = []
+                let stray = Array(self.pendingStrays.subtracting(tracked).sorted().prefix(Self.strayChunk))
+                // Tracked ones are kept for good; the rest wait for the next chunk.
+                self.pendingStrays.subtract(tracked)
+                self.pendingStrays.subtract(stray)
                 // Every address is watched, a failed one too: a delete that timed out may have run.
                 if !stray.isEmpty { _ = await manager.removeRoutesBatchVia(stray) }
                 if gated { manager.releaseRouteOperation() }
                 manager.restoreAfterAppDelete(Set(stray))
+                // Lets an apply waiting for the gate take it before the next chunk.
+                await Task.yield()
             }
             self.strayRemoval = nil
         }

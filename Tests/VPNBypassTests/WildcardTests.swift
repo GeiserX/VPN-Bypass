@@ -1179,6 +1179,7 @@ final class LearnedWildcardRouteTests: XCTestCase {
             LearnedWildcardRoute(ip: $0, suffix: "example.com", gateway: "192.168.10.1")
         })
         await fulfillment(of: [deleted], timeout: 5)
+        await engine.strayRemovalForTests?.value
         for _ in 0..<50 where added.isEmpty {
             await Task.yield()
             await rm.appDeleteRestore?.value
