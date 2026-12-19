@@ -153,7 +153,10 @@ final class WildcardEngine {
     /// has taken over since is that owner's now, and is forgotten here.
     var exhaustedStrayCount: Int {
         guard !strayExhausted.isEmpty else { return 0 }
-        let owners = strayOwners()
+        // Committed owners only: an add still out may fail and leave the route ours again.
+        let owners = Set(manager.activeRoutes.map(\.destination))
+            .union(manager.ruleBlocks.map(\.destination))
+            .union(manager.blockedDestinations)
         for ip in strayExhausted.keys where owners.contains(ip) { strayExhausted[ip] = nil }
         return strayExhausted.count
     }
@@ -484,11 +487,28 @@ final class WildcardEngine {
     /// The next stray batch, at most `limit` addresses, marked in flight. An address an owner
     /// holds now leaves the queue for good, and so does one whose route of ours now goes through
     /// another gateway than the one it was learned through: a successor installed it (a tunnel
-    /// wildcard, say), and a delete by destination would take that route instead. A table that
-    /// cannot be read checks nothing: the delete by destination goes ahead, as before.
-    private func takeStrays(limit: Int) -> [String: String] {
+    /// wildcard, say), and a delete by destination would take that route instead. Nil when the
+    /// table cannot be read: the strays wait for a read (given up, and reported, after
+    /// `strayUnreadableLimit` in a row). At quit, with no successor, the delete goes ahead.
+    private func takeStrays(limit: Int) -> [String: String]? {
         let owners = strayOwners()
         let table = kernelTable()
+        // Unreadable, no gateway can be checked: wait for a read, rather than delete a
+        // successor's route blind, except at quit (no successor then).
+        if table == nil && !manager.isShuttingDown {
+            strayUnreadableTables += 1
+            guard strayUnreadableTables >= Self.strayUnreadableLimit else { return nil }
+            strayUnreadableTables = 0
+            let left = pendingStrays.filter { !owners.contains($0.key) }
+            for ip in pendingStrays.keys { strayFailures[ip] = nil }
+            pendingStrays = [:]
+            if !left.isEmpty {
+                manager.log(.warning, "Wildcards: \(left.count) route(s) learned before Remove All were not removed: the routing table could not be read; the next launch removes them")
+                strayExhausted.merge(left) { _, new in new }
+            }
+            return [:]
+        }
+        strayUnreadableTables = 0
         let ours = table.map { Dictionary($0.filter { $0.isOurs && $0.isHost }.map { ($0.destinationString, $0) },
                                           uniquingKeysWith: { first, _ in first }) } ?? [:]
         for (ip, gateway) in pendingStrays {
@@ -505,6 +525,10 @@ final class WildcardEngine {
         strayInFlight.formUnion(batch.keys)
         return batch
     }
+
+    /// Unreadable routing tables in a row while strays wait, and how many give them up.
+    private var strayUnreadableTables = 0
+    static var strayUnreadableLimit = 30
 
     /// Deletes a batch from `takeStrays`. The failed ones (all of them on an error with no list:
     /// a deadline may or may not have run, and deleting a missing route is harmless) go back in
@@ -569,7 +593,12 @@ final class WildcardEngine {
                 }
                 // Ungated (at quit) everything left goes in one call, as the helper finishes a
                 // call it has received even once the app is gone; later chunks would never go.
-                let batch = self.takeStrays(limit: gated ? Self.strayChunk : Int.max)
+                guard let batch = self.takeStrays(limit: gated ? Self.strayChunk : Int.max) else {
+                    // The table could not be read: try again in a second.
+                    if gated { manager.releaseRouteOperation() }
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    continue
+                }
                 let retrying = batch.isEmpty ? false : await self.sendStrays(batch)
                 if gated { manager.releaseRouteOperation() }
                 // Every address is watched, a failed one too: a delete that timed out may have run.
@@ -603,8 +632,8 @@ final class WildcardEngine {
         if let worker = strayRemoval { await worker.value }
         // A failed one is tried again at once while attempts are left: the app is going away.
         while !pendingStrays.isEmpty {
-            let batch = takeStrays(limit: Int.max)
-            guard !batch.isEmpty, await sendStrays(batch) else { return }
+            // Never nil here: at quit an unreadable table deletes by destination.
+            guard let batch = takeStrays(limit: Int.max), !batch.isEmpty, await sendStrays(batch) else { return }
         }
     }
 

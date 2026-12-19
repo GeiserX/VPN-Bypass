@@ -1303,6 +1303,41 @@ final class LearnedWildcardRouteTests: XCTestCase {
         XCTAssertEqual(engine.pendingStrayCount, 0)
     }
 
+    /// With the routing table unreadable no gateway can be checked: the strays wait, and after
+    /// `strayUnreadableLimit` failed reads in a row they are given up and reported, not deleted
+    /// blind. A given-up address an add is still out for stays reported until the add commits.
+    func testStraysWaitForAReadableTableAndAreGivenUpRatherThanDeletedBlind() async {
+        let rm = RouteManager.shared
+        let engine = rm.wildcards
+        await engine.routesCleared()
+        let saved = engine.kernelTable
+        let savedLimit = WildcardEngine.strayUnreadableLimit
+        defer {
+            engine.kernelTable = saved
+            WildcardEngine.strayUnreadableLimit = savedLimit
+            rm.pendingKernelAdds = []
+            rm.recentAppDeletes = [:]
+        }
+        engine.kernelTable = { nil }
+        WildcardEngine.strayUnreadableLimit = 2
+        var calls = 0
+        rm.removeRoutesBatchOverrideForTests = { dests in
+            calls += 1
+            return (dests.count, 0, [], nil)
+        }
+        engine.record([LearnedWildcardRoute(ip: "34.9.8.1", suffix: "example.com", gateway: "192.168.10.1")])
+        await engine.strayRemovalForTests?.value
+        XCTAssertEqual(calls, 0, "a stray was deleted with no gateway check")
+        XCTAssertEqual(engine.pendingStrayCount, 0)
+        XCTAssertEqual(engine.exhaustedStrayCount, 1)
+        // A listed add still out for the address protects it from a delete, but may fail:
+        // the address stays reported until the add commits.
+        rm.pendingKernelAdds = ["34.9.8.1"]
+        XCTAssertEqual(engine.exhaustedStrayCount, 1)
+        rm.activeRoutes = [.init(destination: "34.9.8.1", gateway: "192.168.10.1", source: "listed.example.org", timestamp: Date())]
+        XCTAssertEqual(engine.exhaustedStrayCount, 0)
+    }
+
     /// A block on a stray's address is a reject route: a delete by destination would open it.
     /// A failed delete is tried again, with the owners checked afresh, up to three times.
     func testStraysLeaveBlocksAloneAndRetryAFailedDelete() async {
