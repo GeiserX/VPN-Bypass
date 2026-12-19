@@ -588,6 +588,29 @@ final class AppRoutesEngineTests: XCTestCase {
         XCTAssertEqual(helper.ours["151.101.1.1"], gw, "learned again through a fresh guarded add")
     }
 
+    /// Teardown takes no route lock (L2): a listed route that starts using the address while the
+    /// guarded delete is out loses its kernel route, so the engine asks for the restore.
+    func testAListedRouteAddedDuringTheDeleteIsRestored() async {
+        await learnOne()
+        helper.duringRemove = { [unowned self] in
+            self.rm.activeRoutes.append(RouteManager.ActiveRoute(destination: "151.101.1.1", gateway: self.gw,
+                                                                 source: "cdn.example", timestamp: self.clock))
+        }
+        rm.isVPNConnected = false
+        await engine.syncForTests()
+        XCTAssertTrue(appRoutes().isEmpty)
+        XCTAssertEqual(rm.activeRoutes.map(\.source), ["cdn.example"])
+        XCTAssertEqual(engine.racedRestores, 1)
+    }
+
+    func testAnUncontestedDeleteAsksForNoRestore() async {
+        await learnOne()
+        rm.isVPNConnected = false
+        await engine.syncForTests()
+        XCTAssertTrue(appRoutes().isEmpty)
+        XCTAssertEqual(engine.racedRestores, 0)
+    }
+
     func testAListedRouteAtTheSameAddressKeepsTheKernelRoute() async {
         await learnOne()
         rm.activeRoutes.append(RouteManager.ActiveRoute(destination: "151.101.1.1", gateway: gw, source: "cdn.example", timestamp: clock))

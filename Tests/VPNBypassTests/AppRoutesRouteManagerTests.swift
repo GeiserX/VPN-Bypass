@@ -428,6 +428,23 @@ final class AppRoutesRouteManagerTests: XCTestCase {
         await rm.appRoutes.syncForTests()
     }
 
+    /// On, then off again at once, from another client: the end state matches ours, but the
+    /// answer is about that other change, so `engine.off` must still say superseded.
+    func testEngineOffSaysSoWhenAnotherCommandTurnsPerAppRoutingOnAndOffAgainDuringTheWait() async {
+        let fake = FakeAppRoutesHelper()
+        fake.ours = ["2.2.2.2": gw]
+        rm.appRoutes.helper = fake
+        rm.config.flowEngine = FlowEngineSetting().with(method: .routes).switched(true)
+        rm.activeRoutes = [route("2.2.2.2", appSource)]
+        fake.duringRemove = {
+            PerAppSwitch.shared.setOn(true)
+            PerAppSwitch.shared.setOn(false)
+        }
+        let outcome = await PerAppSwitch.shared.turnRoutesOffAndWait(timeout: 3)
+        XCTAssertTrue(outcome.superseded)
+        await rm.appRoutes.syncForTests()
+    }
+
     /// "app:<uuid>" is stored as "app: <uuid>": a second service spelled the first way clashes with
     /// the first instead of sharing its route source.
     func testAServiceNameIsCheckedInItsStoredForm() {

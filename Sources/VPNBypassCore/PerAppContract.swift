@@ -288,12 +288,19 @@ final class PerAppSwitch: ObservableObject {
     func turnRoutesOffAndWait(timeout: TimeInterval = 5) async -> RoutesOffOutcome {
         setOn(false)
         let engine = manager.appRoutes
+        // Any change of the per-app setting during the wait, even one turned back at once (on,
+        // then off again; an import, a profile switch), means this answer is not about our off.
+        func key(_ f: FlowEngineSetting) -> [String] { [String(f.enabled), String(f.routesEnabled), f.method.rawValue] }
+        let ours = key(manager.config.flowEngine)
+        var changed = false
+        let watch = manager.$config.sink { if key($0.flowEngine) != ours { changed = true } }
+        defer { watch.cancel() }
         // A retry already due says nothing about this pass; only one scheduled during it does.
         let retryDueBefore = engine.retryScheduled
         engine.requestSync()
         let deadline = Date().addingTimeInterval(timeout)
         while true {
-            if isOn || method != .routes {
+            if changed || isOn || method != .routes {
                 let left = routesLeft()
                 return RoutesOffOutcome(remaining: left.remaining, inFlight: left.inFlight, settled: false, superseded: true)
             }

@@ -519,6 +519,8 @@ final class AppRoutesEngine: ObservableObject {
 
     /// Addresses whose guarded delete is waiting for the helper, with how many removals wait.
     private(set) var removing: [String: Int] = [:]
+    /// How often a guarded delete raced a route that is not per-app (`restoreIfRaced`); for tests.
+    private(set) var racedRestores = 0
 
     private func scheduleRetry() {
         retryScheduled = true
@@ -567,6 +569,11 @@ final class AppRoutesEngine: ObservableObject {
         let gone = doomed.filter { !failed.contains($0.destination) }
         let goneIDs = Set(gone.map(\.id))
         manager.activeRoutes.removeAll { goneIDs.contains($0.id) }
+        // A teardown takes no route lock (design L2), so a listed or wildcard route may have
+        // started relying on one of these kernel routes while the delete was out. Its entry is in
+        // activeRoutes now and its kernel route is gone: the restore puts it back at once, and
+        // the 30-second one does if an apply holds the lock now.
+        restoreIfRaced(Set(deleting.map(\.destination)).subtracting(failed))
         for route in gone {
             guard let rule = AppRouteSource.ruleID(of: route.source) else { continue }
             ledger.remove(route.destination, suffix: rule)
@@ -576,6 +583,17 @@ final class AppRoutesEngine: ObservableObject {
         for route in gone where !heldNow.contains(route.destination) { directWatch[route.destination] = nil }
         if !gone.isEmpty { ledgerDirty = true }
         return failed
+    }
+
+    /// After a lockless guarded delete of `deleted`: if a route that is not per-app now relies on
+    /// one of these addresses, put its kernel route back (`reconcileMissingRoutes`).
+    private func restoreIfRaced(_ deleted: Set<String>) {
+        guard !deleted.isEmpty, manager.activeRoutes.contains(where: {
+            deleted.contains($0.destination) && !AppRouteSource.isAppRoute($0.source)
+        }) else { return }
+        racedRestores += 1
+        manager.log(.warning, "Per-app routing (Routes): a listed route started using an address while Routes removed it; restoring it")
+        Task { await manager.reconcileMissingRoutes() }
     }
 
     /// Of the addresses the helper kept, those still our host route through `gateway`: the delete
@@ -702,6 +720,7 @@ final class AppRoutesEngine: ObservableObject {
                     if let reply = await helper.removeAppRoutes(free, gateway: gw) {
                         let stuck = stillOurs(reply.kept, gateway: gw)
                         removed += reply.removed.count
+                        restoreIfRaced(Set(reply.removed))
                         confirmed.formUnion(free.filter { !stuck.contains($0) })
                         if !stuck.isEmpty { failed = true }
                     } else {

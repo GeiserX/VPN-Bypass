@@ -137,8 +137,10 @@ final class WildcardForwarder {
 
     /// Whether a wildcard learned this route since the last drain: the app does not know yet
     /// that a wildcard relies on it, so a per-app release must leave it (`removeAppRoutes`).
+    /// Only while the forwarder runs: a stopped one serves no wildcard, and its records wait for
+    /// a drain that may never come, so they must not keep a per-app route for ever.
     func learnedSinceDrain(ip: String, gateway: String) -> Bool {
-        queue.sync { learned.contains { $0.ip == ip && $0.gateway == gateway } }
+        queue.sync { udpListener != nil && learned.contains { $0.ip == ip && $0.gateway == gateway } }
     }
 
     /// The routes learned since the last drain, and whether the forwarder runs. Renews the lease.
