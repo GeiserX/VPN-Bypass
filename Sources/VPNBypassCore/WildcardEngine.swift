@@ -602,12 +602,42 @@ final class WildcardEngine {
             givenUp += 1
         }
         var adopted: [LearnedWildcardRoute] = []
+        let blocks = Set(manager.ruleBlocks.map(\.destination)).union(manager.blockedDestinations)
+        // Every wildcard the address was learned for that the plan still learns it for.
+        func learners(_ ip: String, _ gateway: String) -> [String] {
+            let learned = straySuffixes[ip].flatMap { $0.gateway == gateway ? $0.suffixes : nil } ?? []
+            return learned.filter { successorLearns(ip: ip, suffix: $0, gateway: gateway) }.sorted()
+        }
         for (ip, gateway) in pendingStrays {
             let route = hosts[ip]
             // Another program's host route there (untagged) replaced ours: not ours to delete.
-            // Ours through another gateway: a successor's. A tracked route or a block: its owner's.
+            // Ours through another gateway: a successor's.
             let replaced = route.map { !$0.isOurs || Self.gatewayString($0) != gateway } ?? false
-            if committed.contains(ip) || replaced {
+            if replaced {
+                forgetStray(ip)
+                continue
+            }
+            // A tracked route or a block: its owner's. A tracked route may be one wildcard's that
+            // another one sharing the address also learned (a tick committed it for one of
+            // them): it is recorded under every other wildcard still served too, so removing the
+            // first one later does not take the route the other one answered with. Not for a
+            // block, and not while a Remove All is still running (which would forget it) or
+            // before a resumed engine has its plan: those wait.
+            if committed.contains(ip) {
+                if !blocks.contains(ip), route != nil {
+                    if !suspended && !planReady && !manager.isShuttingDown {
+                        wait(ip, gateway: gateway)
+                        continue
+                    }
+                    let also = learners(ip, gateway)
+                    if !also.isEmpty {
+                        if clearing > 0 {
+                            wait(ip, gateway: gateway, counted: false)
+                            continue
+                        }
+                        adopted += also.map { LearnedWildcardRoute(ip: ip, suffix: $0, gateway: gateway) }
+                    }
+                }
                 forgetStray(ip)
                 continue
             }
@@ -630,16 +660,15 @@ final class WildcardEngine {
             }
             // Every wildcard the address was learned for that the plan still learns it for: one
             // is enough to keep it, and each one records it.
-            let learned = straySuffixes[ip].flatMap { $0.gateway == gateway ? $0.suffixes : nil } ?? []
-            let learners = learned.filter { successorLearns(ip: ip, suffix: $0, gateway: gateway) }
-            if !learners.isEmpty {
+            let keep = learners(ip, gateway)
+            if !keep.isEmpty {
                 // Remove All ends by itself: this wait is not counted toward giving up.
                 if clearing > 0 {
                     wait(ip, gateway: gateway, counted: false)
                     continue
                 }
                 if route != nil {
-                    adopted += learners.sorted().map { LearnedWildcardRoute(ip: ip, suffix: $0, gateway: gateway) }
+                    adopted += keep.map { LearnedWildcardRoute(ip: ip, suffix: $0, gateway: gateway) }
                 }
                 forgetStray(ip)
             }

@@ -1573,6 +1573,47 @@ final class LearnedWildcardRouteTests: XCTestCase {
         XCTAssertEqual(calls, [["34.9.5.6"]], "a stray was kept by a plan from before the suspension")
     }
 
+    /// A stray a tick has already committed under one wildcard is recorded under every other
+    /// wildcard still served that learned the same address, so removing the first one later does
+    /// not take the route the other answered with. A block on the address is left alone.
+    func testAStrayCommittedForOneWildcardIsRecordedForTheOthersThatShareIt() async {
+        let rm = RouteManager.shared
+        let engine = rm.wildcards
+        await engine.routesCleared()
+        let saved = engine.kernelTable
+        defer { engine.kernelTable = saved; rm.ruleBlocks = []; rm.recentAppDeletes = [:] }
+        func ours(_ ip: String, _ gateway: String) -> RouteKernel.KernelRoute {
+            RouteKernel.KernelRoute(destination: WildcardIPv4.parse(ip)!, prefix: nil,
+                                    gatewayAddress: WildcardIPv4.parse(gateway)!,
+                                    gatewayInterfaceIndex: nil, flags: RTF_PROTO1 | RTF_HOST)
+        }
+        engine.kernelTable = { [ours("34.9.2.1", "192.168.10.1"), ours("34.9.2.2", "192.168.10.1")] }
+        var calls: [[String]] = []
+        rm.removeRoutesBatchOverrideForTests = { dests in
+            calls.append(dests.sorted())
+            return (dests.count, 0, [], nil)
+        }
+        let plan = ["example.com", "other.org"].map {
+            WildcardSpec(suffix: $0, gateway: "192.168.10.1", upstream: ["192.168.10.1"], interface: "en0")
+        }
+        XCTAssertTrue(rm.acquireRouteOperation())
+        engine.record(["example.com", "other.org"].flatMap { suffix in
+            ["34.9.2.1", "34.9.2.2"].map { LearnedWildcardRoute(ip: $0, suffix: suffix, gateway: "192.168.10.1") }
+        })
+        engine.resumeForTests(planned: plan)
+        // A tick committed 34.9.2.1 under example.com; 34.9.2.2 is a block's.
+        rm.activeRoutes.append(.init(destination: "34.9.2.1", gateway: "192.168.10.1", source: "*.example.com", timestamp: Date()))
+        rm.ruleBlocks = [.init(destination: "34.9.2.2", gateway: "", source: "block.example.net", timestamp: Date())]
+        rm.releaseRouteOperation()
+        await engine.strayRemovalForTests?.value
+        XCTAssertTrue(calls.isEmpty, "an owned stray was deleted")
+        XCTAssertEqual(Set(rm.activeRoutes.filter { $0.destination == "34.9.2.1" }.map(\.source)), ["*.example.com", "*.other.org"],
+                       "the other wildcard that shares the address was not recorded")
+        XCTAssertTrue(rm.activeRoutes.filter { $0.destination == "34.9.2.2" }.isEmpty, "a block's address was adopted")
+        XCTAssertEqual(engine.pendingStrayCount, 0)
+        await engine.routesCleared()
+    }
+
     /// Every stray delete call is sent before any reply is awaited: at quit a call that waited
     /// for the one before it could be cut off by the quit deadline.
     func testStrayDeletesAreAllSentBeforeAnyReplyIsAwaited() async {
