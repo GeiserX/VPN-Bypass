@@ -42,6 +42,10 @@ final class WildcardEngine {
     private var syncTask: Task<Void, Never>?
     private var syncAgain = false
     private var draining = false
+    /// Moves at every Remove All. A tick's drain reply that comes back after one is not adopted
+    /// (Remove All took its routes, and the policy may have changed since): its routes are
+    /// taken out like those of a drain while suspended.
+    private var drainGeneration = 0
     /// The kernel table adoption reads; tests hand in their own.
     var kernelTable: () -> [RouteKernel.KernelRoute]? = RouteKernel.currentTable
 
@@ -55,7 +59,8 @@ final class WildcardEngine {
     var dnsFacts: WildcardDNSFacts {
         let selection = WildcardPlanner.selection(manager.config)
         let configured = selection.items
-        return WildcardDNSFacts(configured: configured.count,
+        // A wildcard the selection leaves out is still configured (its skip reason counts too).
+        return WildcardDNSFacts(configured: Set(configured.map(\.suffix)).union(selection.leftOut.keys).count,
                                 served: served.count,
                                 skipped: Self.currentSkipped(lastSkipped, configured: configured, leftOut: selection.leftOut),
                                 usesLocalServer: served.contains(where: { $0.localUpstream }))
@@ -111,6 +116,7 @@ final class WildcardEngine {
     /// listed domains forget theirs.
     func routesCleared() async {
         suspended = true
+        drainGeneration &+= 1
         lastConfigured = nil
         stopTimer()
         if !ledger.seen.isEmpty {
@@ -119,16 +125,18 @@ final class WildcardEngine {
         }
         // Sent even when we believe nothing is served: a helper the app lost track of may
         // still be answering, and its files must go before the app does.
-        if HelperManager.shared.isHelperInstalled, sentSpecs != [] {
+        guard HelperManager.shared.isHelperInstalled else { return }
+        if sentSpecs != [] {
             let result = await HelperManager.shared.setWildcards([], guard: WildcardSafetyGuard())
             sentSpecs = result.ok ? [] : nil
             servedSpecs = sentSpecs
-            // A lookup that finished just before the stop may have added a route the app has
-            // not drained yet. Nothing installs after the stop, so one drain gets them all;
-            // `record` takes them out again while suspended.
-            if result.ok, let drained = await HelperManager.shared.drainWildcardRoutes() {
-                record(drained.routes)
-            }
+        }
+        // A lookup that finished just before the stop may have added a route the app has not
+        // drained yet; `record` takes them out again while suspended. Drained whatever the
+        // stop's outcome (its reply lost, or nothing believed served): the helper's undrained
+        // routes are still in the kernel either way.
+        if let drained = await HelperManager.shared.drainWildcardRoutes() {
+            record(drained.routes)
         }
     }
 
@@ -336,7 +344,12 @@ final class WildcardEngine {
         guard !draining, !manager.isShuttingDown else { return }
         draining = true
         defer { draining = false }
+        let generation = drainGeneration
         guard let drained = await HelperManager.shared.drainWildcardRoutes() else { return }
+        guard generation == drainGeneration else {
+            removeStrays(drained.routes)
+            return
+        }
         if !drained.running && isServing {
             // The helper restarted and lost its list (and removed its files): set it again.
             helperRestarted()
@@ -360,9 +373,7 @@ final class WildcardEngine {
     func record(_ routes: [LearnedWildcardRoute]) {
         guard !routes.isEmpty else { return }
         if suspended {
-            let tracked = Set(manager.activeRoutes.map(\.destination))
-            let stray = Array(Set(routes.map(\.ip)).subtracting(tracked))
-            if !stray.isEmpty { Task { _ = await manager.removeRoutesBatchVia(stray) } }
+            removeStrays(routes)
             return
         }
         let now = Date()
@@ -378,6 +389,18 @@ final class WildcardEngine {
             }
         }
         ledgerDirty = true
+    }
+
+    /// Takes out learned routes no entry tracks, as after a Remove All. Which ones is decided
+    /// when the removal runs, so an entry that started using an address meanwhile keeps it.
+    private func removeStrays(_ routes: [LearnedWildcardRoute]) {
+        guard !routes.isEmpty else { return }
+        let ips = Set(routes.map(\.ip))
+        Task {
+            let tracked = Set(self.manager.activeRoutes.map(\.destination)).union(self.manager.pendingKernelAdds)
+            let stray = Array(ips.subtracting(tracked))
+            if !stray.isEmpty { _ = await self.manager.removeRoutesBatchVia(stray) }
+        }
     }
 
     // MARK: - Keeping learned routes right
