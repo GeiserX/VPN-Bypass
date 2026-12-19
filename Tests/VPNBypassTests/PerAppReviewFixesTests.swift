@@ -171,7 +171,7 @@ final class PerAppReviewFixesTests: XCTestCase {
 
     func testEngineOffSaysWhatIsLeft() {
         XCTAssertEqual(ControlSurface.routesOffMessage(.init(remaining: 0, inFlight: 0, settled: true)),
-                       "per-app routing (routes) is off; its routes were removed")
+                       "per-app routing (routes) is off; its routes were removed (an address a listed or wildcard entry also uses keeps its route for that entry)")
         let left = ControlSurface.routesOffMessage(.init(remaining: 2, inFlight: 1, settled: false))
         XCTAssertFalse(left.contains("were removed"), left)
         XCTAssertTrue(left.contains("2 of its routes are not removed yet"), left)

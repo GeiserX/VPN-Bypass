@@ -532,7 +532,7 @@ public enum AppRoutesState: Equatable, Sendable {
    - once per change, info: `"Wildcards around the VPN ask the DNS server on this Mac (127.0.0.54): en3 has no other and Fallback DNS has no IPv4 server"`
 4. **`WildcardEngine.sync`** (`:205-216`) parses `"!local-…:"` entries from `result.unserved` separately from foreign-file suffixes.
 5. **Leak properties:**
-   - No query goes to the VPN provider's resolver, unless the user's own local resolver forwards there. The owner of the loopback resolver is not checked (L8, R15).
+   - No query goes to the VPN provider's resolver, unless the user's own local resolver forwards there, or the loopback resolver is the VPN provider's own: its owner is not checked (L8), so a VPN product's process listening there is asked directly and sees those names (R15).
    - DNSCrypt's own upstream traffic stays encrypted inside utun10.
    - Learned routes still go via 192.168.1.254 and pass `WildcardSafetyGuard`.
    - Trade-off, documented: CDN answers are chosen from the DNSCrypt server's location.
@@ -629,7 +629,7 @@ Method                          [ System extension | Routes ]
 | `engine.status` | no | Line 1: `per-app routing: active  method: routes  switch: on  app rules: 2`. Line 2: `  routes: 14 addresses for 2 running apps; via VPN 2; ipv6 5; no address 0; unreadable 0; refused notPublic 3, routedOtherwise 1`. Line 3: `  routes are per address: any app that reaches these addresses skips the VPN too`. Plus `  no app to route: <cause>` when `appRules == 0` (both methods). |
 | `engine.method method=routes\|extension` (alias `systemExtension`) | yes | `setMethod`; replies `ControlResult.engine`; otherwise `invalid_args` |
 | `engine.on [method=…] [anyway=yes]` | yes | Method-aware. `anyway=yes` under Routes → `invalid_args` "anyway applies to the system extension method". The `unavailable` refusal applies only to the extension. |
-| `engine.off` | yes | Routes: "per-app routing (routes) is off; its routes were removed" |
+| `engine.off` | yes | Routes: "per-app routing (routes) is off; its routes were removed (an address a listed or wildcard entry also uses keeps its route for that entry)" |
 | `engine.remove` | yes | Unchanged; allowed under either method |
 | `engine.routes` (new) | **no** (added to `CommandRouter.isMutating`'s read-only list, `:321-327`) | One line per route: `151.101.1.1  IINA (com.colliderli.iina)  via 192.168.1.254  last seen 2 s ago  goes in ≤10 min` |
 | `app.list` | no | `ControlApp` gains `running: Bool?`, `routedAddresses: Int?` |

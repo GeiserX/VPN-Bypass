@@ -289,6 +289,22 @@ final class AppRoutesRouteManagerTests: XCTestCase {
         XCTAssertTrue(rm.activeRoutes.isEmpty)
     }
 
+    /// The first guarded release keeps a route a wildcard answered with until the app drains the
+    /// record; once Remove All has stopped the forwarder, the route goes (a quit left it before).
+    func testRemoveAllRoutesReleasesAPerAppRouteAWildcardHeldAfterTheForwarderStops() async {
+        let fake = FakeAppRoutesHelper()
+        fake.ours = ["2.2.2.2": gw]
+        fake.keepOnce = ["2.2.2.2"]
+        rm.appRoutes.helper = fake
+        rm.removeRoutesBatchOverrideForTests = { dests in (dests.count, 0, [], nil) }
+        rm.activeRoutes = [route("2.2.2.2", appSource)]
+        await rm.removeAllRoutes()
+        XCTAssertNil(fake.ours["2.2.2.2"], "Remove All left the per-app route a wildcard had held")
+        XCTAssertTrue(rm.activeRoutes.isEmpty)
+        XCTAssertEqual(fake.removes.count, 2)
+        XCTAssertEqual(rm.lastRouteChange?.failedCount, 0, "the second release's removal is not reported as left")
+    }
+
     func testRemoveAllRoutesSuspendsTheRoutesMethodBeforeItsFirstAwait() async {
         let fake = FakeAppRoutesHelper()
         rm.appRoutes.helper = fake
@@ -407,7 +423,7 @@ final class AppRoutesRouteManagerTests: XCTestCase {
         rm.activeRoutes = [route("2.2.2.2", appSource)]
         let response = await ControlSurface.engine("engine.off")
         XCTAssertEqual(response?.ok, true)
-        XCTAssertEqual(response?.result?.message, "per-app routing (routes) is off; its routes were removed")
+        XCTAssertEqual(response?.result?.message, "per-app routing (routes) is off; its routes were removed (an address a listed or wildcard entry also uses keeps its route for that entry)")
         XCTAssertNil(fake.ours["2.2.2.2"])
     }
 

@@ -23,6 +23,8 @@ final class FakeAppRoutesHelper: AppRoutesHelper {
     var answerRemoves = true
     /// Our routes whose delete fails: kept, and still ours in the table.
     var stuck: Set<String> = []
+    /// Kept on the first delete only, still ours (a wildcard's record that waits for a drain).
+    var keepOnce: Set<String> = []
     /// Runs inside the add, before the answer (a teardown racing the call).
     var duringAdd: (@MainActor () async -> Void)?
     /// Runs inside the remove, before the answer (a learning tick racing the delete).
@@ -55,6 +57,10 @@ final class FakeAppRoutesHelper: AppRoutesHelper {
         var removed: [String] = []
         var kept: [String] = []
         for ip in ips {
+            if keepOnce.remove(ip) != nil {
+                kept.append(ip)
+                continue
+            }
             if others[ip] != nil || (ours[ip] != nil && ours[ip] != gateway) || stuck.contains(ip) {
                 kept.append(ip)
             } else {

@@ -3256,16 +3256,6 @@ final class RouteManager: ObservableObject {
         clearRouteCheck()
         dnsCache.removeAll()
         lastUpdate = Date()
-        // A removal with nothing installed is a no-op and must not hide the last apply's result.
-        // Per-app routes count as installed: removing only those is an operation too.
-        if !destinations.isEmpty || !appDestinations.isEmpty {
-            let appFailed = Self.appRemovalFailures(before: appDestinations, after: activeRoutes)
-            let newAppFailed = appFailed.subtracting(failedDests)
-            let failures = removeFailures + RouteFailure.batch(.notRemoved, failed: newAppFailed, sources: routedFor, error: nil)
-            lastRouteChange = RouteChangeOutcome(kind: .removedAll, at: Date(), routeCount: routedAddressCount,
-                                                 failedCount: failedDests.union(appFailed).count, failures: failures)
-        }
-
         if config.manageHostsFile {
             if activeRoutes.isEmpty {
                 await cleanHostsFile()
@@ -3280,6 +3270,24 @@ final class RouteManager: ObservableObject {
 
         // The forwarder stops with the routes, and its resolver files go with it.
         await wildcards.routesCleared()
+        // The guarded release above keeps a per-app route a wildcard answered with just before
+        // the stop, until the app drains that record (`learnedSinceDrain`). The forwarder is
+        // stopped now and its record no longer counts, so release what is left: otherwise a quit
+        // leaves the route until the next launch.
+        if activeRoutes.contains(where: { AppRouteSource.isAppRoute($0.source) }) {
+            await appRoutes.releaseForRemoveAll()
+        }
+
+        // A removal with nothing installed is a no-op and must not hide the last apply's result.
+        // Per-app routes count as installed: removing only those is an operation too. After the
+        // second per-app release, so a route it removed is not reported as left.
+        if !destinations.isEmpty || !appDestinations.isEmpty {
+            let appFailed = Self.appRemovalFailures(before: appDestinations, after: activeRoutes)
+            let newAppFailed = appFailed.subtracting(failedDests)
+            let failures = removeFailures + RouteFailure.batch(.notRemoved, failed: newAppFailed, sources: routedFor, error: nil)
+            lastRouteChange = RouteChangeOutcome(kind: .removedAll, at: Date(), routeCount: routedAddressCount,
+                                                 failedCount: failedDests.union(appFailed).count, failures: failures)
+        }
         // The Routes method waits for the next apply.
         await appRoutes.routesCleared()
 

@@ -289,7 +289,7 @@ public enum ControlSurface {
         if outcome.superseded {
             return "per-app routing (routes) was turned off, but another command changed per-app routing before its routes were all removed; engine.status shows the state now and engine.routes the routes it holds"
         }
-        if outcome.settled { return "per-app routing (routes) is off; its routes were removed" }
+        if outcome.settled { return "per-app routing (routes) is off; its routes were removed (an address a listed or wildcard entry also uses keeps its route for that entry)" }
         var left: [String] = []
         if outcome.remaining > 0 { left.append("\(outcome.remaining) of its routes are not removed yet") }
         if outcome.lastRun > 0 { left.append("\(outcome.lastRun) routes from the last run are not cleaned up yet") }
