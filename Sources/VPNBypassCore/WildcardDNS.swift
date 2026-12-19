@@ -1208,14 +1208,17 @@ public struct WildcardDrainAck: Equatable, Sendable {
 public struct LearnedHandover: Sendable {
     public let instance: String
     private var next = 1
+    /// In record order; the live ones start at `head` (dropped ones are compacted in batches).
     private var entries: [(seq: Int, route: LearnedWildcardRoute)] = []
+    private var head = 0
     private var waiting: Set<LearnedWildcardRoute> = []
+    private var live: ArraySlice<(seq: Int, route: LearnedWildcardRoute)> { entries[head...] }
 
     public init(instance: String = UUID().uuidString) {
         self.instance = instance
     }
 
-    public var isEmpty: Bool { entries.isEmpty }
+    public var isEmpty: Bool { live.isEmpty }
 
     /// The most records kept. The app confirms every 5 s, and the forwarder stops two minutes
     /// after its last drain, so only an app that stopped draining comes near it; past it the
@@ -1227,20 +1230,32 @@ public struct LearnedHandover: Sendable {
         guard waiting.insert(route).inserted else { return }
         entries.append((next, route))
         next += 1
-        if entries.count > Self.maxEntries {
-            let dropped = entries.count - Self.maxEntries
-            for entry in entries.prefix(dropped) { waiting.remove(entry.route) }
-            entries.removeFirst(dropped)
+        if entries.count - head > Self.maxEntries {
+            waiting.remove(entries[head].route)
+            head += 1
+            compact()
         }
+    }
+
+    /// Drops the dead prefix once it is as long as the cap: amortized O(1) per record.
+    private mutating func compact() {
+        guard head >= Self.maxEntries else { return }
+        entries.removeFirst(head)
+        head = 0
     }
 
     /// Drops the records `ack` confirms, then hands out the rest with the receipt to send back.
     public mutating func hand(acknowledging ack: WildcardDrainAck?) -> (routes: [LearnedWildcardRoute], ack: WildcardDrainAck) {
         if let ack, ack.instance == instance {
-            for entry in entries where entry.seq <= ack.last { waiting.remove(entry.route) }
-            entries.removeAll { $0.seq <= ack.last }
+            // In seq order: the confirmed ones are a prefix of the live ones.
+            while head < entries.count, entries[head].seq <= ack.last {
+                waiting.remove(entries[head].route)
+                head += 1
+            }
+            entries.removeFirst(head)
+            head = 0
         }
-        return (entries.map { $0.route }, WildcardDrainAck(instance: instance, last: next - 1))
+        return (live.map { $0.route }, WildcardDrainAck(instance: instance, last: next - 1))
     }
 
     /// Hands out everything and forgets it, with a receipt that confirms nothing left: the drain
@@ -1253,9 +1268,10 @@ public struct LearnedHandover: Sendable {
     public mutating func handAll() -> [LearnedWildcardRoute] {
         defer {
             entries.removeAll()
+            head = 0
             waiting.removeAll()
         }
-        return entries.map { $0.route }
+        return live.map { $0.route }
     }
 
     /// Whether a record for this address and gateway waits for the app's receipt.

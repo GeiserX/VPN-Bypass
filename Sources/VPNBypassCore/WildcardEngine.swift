@@ -44,9 +44,6 @@ final class WildcardEngine {
     private var draining = false
     /// The receipt of the last drain whose routes were recorded, sent with the next drain.
     private var drainAck: WildcardDrainAck?
-    /// Moves at every Remove All: a tick's drain reply that comes back after one is dropped,
-    /// unrecorded and unconfirmed, and the stop's own drain hands its routes out instead.
-    private var drainGeneration = 0
     /// The kernel table adoption reads; tests hand in their own.
     var kernelTable: () -> [RouteKernel.KernelRoute]? = RouteKernel.currentTable
 
@@ -116,7 +113,6 @@ final class WildcardEngine {
     /// listed domains forget theirs.
     func routesCleared() async {
         suspended = true
-        drainGeneration &+= 1
         lastConfigured = nil
         stopTimer()
         if !ledger.seen.isEmpty {
@@ -343,9 +339,7 @@ final class WildcardEngine {
         guard !draining, !manager.isShuttingDown else { return }
         draining = true
         defer { draining = false }
-        let generation = drainGeneration
         guard let drained = await HelperManager.shared.drainWildcardRoutes(acknowledging: drainAck) else { return }
-        guard generation == drainGeneration else { return }
         if !drained.running && isServing {
             // The helper restarted and lost its list (and removed its files): set it again.
             helperRestarted()
@@ -393,10 +387,12 @@ final class WildcardEngine {
         ledgerDirty = true
     }
 
-    /// Takes out routes the helper learned after a Remove All. Through the guarded delete when
-    /// the helper has it (2.12.0): only our tagged host route through the learned gateway goes,
-    /// so a route another program put at the address since is left. An older helper only has
-    /// the delete by destination, as before.
+    /// Takes out routes the helper learned after a Remove All (a drain reply that came back after
+    /// it included). Through the guarded delete when the helper has it (2.12.0): only our tagged
+    /// host route through the learned gateway goes, so a route another program put at the address
+    /// since is left. No answer, an older helper or an interface route: the delete by
+    /// destination, as before. An address an entry started using meanwhile is put back
+    /// (`restoreAfterAppDelete`), as after a per-app delete.
     private func removeStrays(_ strays: [LearnedWildcardRoute]) async {
         let helper = HelperManager.shared
         guard helper.supportsAppRoutes else {
@@ -411,7 +407,12 @@ final class WildcardEngine {
         for (gateway, routes) in byGateway.sorted(by: { $0.key < $1.key }) {
             let ips = Array(Set(routes.map(\.ip))).sorted()
             for start in stride(from: 0, to: ips.count, by: 64) {
-                _ = await helper.removeAppRoutes(Array(ips[start..<min(start + 64, ips.count)]), gateway: gateway)
+                let chunk = Array(ips[start..<min(start + 64, ips.count)])
+                guard let reply = await helper.removeAppRoutes(chunk, gateway: gateway) else {
+                    _ = await manager.removeRoutesBatchVia(chunk)
+                    continue
+                }
+                manager.restoreAfterAppDelete(Set(reply.removed))
             }
         }
     }
