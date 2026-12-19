@@ -3275,7 +3275,17 @@ final class RouteManager: ObservableObject {
         // stopped now and its record no longer counts, so release what is left: otherwise a quit
         // leaves the route until the next launch.
         if activeRoutes.contains(where: { AppRouteSource.isAppRoute($0.source) }) {
+            let appBefore = Set(activeRoutes.filter { AppRouteSource.isAppRoute($0.source) }.map(\.destination))
             await appRoutes.releaseForRemoveAll()
+            // An address whose per-app entry went here was free of any other entry (a committed
+            // owner would have taken it at the first release), so the guarded delete confirmed
+            // it holds no route of ours. A generic delete that failed there before (the address
+            // of a listed add still in flight, left to it by the first release) is moot now.
+            let released = appBefore.subtracting(activeRoutes.filter { AppRouteSource.isAppRoute($0.source) }.map(\.destination))
+            if !released.isEmpty {
+                failedDests.subtract(released)
+                removeFailures.removeAll { released.contains($0.target) }
+            }
         }
 
         // A removal with nothing installed is a no-op and must not hide the last apply's result.

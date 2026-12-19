@@ -309,6 +309,30 @@ final class AppRoutesRouteManagerTests: XCTestCase {
         XCTAssertEqual(rm.lastRouteChange?.failedCount, 0, "the second release's removal is not reported as left")
     }
 
+    /// A per-app route at the address of a listed add still in flight is left to that add by the
+    /// first release. When the generic delete of that address then fails, the second release's
+    /// guarded delete takes our route, and the outcome must not report the address as left.
+    func testRemoveAllDoesNotReportAnAddressTheSecondReleaseCleared() async {
+        let fake = FakeAppRoutesHelper()
+        fake.ours = ["2.2.2.2": gw]
+        rm.appRoutes.helper = fake
+        let savedTable = rm.appRoutes.kernelTable
+        defer { rm.appRoutes.kernelTable = savedTable }
+        rm.appRoutes.kernelTable = { fake.table }
+        rm.activeRoutes = [route("2.2.2.2", appSource), route("3.3.3.3", "example.com")]
+        rm.pendingKernelAdds = ["2.2.2.2"]
+        rm.removeRoutesBatchOverrideForTests = { dests in
+            let failed = dests.filter { $0 == "2.2.2.2" }
+            return (dests.count - failed.count, failed.count, failed, failed.isEmpty ? nil : "busy")
+        }
+        await rm.removeAllRoutes()
+        XCTAssertEqual(fake.removes.count, 1, "the second release ran the guarded delete")
+        XCTAssertNil(fake.ours["2.2.2.2"])
+        XCTAssertTrue(rm.activeRoutes.isEmpty)
+        XCTAssertEqual(rm.lastRouteChange?.failedCount, 0, "an address the guarded delete cleared was reported as left")
+        XCTAssertFalse(rm.lastRouteChange?.failures.contains { $0.target == "2.2.2.2" } ?? true)
+    }
+
     func testRemoveAllRoutesSuspendsTheRoutesMethodBeforeItsFirstAwait() async {
         let fake = FakeAppRoutesHelper()
         rm.appRoutes.helper = fake
