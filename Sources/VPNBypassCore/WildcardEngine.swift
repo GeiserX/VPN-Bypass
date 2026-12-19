@@ -256,6 +256,9 @@ final class WildcardEngine {
         guard !manager.isShuttingDown else { return }
         // A pass that began before a Remove All plans for the policy before it: not recorded.
         let generation = drainGeneration
+        // The policy may have changed (that is why a pass runs): no stray is decided under the
+        // last plan until this pass has made its own.
+        planReady = false
         let config = manager.config
         // One planner pass for the whole sync: the rows read its refusals, and the plan its wildcards.
         let selection = WildcardPlanner.selection(config)
