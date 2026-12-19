@@ -1143,6 +1143,51 @@ final class LearnedWildcardRouteTests: XCTestCase {
         XCTAssertEqual(rm.activeRoutes.filter { $0.destination == "34.7.7.7" }.map(\.gateway), ["iface:utun4"], "a new gateway replaces the old")
     }
 
+    /// After a Remove All, drained routes no entry tracks are taken out. An address an add is
+    /// still out for (listed or per-app) stays, and an entry that starts tracking one while the
+    /// delete is out gets its route back.
+    func testStraysKeepAddsStillOutAndRestoreAnOwnerThatJoinsDuringTheDelete() async {
+        let rm = RouteManager.shared
+        let engine = rm.wildcards
+        await engine.routesCleared()
+        XCTAssertTrue(engine.suspended)
+        defer {
+            rm.pendingKernelAdds = []
+            rm.pendingAppKernelAdds = [:]
+            rm.recentAppDeletes = [:]
+            rm.reconcileTableForTests = nil
+            rm.addRoutesBatchOverrideForTests = nil
+        }
+        rm.pendingKernelAdds = ["34.3.3.1"]
+        rm.pendingAppKernelAdds = ["34.3.3.2": "192.168.10.1"]
+        var removed: [String] = []
+        var added: [String] = []
+        let deleted = expectation(description: "the stray delete ran")
+        rm.removeRoutesBatchOverrideForTests = { dests in
+            removed += dests
+            // A listed entry starts relying on the address while the delete is out.
+            rm.activeRoutes.append(.init(destination: "34.3.3.3", gateway: "192.168.10.1", source: "late.example.org", timestamp: Date()))
+            deleted.fulfill()
+            return (dests.count, 0, [], nil)
+        }
+        rm.reconcileTableForTests = { [] }
+        rm.addRoutesBatchOverrideForTests = { batch in
+            added += batch.map(\.destination)
+            return (batch.count, 0, [], nil)
+        }
+        engine.record(["34.3.3.1", "34.3.3.2", "34.3.3.3"].map {
+            LearnedWildcardRoute(ip: $0, suffix: "example.com", gateway: "192.168.10.1")
+        })
+        await fulfillment(of: [deleted], timeout: 5)
+        for _ in 0..<50 where added.isEmpty {
+            await Task.yield()
+            await rm.appDeleteRestore?.value
+        }
+        XCTAssertEqual(removed, ["34.3.3.3"], "an address an add is still out for was taken out")
+        XCTAssertEqual(added, ["34.3.3.3"], "the owner that joined during the delete lost its route")
+        XCTAssertTrue(rm.activeRoutes.filter { $0.source == "*.example.com" }.isEmpty, "a stray was adopted")
+    }
+
     /// A day-old route whose kernel removal failed is still installed: it keeps its entry and
     /// its ledger line, so the next expiry pass tries again instead of forgetting it.
     func testAnExpiredRouteWhoseRemovalFailedIsKeptForTheNextPass() async {

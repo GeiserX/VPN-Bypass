@@ -6574,7 +6574,7 @@ final class RouteManager: ObservableObject {
         // The watch stays until a restore has run: a busy route gate retries it on release, and
         // Remove All when it ends (a restore during it would put back what it just deleted).
         if isApplyingRoutes || removingAll > 0 { joinedOwnerRestorePending = true; return }
-        log(.warning, "Per-app routing (Routes): a route started using an address Routes had just removed; restoring it")
+        log(.warning, "A route started using an address that per-app routing (Routes) or a wildcard cleanup had just removed; restoring it")
         joinedOwnerRestoreRunning = true
         appDeleteRestore = Task { [weak self] in
             guard let self else { return }

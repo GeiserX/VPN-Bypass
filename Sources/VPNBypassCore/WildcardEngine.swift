@@ -123,21 +123,26 @@ final class WildcardEngine {
             ledger = WildcardLedger()
             saveLedger()
         }
-        // Sent even when we believe nothing is served: a helper the app lost track of may
-        // still be answering, and its files must go before the app does.
         guard HelperManager.shared.isHelperInstalled else { return }
-        if sentSpecs != [] {
-            let result = await HelperManager.shared.setWildcards([], guard: WildcardSafetyGuard())
-            sentSpecs = result.ok ? [] : nil
-            servedSpecs = sentSpecs
-        }
         // A lookup that finished just before the stop may have added a route the app has not
-        // drained yet; `record` takes them out again while suspended. Drained whatever the
-        // stop's outcome (its reply lost, or nothing believed served): the helper's undrained
-        // routes are still in the kernel either way.
-        if let drained = await HelperManager.shared.drainWildcardRoutes() {
-            record(drained.routes)
+        // drained yet, so the stop is followed by a drain whatever its outcome (its reply lost,
+        // or nothing believed served): the helper's undrained routes are in the kernel either
+        // way. Their routes are taken out, never adopted, even when an apply resumed the engine
+        // while the drain was out. The drain also renews the forwarder's lease, so one it finds
+        // still running (the stop failed, or the app had lost track of it) is stopped once more
+        // and drained again, rather than left serving routes no drain would collect.
+        for attempt in 0..<2 {
+            if attempt > 0 || sentSpecs != [] {
+                let result = await HelperManager.shared.setWildcards([], guard: WildcardSafetyGuard())
+                sentSpecs = result.ok ? [] : nil
+                servedSpecs = sentSpecs
+            }
+            guard let drained = await HelperManager.shared.drainWildcardRoutes() else { return }
+            removeStrays(drained.routes)
+            // An apply that resumed the engine meanwhile owns the forwarder now.
+            guard drained.running, suspended else { return }
         }
+        manager.log(.warning, "Wildcards: the helper's DNS forwarder did not stop; it stops by itself within about two minutes")
     }
 
     /// A new helper started (an update landed) without the old one's wildcard list, and the old
@@ -392,14 +397,22 @@ final class WildcardEngine {
     }
 
     /// Takes out learned routes no entry tracks, as after a Remove All. Which ones is decided
-    /// when the removal runs, so an entry that started using an address meanwhile keeps it.
+    /// when the removal runs, so an entry that started using an address meanwhile keeps it,
+    /// an add still out (listed or per-app) included. An entry that starts tracking one while
+    /// the delete is out gets its route back (`RouteManager.restoreAfterAppDelete`, R18).
     private func removeStrays(_ routes: [LearnedWildcardRoute]) {
         guard !routes.isEmpty else { return }
         let ips = Set(routes.map(\.ip))
         Task {
-            let tracked = Set(self.manager.activeRoutes.map(\.destination)).union(self.manager.pendingKernelAdds)
+            let manager = self.manager
+            let tracked = Set(manager.activeRoutes.map(\.destination))
+                .union(manager.pendingKernelAdds)
+                .union(manager.pendingAppKernelAdds.keys)
             let stray = Array(ips.subtracting(tracked))
-            if !stray.isEmpty { _ = await self.manager.removeRoutesBatchVia(stray) }
+            guard !stray.isEmpty else { return }
+            // Every address is watched, a failed one too: a delete that timed out may have run.
+            _ = await manager.removeRoutesBatchVia(stray)
+            manager.restoreAfterAppDelete(Set(stray))
         }
     }
 
