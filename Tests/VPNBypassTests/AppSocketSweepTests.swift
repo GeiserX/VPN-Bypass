@@ -106,7 +106,8 @@ final class AppSocketSweepTests: XCTestCase {
         XCTAssertEqual(c?.remote, "80.249.99.148")
         XCTAssertEqual(c?.proxied, true)
         XCTAssertEqual(c?.learns, true, "its server is learned, as an ESTABLISHED one is")
-        XCTAssertEqual(c?.isEstablished, true)
+        XCTAssertEqual(c?.proto, .tcp(state: AppSocketSweep.tcpEstablished), "in use, as ESTABLISHED")
+        XCTAssertEqual(c?.isEstablished, false, "never evidence for the direct-path check")
         XCTAssertEqual(c?.isSynSent, false)
         XCTAssertEqual(c?.direct, false, "the local address the routing table gave it is a tunnel's")
         let routed = classify(tcp(0, .v4("80.249.99.148", "192.168.1.20"), port: 80, soState: divertConnected))
@@ -118,7 +119,8 @@ final class AppSocketSweepTests: XCTestCase {
         XCTAssertEqual(c?.remote, "80.249.99.148")
         XCTAssertEqual(c?.proxied, true)
         XCTAssertEqual(c?.learns, true)
-        XCTAssertEqual(c?.isSynSent, true, "the direct-path check sees a proxied dial that never connects")
+        XCTAssertEqual(c?.proto, .tcp(state: AppSocketSweep.tcpSynSent))
+        XCTAssertEqual(c?.isSynSent, false, "the other proxy may be waiting on its proxy server, not on this path")
         XCTAssertEqual(c?.isEstablished, false)
     }
 
@@ -321,6 +323,21 @@ final class AppSocketSweepTests: XCTestCase {
         walks.sort()
         print("S5: \(rows.count) processes; median scan \(String(format: "%.2f", scans[scans.count / 2])) ms, "
               + "median socket walk of 20 same-uid pids \(String(format: "%.2f", walks[walks.count / 2])) ms")
+    }
+
+    /// Design M1, live: the real libproc walk over a process whose connection another transparent
+    /// proxy carries. Set VPNB_LIVE_PROXIED_PID to such a process (for example the NE spike's
+    /// `spike-fetch --download` with its policy pushed) and VPNB_LIVE_PROXIED_IP to its server.
+    func testLiveSweepSeesAConnectionAnotherProxyCarries() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let pidText = env["VPNB_LIVE_PROXIED_PID"], let pid = pid_t(pidText), let ip = env["VPNB_LIVE_PROXIED_IP"] else {
+            throw XCTSkip("set VPNB_LIVE_PROXIED_PID and VPNB_LIVE_PROXIED_IP")
+        }
+        let seen = AppSocketSweep.connections(of: [pid], physicalAddrs: AppSocketSweep.physicalAddresses(interface: nil))
+        XCTAssertTrue(seen.unreadable.isEmpty)
+        let carried = seen.rows.filter { $0.remote == ip }
+        print("M1: \(carried.count) connection(s) to \(ip): \(carried.map { "proxied \($0.proxied) \($0.proto) direct \($0.direct)" })")
+        XCTAssertTrue(carried.contains { $0.proxied && $0.learns }, "the carried connection is seen and learns")
     }
 }
 

@@ -33,8 +33,9 @@ struct AppSocketSweep {
         /// The local address is one of the physical interface's: the connection goes around the VPN.
         var direct: Bool
         /// Another app's transparent proxy carries it (flow divert): `proto` then reads as SYN_SENT
-        /// while it connects and ESTABLISHED once connected. The proxy dials the remote itself and
-        /// its dial follows the routing table, so a route for the remote still takes it around the VPN.
+        /// while it connects and ESTABLISHED once connected, so it learns and keeps its route in use.
+        /// The proxy dials the remote itself; a direct dial follows the routing table, so a route for
+        /// the remote takes it around the VPN.
         var proxied = false
         /// Present on rows returned by the live libproc walk. Synthetic classifier rows may omit
         /// these fields; the engine's production seam always supplies them.
@@ -50,8 +51,11 @@ struct AppSocketSweep {
             }
         }
 
-        var isSynSent: Bool { proto == .tcp(state: AppSocketSweep.tcpSynSent) }
-        var isEstablished: Bool { proto == .tcp(state: AppSocketSweep.tcpEstablished) }
+        /// The kernel's own TCP states, for the direct-path check. Never for a proxied socket: the
+        /// other proxy decides where and when it dials (a proxy rule waits on its proxy server, not
+        /// on this path), so its socket says nothing about the direct path (design M1).
+        var isSynSent: Bool { !proxied && proto == .tcp(state: AppSocketSweep.tcpSynSent) }
+        var isEstablished: Bool { !proxied && proto == .tcp(state: AppSocketSweep.tcpEstablished) }
     }
 
     /// The fields `classify` reads, apart from `socket_fdinfo`, so the decision is plain data.

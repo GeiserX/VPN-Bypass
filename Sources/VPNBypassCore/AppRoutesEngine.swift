@@ -911,9 +911,10 @@ final class AppRoutesEngine: ObservableObject {
         guard epoch == engineEpoch, state == .active else { return }
         matched = next
         socketUnreadablePIDs = socketUnreadablePIDs.intersection(next.keys)
-        // The counts of an app that quit are not shown as if it still held those connections.
-        let runningRules = Set(next.values.map(\.ruleID))
-        socketCounts = socketCounts.filter { runningRules.contains($0.key) }
+        // The counts of an app whose readable processes quit are not shown as if it still held
+        // those connections: the tick that would replace them runs only for our own processes.
+        let readRules = Set(next.values.filter { $0.uid == ownUID }.map(\.ruleID))
+        socketCounts = socketCounts.filter { readRules.contains($0.key) }
         updateSocketTimer()
         publishStatus()
     }
