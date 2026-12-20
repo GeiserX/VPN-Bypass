@@ -163,6 +163,7 @@ The checks use the path taken by unlisted apps. They do not test the physical in
 
 - **Proxifier Direct rule vs proxy rule:** Routes moves connections that Proxifier lets go out directly (Direct rule). Connections that Proxifier sends to a proxy server keep going through that proxy server — set the app to Direct in Proxifier if you want it to skip the VPN via Routes.
 - **"Resolve hostnames through proxy":** if Proxifier hands an app a fake IP (`198.18.0.0/15` or `240.0.0.0/4`), the Routes guard refuses it (RFC 6890 non-public space) so nothing is broken or leaked.
+- **Connections Proxifier carries:** when Proxifier takes a connection, the app's own socket still shows the server's address, but macOS reports it as `CLOSED`, because Proxifier sends the data instead of the system's TCP. Since 6.7.1, Routes reads such a socket as open and learns the address. The next connections that Proxifier opens directly to that server follow the route around the VPN. A connection already open when the route arrives keeps its path. `vpnb engine.status` and `vpnb app.list` count these connections as `through another proxy`. In 6.7.0 Routes skipped them, so an app that Proxifier carried got no route.
 - **Unaddressed sockets:** if another proxy carries a socket with no remote address visible to the app, Routes counts it as `no address` (`unaddressed`) and installs nothing for it.
 
 **While the System extension method waits, listed apps are routed like every other app.** Apps list entries and `process`

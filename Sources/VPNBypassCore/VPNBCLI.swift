@@ -196,6 +196,10 @@ public enum VPNBCLI {
                     if a.servedBy == RuleServedBy.none, a.inactiveReason != nil { line += "  " + ProcessRule.inactiveNote(reason: a.inactiveReason) }
                     if let running = a.running { line += running ? "  running" : "  not running" }
                     if let routed = a.routedAddresses { line += "  \(routed) routed" }
+                    if let p = a.processes, let c = a.connections {
+                        line += "  processes \(p)  connections \(c)"
+                        if let x = a.proxied, x > 0 { line += " (\(x) through another proxy)" }
+                    }
                     out.append(line)
                 }
             }

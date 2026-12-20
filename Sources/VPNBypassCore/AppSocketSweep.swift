@@ -32,6 +32,11 @@ struct AppSocketSweep {
         var unaddressed: Bool
         /// The local address is one of the physical interface's: the connection goes around the VPN.
         var direct: Bool
+        /// Another app's transparent proxy carries it (flow divert): `proto` then reads as SYN_SENT
+        /// while it connects and ESTABLISHED once connected, so it learns and keeps its route in use.
+        /// The proxy dials the remote itself; a direct dial follows the routing table, so a route for
+        /// the remote takes it around the VPN.
+        var proxied = false
         /// Present on rows returned by the live libproc walk. Synthetic classifier rows may omit
         /// these fields; the engine's production seam always supplies them.
         var processStart: UInt64 = 0
@@ -46,8 +51,12 @@ struct AppSocketSweep {
             }
         }
 
+        /// For the direct-path check, which fails towards the VPN (design M1). A proxied socket still
+        /// connecting counts as a dial that has not got through, so a server only proxied dials reach
+        /// still goes back to the VPN when its direct path fails; a proxied socket that is connected
+        /// never proves the path, since the other proxy may have opened the flow before its own dial.
         var isSynSent: Bool { proto == .tcp(state: AppSocketSweep.tcpSynSent) }
-        var isEstablished: Bool { proto == .tcp(state: AppSocketSweep.tcpEstablished) }
+        var isEstablished: Bool { !proxied && proto == .tcp(state: AppSocketSweep.tcpEstablished) }
     }
 
     /// The fields `classify` reads, apart from `socket_fdinfo`, so the decision is plain data.
@@ -66,6 +75,8 @@ struct AppSocketSweep {
         var local6Mapped: Bool
         /// Host byte order.
         var foreignPort: UInt16
+        /// `soi_state`: the `SOI_S_*` bits of the socket's state.
+        var soState: Int16 = 0
     }
 
     static let tcpSynSent: Int32 = 2
@@ -204,7 +215,7 @@ struct AppSocketSweep {
             ini = psi.soi_proto.pri_in
         } else {
             return RawSocket(kind: .other, vflag: 0, foreign4: 0, local4: 0, foreign6NonZero: false,
-                             foreign6Mapped: false, local6Mapped: false, foreignPort: 0)
+                             foreign6Mapped: false, local6Mapped: false, foreignPort: 0, soState: psi.soi_state)
         }
         let f6 = bytes(ini.insi_faddr.ina_6)
         let l6 = bytes(ini.insi_laddr.ina_6)
@@ -217,19 +228,28 @@ struct AppSocketSweep {
             : (l6Mapped ? v4(fromMapped: l6) : 0)
         return RawSocket(kind: kind, vflag: ini.insi_vflag, foreign4: foreign4, local4: local4,
                          foreign6NonZero: f6.contains { $0 != 0 }, foreign6Mapped: f6Mapped, local6Mapped: l6Mapped,
-                         foreignPort: UInt16(bigEndian: UInt16(truncatingIfNeeded: ini.insi_fport)))
+                         foreignPort: UInt16(bigEndian: UInt16(truncatingIfNeeded: ini.insi_fport)),
+                         soState: psi.soi_state)
     }
 
     /// The pure decision of B.3.
     static func classify(_ s: RawSocket, pid: pid_t, physicalAddrs: Set<UInt32>) -> Connection? {
         let proto: Connection.Proto
+        var proxied = false
         switch s.kind {
         case .other:
             return nil
         case .tcp(let state):
-            // LISTEN (1), CLOSED (0), TIME_WAIT (10): no peer in use.
-            guard (2...9).contains(state) else { return nil }
-            proto = .tcp(state: state)
+            if state == 0, let carried = proxiedState(s.soState) {
+                // Another transparent proxy (Proxifier, say) took the flow: the kernel's TCP never
+                // runs for it, so its state stays CLOSED while the socket connects and carries data.
+                proto = .tcp(state: carried)
+                proxied = true
+            } else {
+                // LISTEN (1), CLOSED (0), TIME_WAIT (10): no peer in use.
+                guard (2...9).contains(state) else { return nil }
+                proto = .tcp(state: state)
+            }
         case .udp:
             proto = .udp
         }
@@ -243,17 +263,28 @@ struct AppSocketSweep {
                 // Unconnected UDP has no peer at all; a connected socket with no address is a
                 // flow-divert socket.
                 if case .udp = proto, s.foreignPort == 0 { return nil }
-                return Connection(pid: pid, proto: proto, remote: nil, ipv6: false, unaddressed: true, direct: false)
+                return Connection(pid: pid, proto: proto, remote: nil, ipv6: false, unaddressed: true, direct: false, proxied: proxied)
             }
             return Connection(pid: pid, proto: proto, remote: WildcardIPv4.dotted(s.foreign4), ipv6: false,
-                              unaddressed: false, direct: physicalAddrs.contains(s.local4))
+                              unaddressed: false, direct: physicalAddrs.contains(s.local4), proxied: proxied)
         }
         // Native IPv6: counted, never routed.
         if !s.foreign6NonZero {
             if case .udp = proto, s.foreignPort == 0 { return nil }
-            return Connection(pid: pid, proto: proto, remote: nil, ipv6: false, unaddressed: true, direct: false)
+            return Connection(pid: pid, proto: proto, remote: nil, ipv6: false, unaddressed: true, direct: false, proxied: proxied)
         }
-        return Connection(pid: pid, proto: proto, remote: nil, ipv6: true, unaddressed: false, direct: false)
+        return Connection(pid: pid, proto: proto, remote: nil, ipv6: true, unaddressed: false, direct: false, proxied: proxied)
+    }
+
+    /// The TCP state a CLOSED socket stands for when another transparent proxy carries it: SYN_SENT
+    /// while it connects, ESTABLISHED once connected. nil for a socket that is really closed (its
+    /// `so_state` says disconnected, or neither connecting nor connected). Seen live on macOS 26
+    /// under a `NETransparentProxyProvider`: 0x104 connecting, 0x102 connected, 0x2130 after close.
+    static func proxiedState(_ soState: Int16) -> Int32? {
+        guard soState & Int16(SOI_S_ISDISCONNECTED) == 0 else { return nil }
+        if soState & Int16(SOI_S_ISCONNECTED) != 0 { return tcpEstablished }
+        if soState & Int16(SOI_S_ISCONNECTING) != 0 { return tcpSynSent }
+        return nil
     }
 
     private static func bytes(_ a: in6_addr) -> [UInt8] {

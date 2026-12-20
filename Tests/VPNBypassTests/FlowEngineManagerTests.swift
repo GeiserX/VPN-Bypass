@@ -1025,6 +1025,28 @@ final class ProcessRuleServingTests: XCTestCase {
         XCTAssertTrue(VPNBCLI.textLines(off)[0].hasSuffix("enabled  inactive: per-app routing is off"))
     }
 
+    func testAppListShowsWhatTheRoutesReaderSawForARunningApp() throws {
+        let app = BypassApp(pattern: "com.colliderli.iina", name: "IINA")
+        let counts = AppRoutesRuleCount(ruleId: app.id.uuidString, running: true, addresses: 3,
+                                        processes: 1, connections: 4, proxied: 4)
+        let row = ControlApp(app, engine: .active, listIsLive: true, running: true, routedAddresses: 3, counts: counts)
+        let line = VPNBCLI.textLines(ControlResponse(ok: true, result: ControlResult(apps: [row])))[0]
+        XCTAssertTrue(line.hasSuffix("running  3 routed  processes 1  connections 4 (4 through another proxy)"), line)
+
+        let plain = ControlApp(app, engine: .active, listIsLive: true, running: false, routedAddresses: 0)
+        let plainLine = VPNBCLI.textLines(ControlResponse(ok: true, result: ControlResult(apps: [plain])))[0]
+        XCTAssertTrue(plainLine.hasSuffix("not running  0 routed"), "no counts, the 6.7.0 line: \(plainLine)")
+
+        // A 6.7.0 reply (no counts) decodes, and its row reads as before.
+        var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(row)) as! [String: Any]
+        json["processes"] = nil
+        json["connections"] = nil
+        json["proxied"] = nil
+        let old = try JSONDecoder().decode(ControlApp.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertNil(old.processes)
+        XCTAssertFalse(VPNBCLI.textLines(ControlResponse(ok: true, result: ControlResult(apps: [old])))[0].contains("processes"))
+    }
+
     func testWhyNamesOnlyTheRulesTheEngineDoesNotServe() {
         let app = Rule(matchType: .process, pattern: "com.example.App", routeId: direct.id, order: 0)
         var s = SiteRoute.Snapshot(mode: .custom, custom: true, list: [], services: [], rules: [app], routes: [direct],
@@ -1132,6 +1154,14 @@ final class ProcessRuleServingTests: XCTestCase {
         XCTAssertEqual(lines[0], "per-app routing: active  method: routes  switch: on  app rules: 2")
         XCTAssertEqual(lines[1], "  routes: 14 addresses for 2 running apps; via VPN 2; ipv6 5; no address 0; unreadable 0; refused notPublic 3, routedOtherwise 1")
         XCTAssertEqual(lines[2], "  routes are per address: any app that reaches these addresses skips the VPN too")
+
+        // 6.7.1 adds what the socket reader saw; a status without those fields reads as before.
+        var seen = status
+        seen.routes?.processes = 1
+        seen.routes?.connections = 4
+        seen.routes?.proxied = 4
+        XCTAssertEqual(seen.textLines[1], "  routes: 14 addresses for 2 running apps; via VPN 2; ipv6 5; no address 0; unreadable 0; processes 1; connections 4; through another proxy 4; refused notPublic 3, routedOtherwise 1")
+        XCTAssertEqual(Array(seen.textLines.dropFirst(2)), Array(lines.dropFirst(2)))
 
         let zeroApps = FlowEngineStatus(
             routes: AppRoutesStatus(state: "noApps", reason: "allOff", addresses: 0, runningApps: 0),

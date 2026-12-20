@@ -150,7 +150,7 @@ Loop pattern from `TunnelOwnership.swift:160-206`: `PROC_PIDLISTFDS`, then `proc
 - **TCP** (`soi_kind == SOCKINFO_TCP`, `pri_tcp.tcpsi_ini`, `tcpsi_state`):
   - *learned* in SYN_SENT(2), SYN_RECEIVED(3), ESTABLISHED(4) and CLOSE_WAIT(5);
   - *in use* (refreshes `lastSeen`) in states 2-9;
-  - LISTEN, CLOSED and TIME_WAIT are ignored.
+  - LISTEN, CLOSED and TIME_WAIT are ignored, except a CLOSED socket that another transparent proxy carries (M1).
 - **Connected UDP** (`SOCKINFO_IN`, `soi_protocol == IPPROTO_UDP`, foreign address and port not zero) is learned and in use. QUIC is covered, which the extension cannot do. Unconnected UDP has no peer.
 - **Address family:**
   - `INI_IPV4` → `insi_faddr.ina_46.i46a_addr4`;
@@ -714,7 +714,7 @@ Profiles: 2, one in use (the Apps list belongs to each profile)
 
 **Lane B (engine):**
 - `AppSocketSweepTests`, over synthetic `socket_fdinfo`:
-  - TCP states (2–5 learned, 6–9 in use, LISTEN, TIME_WAIT and CLOSED dropped);
+  - TCP states (2–5 learned, 6–9 in use, LISTEN, TIME_WAIT and CLOSED dropped; CLOSED carried by another proxy read as SYN_SENT or ESTABLISHED, M1);
   - connected UDP kept; unconnected UDP dropped;
   - v4-mapped → IPv4; native IPv6 counted;
   - faddr 0 → unaddressed; ports 53 and 853 skipped;
@@ -1044,3 +1044,15 @@ Independent review (different model) and live kernel probes, 2026-12-18.
 - **L8 Drop the helper-side owner check** of the loopback resolver (D.4 item 2), `localRefuseTeams` and the `!local-vpn:`/`!local-none:` sentinels. Keep: scoped-interface-only loopback, port 53 only, never 53530, the in-flight cap of 4 identical queries, the 4 s budget. Reason: resolvers often bind 0.0.0.0:53 or are launchd-activated (false "none"), one-shot checks go stale, and root `SecStaticCode` on user-writable binaries widens the helper's attack surface for little gain.
 - **L9 Decline list = the extension's.** Make `FlowDecider.systemIdentifiers` public and decline it; `AppProcessIdentities.Identity` distinguishes `unreadable` from unsigned, and an unreadable signature is declined.
 - **L10 Faster checks.** Evaluate direct-fail on the 1 s tick once 20 s have passed since install; call `appRoutes.requestSync()` next to `wildcards.requestSync()` in `refreshStatus()` (~`RouteManager.swift:2407`) so a DNS change rebuilds the guard.
+
+---
+
+## M. Round 5 (6.7.1): connections another transparent proxy carries
+
+**M1. Proxied TCP sockets.** On 6.7.0 the #297 reporter (Proxifier running, Routes on) saw `routes: 0 addresses for 1 running apps` with every count at 0: the reader saw no socket at all. Cause, proven live on macOS 26.7.4 with the NE spike's `NETransparentProxyProvider` claiming the test client's port-80 flows: a flow another transparent proxy claims is a flow-divert socket. `proc_pidfdinfo` reports it as `SOCKINFO_TCP` with `tcpsi_state` 0 (CLOSED), because `tcp_usr_connect` hands the socket to flow divert before the tcpcb leaves CLOSED (xnu-12377.121.6 `bsd/netinet/tcp_usrreq.c:660-665`). Its `soi_state` is `SOI_S_ISCONNECTING` (0x104 with NBIO) while the proxy dials and `SOI_S_ISCONNECTED` (0x102) once connected; its foreign address is the real server (`flow_divert_set_remote_endpoint`), and its local address comes from a route lookup (`in_pcbladdr`), so it follows the routing table: the spike's socket read `192.168.10.11:58157 -> 80.249.99.148:80` with no host route and `100.95.230.41:56647 -> 80.249.99.148:80` with a host route into `utun1`. A socket that is really closed reads `SOI_S_ISDISCONNECTED` (0x2130) and has vflag 0. B.3 dropped every CLOSED socket, so Proxifier hid all of them.
+
+`classify` now reads a CLOSED TCP socket with `SOI_S_ISCONNECTED` or `SOI_S_ISCONNECTING`, and without `SOI_S_ISDISCONNECTED`, as ESTABLISHED or SYN_SENT, flagged `proxied`; every other rule (DNS ports, families, `unaddressed`, `direct` from the local address) applies unchanged. The proxy dials the server itself; with a Direct rule that dial follows the routing table, so the learned `/32` takes it around the VPN (the reporter said Proxifier's Direct follows the VPN, so it dials unscoped). The direct-path check (C.3, L10) fails towards the VPN, as the rest of the method does. A proxied socket still connecting counts as SYN_SENT: the spike opened the app's flow only once its own dial had connected (the socket stayed at 0x104 for 4 s against an unreachable server), so a carried dial stuck connecting on the physical interface is a direct path that does not get through. A proxied socket that is connected never counts as proof (`isEstablished` is false for it), because a proxy that opens the app's flow before its own dial would read as connected and could hide a real failure that another socket shows. Two consequences, both accepted: with a Proxifier proxy rule whose proxy server is slow, the app's socket stays connecting with the physical local address our `/32` picked, and the server goes back to the VPN for 30 minutes; the route did nothing for that app, and the VPN is the safe side. The watch is per address, as for the kernel's own sockets: when a second listed app reaches the same address through such a proxy rule, its slow dial can send the address back to the VPN for the first app too, also towards the VPN. With a proxy that opens the app's flow before its own dial, a failing direct path is not seen: each sighting keeps the route in use, so it stays while the app keeps trying, until Pause, the switch, the method, the VPN or the network changes it. No socket kind except TCP state 0 changes, and only the Routes engine reads `AppSocketSweep`, so the System extension method and every other route are unchanged.
+
+Not covered: unconnected UDP sent through flow divert (`sendto`) has no foreign address and stays dropped; a proxy rule (not Direct) sends the app to the proxy server, and the route has no effect on that app (R3).
+
+**M2. Diagnostics.** `AppRoutesRuleCount` and `AppRoutesStatus` add `processes`, `connections` and `proxied`. `vpnb engine.status` appends `processes P; connections C; through another proxy X` to the routes line, `vpnb app.list` appends `processes P  connections C (X through another proxy)` to a running app's row, and Diagnostics' Routes line carries the same counts. `processes` counts the matched processes, readable or not; `connections` counts the connections seen in the latest sweep. `connections 0` has several causes: an idle app, traffic in a helper process with another signing identifier, unconnected UDP, connections shorter than a sweep, or processes the reader cannot read (`unreadable`). The counts of a rule are dropped at the next scan once no process of it that the tick reads (one of the user's own) is left.

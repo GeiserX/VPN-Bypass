@@ -52,10 +52,11 @@ final class AppSocketSweepTests: XCTestCase {
         return ini
     }
 
-    private func tcp(_ state: Int32, _ family: Family, port: UInt16 = 443) -> socket_fdinfo {
+    private func tcp(_ state: Int32, _ family: Family, port: UInt16 = 443, soState: Int16 = 0) -> socket_fdinfo {
         var info = socket_fdinfo()
         info.psi.soi_kind = Int32(SOCKINFO_TCP)
         info.psi.soi_protocol = IPPROTO_TCP
+        info.psi.soi_state = soState
         info.psi.soi_proto.pri_tcp.tcpsi_state = state
         info.psi.soi_proto.pri_tcp.tcpsi_ini = ini(family, port: port)
         return info
@@ -90,6 +91,80 @@ final class AppSocketSweepTests: XCTestCase {
         XCTAssertNil(classify(tcp(0, path)), "CLOSED")
         XCTAssertNil(classify(tcp(1, path)), "LISTEN")
         XCTAssertNil(classify(tcp(10, path)), "TIME_WAIT")
+    }
+
+    // MARK: - Connections another transparent proxy carries (#297, design M1)
+
+    /// `soi_state` of a flow-divert socket as read live on macOS 26 under a transparent proxy:
+    /// non-blocking and connecting, non-blocking and connected, and after the flow closed.
+    private let divertConnecting: Int16 = 0x104
+    private let divertConnected: Int16 = 0x102
+    private let closedForGood: Int16 = 0x2130
+
+    func testAConnectedSocketAnotherProxyCarriesIsReadAsEstablished() {
+        let c = classify(tcp(0, .v4("80.249.99.148", "10.8.0.2"), port: 80, soState: divertConnected))
+        XCTAssertEqual(c?.remote, "80.249.99.148")
+        XCTAssertEqual(c?.proxied, true)
+        XCTAssertEqual(c?.learns, true, "its server is learned, as an ESTABLISHED one is")
+        XCTAssertEqual(c?.proto, .tcp(state: AppSocketSweep.tcpEstablished), "in use, as ESTABLISHED")
+        XCTAssertEqual(c?.isEstablished, false, "never evidence for the direct-path check")
+        XCTAssertEqual(c?.isSynSent, false)
+        XCTAssertEqual(c?.direct, false, "the local address the routing table gave it is a tunnel's")
+        let routed = classify(tcp(0, .v4("80.249.99.148", "192.168.1.20"), port: 80, soState: divertConnected))
+        XCTAssertEqual(routed?.direct, true, "once its route is in, the lookup gives the physical address")
+    }
+
+    func testAConnectingSocketAnotherProxyCarriesIsReadAsSynSent() {
+        let c = classify(tcp(0, .v4("80.249.99.148", "192.168.1.20"), port: 80, soState: divertConnecting))
+        XCTAssertEqual(c?.remote, "80.249.99.148")
+        XCTAssertEqual(c?.proxied, true)
+        XCTAssertEqual(c?.learns, true)
+        XCTAssertEqual(c?.proto, .tcp(state: AppSocketSweep.tcpSynSent))
+        XCTAssertEqual(c?.isSynSent, true, "a dial that has not got through counts towards a failed direct path")
+        XCTAssertEqual(c?.isEstablished, false)
+    }
+
+    func testAClosedSocketStaysDroppedWhatEverItsAddress() {
+        let path = Family.v4("80.249.99.148", "192.168.1.20")
+        XCTAssertNil(classify(tcp(0, path, soState: closedForGood)), "disconnected after the flow ended")
+        XCTAssertNil(classify(tcp(0, path, soState: 0x100)), "neither connecting nor connected")
+        XCTAssertNil(classify(tcp(0, path, soState: divertConnected | Int16(SOI_S_ISDISCONNECTED))),
+                     "disconnected wins over a connected bit")
+        XCTAssertNil(classify(tcp(1, path, soState: divertConnected)), "a listener is never a carried flow")
+        XCTAssertNil(classify(tcp(10, path, soState: divertConnected)), "nor TIME_WAIT")
+    }
+
+    func testTheOtherRulesStillApplyToACarriedSocket() {
+        XCTAssertNil(classify(tcp(0, .v4("1.1.1.1", "192.168.1.20"), port: 853, soState: divertConnected)), "DNS over TLS")
+        let noAddress = classify(tcp(0, .v4("0.0.0.0", "192.168.1.20"), soState: divertConnected))
+        XCTAssertEqual(noAddress?.unaddressed, true)
+        XCTAssertEqual(noAddress?.proxied, true)
+        XCTAssertNil(noAddress?.remote)
+        let v6 = classify(tcp(0, .v6(native6(7)), soState: divertConnected))
+        XCTAssertEqual(v6?.ipv6, true, "native IPv6 is counted, never routed")
+        XCTAssertNil(v6?.remote)
+        let mapped = classify(tcp(0, .mapped("151.101.1.1", "192.168.1.20"), soState: divertConnected))
+        XCTAssertEqual(mapped?.remote, "151.101.1.1")
+        XCTAssertEqual(mapped?.proxied, true)
+    }
+
+    func testTheKernelsOwnTCPIsNeverFlaggedProxied() {
+        for state: Int32 in 2...9 {
+            let c = classify(tcp(state, .v4("151.101.1.1", "192.168.1.20"), soState: divertConnected))
+            XCTAssertEqual(c?.proxied, false, "state \(state)")
+            XCTAssertEqual(c?.proto, .tcp(state: state), "state \(state) is kept as the kernel reports it")
+        }
+        var u = udp(.v4("142.250.1.1", "192.168.1.20"))
+        u.psi.soi_state = divertConnected
+        XCTAssertEqual(classify(u)?.proxied, false)
+    }
+
+    func testRawReadsTheSocketState() {
+        XCTAssertEqual(AppSocketSweep.raw(tcp(0, .v4("80.249.99.148", "192.168.1.20"), soState: divertConnecting)).soState, divertConnecting)
+        XCTAssertEqual(AppSocketSweep.proxiedState(divertConnected), AppSocketSweep.tcpEstablished)
+        XCTAssertEqual(AppSocketSweep.proxiedState(divertConnecting), AppSocketSweep.tcpSynSent)
+        XCTAssertNil(AppSocketSweep.proxiedState(closedForGood))
+        XCTAssertNil(AppSocketSweep.proxiedState(0))
     }
 
     // MARK: - UDP
@@ -248,6 +323,21 @@ final class AppSocketSweepTests: XCTestCase {
         walks.sort()
         print("S5: \(rows.count) processes; median scan \(String(format: "%.2f", scans[scans.count / 2])) ms, "
               + "median socket walk of 20 same-uid pids \(String(format: "%.2f", walks[walks.count / 2])) ms")
+    }
+
+    /// Design M1, live: the real libproc walk over a process whose connection another transparent
+    /// proxy carries. Set VPNB_LIVE_PROXIED_PID to such a process (for example the NE spike's
+    /// `spike-fetch --download` with its policy pushed) and VPNB_LIVE_PROXIED_IP to its server.
+    func testLiveSweepSeesAConnectionAnotherProxyCarries() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let pidText = env["VPNB_LIVE_PROXIED_PID"], let pid = pid_t(pidText), let ip = env["VPNB_LIVE_PROXIED_IP"] else {
+            throw XCTSkip("set VPNB_LIVE_PROXIED_PID and VPNB_LIVE_PROXIED_IP")
+        }
+        let seen = AppSocketSweep.connections(of: [pid], physicalAddrs: AppSocketSweep.physicalAddresses(interface: nil))
+        XCTAssertTrue(seen.unreadable.isEmpty)
+        let carried = seen.rows.filter { $0.remote == ip }
+        print("M1: \(carried.count) connection(s) to \(ip): \(carried.map { "proxied \($0.proxied) \($0.proto) direct \($0.direct)" })")
+        XCTAssertTrue(carried.contains { $0.proxied && $0.learns }, "the carried connection is seen and learns")
     }
 }
 

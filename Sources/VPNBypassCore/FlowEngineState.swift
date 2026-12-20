@@ -339,6 +339,11 @@ public struct FlowEngineStatus: Codable, Equatable, Sendable {
         var out = [line]
         if let r = routes {
             var routeLine = "  routes: \(r.addresses) addresses for \(r.runningApps) running apps; via VPN \(r.viaVPN ?? 0); ipv6 \(r.ipv6 ?? 0); no address \(r.unaddressed ?? 0); unreadable \(r.unreadable ?? 0)"
+            // What the socket reader saw, so a status with every count at 0 tells an idle app from
+            // connections it could not see. Absent from an app older than 6.7.1.
+            if let p = r.processes, let c = r.connections {
+                routeLine += "; processes \(p); connections \(c); through another proxy \(r.proxied ?? 0)"
+            }
             if let ref = r.refused, !ref.isEmpty {
                 let parts = ref.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
                 routeLine += "; refused \(parts)"
