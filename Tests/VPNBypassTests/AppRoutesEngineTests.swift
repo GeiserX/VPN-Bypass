@@ -240,6 +240,68 @@ final class AppRoutesEngineTests: XCTestCase {
         XCTAssertEqual(helper.adds.count, 1)
     }
 
+    /// #297 round 5: under Proxifier every socket of the app reads CLOSED; 6.7.0 saw none of them.
+    func testAServerAnotherProxyCarriesIsRoutedAndCounted() async {
+        await activate()
+        var carried = conn("80.249.99.148", state: AppSocketSweep.tcpEstablished)
+        carried.proxied = true
+        var dialling = conn("80.249.99.149", state: AppSocketSweep.tcpSynSent)
+        dialling.proxied = true
+        connections = [carried, dialling, conn("151.101.1.1")]
+        await engine.tickForTests()
+        XCTAssertEqual(helper.adds.flatMap { $0 }.sorted(), ["151.101.1.1", "80.249.99.148", "80.249.99.149"])
+        XCTAssertEqual(engine.status.addresses, 3)
+        XCTAssertEqual(engine.status.processes, 1)
+        XCTAssertEqual(engine.status.connections, 3)
+        XCTAssertEqual(engine.status.proxied, 2)
+        let iina = engine.status.rules?.first { $0.ruleId == iinaID.uuidString }
+        XCTAssertEqual(iina?.processes, 1)
+        XCTAssertEqual(iina?.connections, 3)
+        XCTAssertEqual(iina?.proxied, 2)
+        let vlc = engine.status.rules?.first { $0.ruleId == vlcID.uuidString }
+        XCTAssertNil(vlc?.processes, "not running: no process count")
+        XCTAssertNil(vlc?.connections)
+    }
+
+    /// The counts that tell an idle app from connections the reader could not see.
+    func testAnIdleAppShowsItsProcessesAndNoConnections() async {
+        processes.append(.init(pid: 101, start: 1, uid: me, path: iinaPath))
+        await activate()
+        connections = []
+        await engine.tickForTests()
+        XCTAssertEqual(engine.status.processes, 2)
+        XCTAssertEqual(engine.status.connections, 0)
+        XCTAssertEqual(engine.status.proxied, 0)
+        XCTAssertEqual(engine.status.rules?.first { $0.ruleId == iinaID.uuidString }?.connections, 0)
+    }
+
+    func testTheCountsOfAnAppThatQuitAreDropped() async {
+        await activate()
+        connections = [conn("151.101.1.1")]
+        await engine.tickForTests()
+        XCTAssertEqual(engine.status.connections, 1)
+        processes = []
+        await engine.scanForTests()
+        XCTAssertEqual(engine.status.processes, 0)
+        XCTAssertEqual(engine.status.connections, 0)
+        XCTAssertEqual(engine.status.viaVPN, 0, "the quit app's connections are not shown as still in the VPN")
+    }
+
+    func testAProxiedDialThatNeverConnectsDirectFailsLikeASynSent() async {
+        await learnOne()
+        var dialling = conn("151.101.1.1", state: AppSocketSweep.tcpSynSent, direct: true)
+        dialling.proxied = true
+        connections = [dialling]
+        for _ in 0..<3 {
+            clock = clock.addingTimeInterval(5)
+            await engine.tickForTests()
+        }
+        clock = clock.addingTimeInterval(10)
+        await engine.tickForTests()
+        XCTAssertTrue(appRoutes().isEmpty, "the route goes back to the VPN")
+        XCTAssertEqual(engine.status.directFailed, 1)
+    }
+
     func testClosedListenersTimeWaitIPv6AndNoAddressAreNeverRouted() async {
         await activate()
         connections = [conn("151.101.1.2", state: 6),   // FIN_WAIT_1: in use, never learned
@@ -655,6 +717,27 @@ final class AppRoutesEngineTests: XCTestCase {
         rm.config.flowEngine = rm.config.flowEngine.with(method: .systemExtension)
         await engine.syncForTests()
         assertTornDown(.off)
+    }
+
+    /// The 6.7.1 reading of carried sockets is the Routes method's only: with the System extension
+    /// method the engine stays off, reads no socket and adds no route, as in 6.7.0.
+    func testTheSystemExtensionMethodNeverReadsCarriedSockets() async {
+        rm.config.flowEngine = rm.config.flowEngine.with(method: .systemExtension)
+        var socketReads = 0
+        engine.sockets = { _, _ in
+            socketReads += 1
+            var carried = AppSocketSweep.Connection(pid: 100, proto: .tcp(state: AppSocketSweep.tcpEstablished),
+                                                    remote: "80.249.99.148", ipv6: false, unaddressed: false, direct: false)
+            carried.proxied = true
+            return ([carried], [])
+        }
+        await activate()
+        await engine.tickForTests()
+        XCTAssertEqual(engine.state, .off)
+        XCTAssertEqual(socketReads, 0)
+        XCTAssertTrue(helper.adds.isEmpty)
+        XCTAssertTrue(appRoutes().isEmpty)
+        XCTAssertNil(engine.status.connections)
     }
 
     func testNoNetworkTearsDown() async {

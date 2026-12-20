@@ -169,7 +169,7 @@ enum Diagnostics {
                 let refText = ref.isEmpty ? "none" : ref.joined(separator: ", ")
                 let learnedAge = r.lastLearnedAt.map { "\(max(0, Int(Date().timeIntervalSince($0)))) s ago" } ?? "never"
                 let helper = i.helperVersion ?? "unknown"
-                lines.append("Routes method: \(r.addresses) addresses for \(r.runningApps) running apps; via VPN \(r.viaVPN ?? 0); IPv6 \(r.ipv6 ?? 0); no address \(r.unaddressed ?? 0); unreadable \(r.unreadable ?? 0); direct failed \(r.directFailed ?? 0); refused \(refText); last learned \(learnedAge); helper \(helper)")
+                lines.append("Routes method: \(r.addresses) addresses for \(r.runningApps) running apps; via VPN \(r.viaVPN ?? 0); IPv6 \(r.ipv6 ?? 0); no address \(r.unaddressed ?? 0); unreadable \(r.unreadable ?? 0); processes \(r.processes ?? 0); connections \(r.connections ?? 0); through another proxy \(r.proxied ?? 0); direct failed \(r.directFailed ?? 0); refused \(refText); last learned \(learnedAge); helper \(helper)")
             }
         }
         lines.append("Other network extensions:")

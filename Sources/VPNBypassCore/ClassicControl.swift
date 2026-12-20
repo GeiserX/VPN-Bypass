@@ -78,9 +78,14 @@ public struct ControlApp: Codable, Equatable, Sendable {
     public var running: Bool? = nil
     /// Routes method: addresses currently routed around the VPN for this app.
     public var routedAddresses: Int? = nil
+    /// Routes method, while it runs: its processes, the connections they hold, and how many of
+    /// those another app's transparent proxy carries.
+    public var processes: Int? = nil
+    public var connections: Int? = nil
+    public var proxied: Int? = nil
 
     init(_ app: BypassApp, engine: FlowEngineState, listIsLive: Bool, turnedDown: Bool = false,
-         running: Bool? = nil, routedAddresses: Int? = nil) {
+         running: Bool? = nil, routedAddresses: Int? = nil, counts: AppRoutesRuleCount? = nil) {
         id = app.id
         pattern = app.pattern
         name = app.name
@@ -90,6 +95,9 @@ public struct ControlApp: Codable, Equatable, Sendable {
         inactiveReason = serving.reason?.rawValue
         self.running = running
         self.routedAddresses = routedAddresses
+        processes = counts?.processes
+        connections = counts?.connections
+        proxied = counts?.proxied
     }
 
     /// A `servedBy` this build does not know decodes as nil (`SanitizedRule`).
@@ -103,6 +111,9 @@ public struct ControlApp: Codable, Equatable, Sendable {
         inactiveReason = try c.decodeIfPresent(String.self, forKey: .inactiveReason)
         running = try c.decodeIfPresent(Bool.self, forKey: .running)
         routedAddresses = try c.decodeIfPresent(Int.self, forKey: .routedAddresses)
+        processes = try c.decodeIfPresent(Int.self, forKey: .processes)
+        connections = try c.decodeIfPresent(Int.self, forKey: .connections)
+        proxied = try c.decodeIfPresent(Int.self, forKey: .proxied)
     }
 }
 
@@ -314,18 +325,20 @@ enum ClassicControl {
     private static func control(_ app: BypassApp, config: RouteManager.Config) -> ControlApp {
         var running: Bool?
         var routedAddresses: Int?
+        var counts: AppRoutesRuleCount?
         if config.flowEngine.method == .routes {
             let ruleID = app.id.uuidString
             if let ruleCount = PerAppSwitch.shared.routesStatus()?.rules?.first(where: { $0.ruleId == ruleID }) {
                 running = ruleCount.running
                 routedAddresses = ruleCount.addresses
+                counts = ruleCount
             } else {
                 routedAddresses = PerAppSwitch.shared.routedCount(ruleID: ruleID)
             }
         }
         return ControlApp(app, engine: engineState(), listIsLive: BypassAppServing.listIsLive(config),
                           turnedDown: BypassApps.isTurnedDown(app, declinedTeams: declinedTeams()),
-                          running: running, routedAddresses: routedAddresses)
+                          running: running, routedAddresses: routedAddresses, counts: counts)
     }
 
     private static func appList() -> ControlResponse {

@@ -119,6 +119,9 @@ final class AppRoutesEngine: ObservableObject {
         var ipv6 = 0
         var unaddressed = 0
         var viaVPN = 0
+        /// Every connection seen, whatever its kind; with `proxied`, for diagnostics only.
+        var connections = 0
+        var proxied = 0
     }
     private var socketCounts: [String: SocketCounts] = [:]
 
@@ -908,6 +911,9 @@ final class AppRoutesEngine: ObservableObject {
         guard epoch == engineEpoch, state == .active else { return }
         matched = next
         socketUnreadablePIDs = socketUnreadablePIDs.intersection(next.keys)
+        // The counts of an app that quit are not shown as if it still held those connections.
+        let runningRules = Set(next.values.map(\.ruleID))
+        socketCounts = socketCounts.filter { runningRules.contains($0.key) }
         updateSocketTimer()
         publishStatus()
     }
@@ -960,6 +966,8 @@ final class AppRoutesEngine: ObservableObject {
                   ((c.processStart == 0 && c.processPath.isEmpty)
                    || (c.processStart == match.start && c.processPath == match.path)) else { continue }
             let rule = match.ruleID
+            counts[rule, default: .init()].connections += 1
+            if c.proxied { counts[rule, default: .init()].proxied += 1 }
             if c.ipv6 { counts[rule, default: .init()].ipv6 += 1; continue }
             if c.unaddressed { counts[rule, default: .init()].unaddressed += 1; continue }
             guard let ip = c.remote else { continue }
@@ -1360,18 +1368,26 @@ final class AppRoutesEngine: ObservableObject {
         for route in held {
             if let rule = AppRouteSource.ruleID(of: route.source) { perRule[rule, default: 0] += 1 }
         }
+        var processes: [String: Int] = [:]
+        for match in matched.values { processes[match.ruleID, default: 0] += 1 }
         let rules = policy.map(Self.directMatchers)?.map { m -> AppRoutesRuleCount in
             let c = socketCounts[m.ruleID]
-            return AppRoutesRuleCount(ruleId: m.ruleID, running: running.contains(m.ruleID), addresses: perRule[m.ruleID] ?? 0,
+            let isRunning = running.contains(m.ruleID)
+            return AppRoutesRuleCount(ruleId: m.ruleID, running: isRunning, addresses: perRule[m.ruleID] ?? 0,
                                       ipv6: c.map(\.ipv6).flatMap { $0 > 0 ? $0 : nil },
                                       unaddressed: c.map(\.unaddressed).flatMap { $0 > 0 ? $0 : nil },
                                       viaVPN: c.map(\.viaVPN).flatMap { $0 > 0 ? $0 : nil },
-                                      unreadable: foreign.contains(m.ruleID) ? true : nil)
+                                      unreadable: foreign.contains(m.ruleID) ? true : nil,
+                                      processes: isRunning ? processes[m.ruleID] : nil,
+                                      connections: isRunning ? (c?.connections ?? 0) : nil,
+                                      proxied: c.map(\.proxied).flatMap { $0 > 0 ? $0 : nil })
         }
         let total = socketCounts.values.reduce(into: SocketCounts()) {
             $0.ipv6 += $1.ipv6
             $0.unaddressed += $1.unaddressed
             $0.viaVPN += $1.viaVPN
+            $0.connections += $1.connections
+            $0.proxied += $1.proxied
         }
         let refused = refusedIPs.mapValues(\.count).filter { $0.value > 0 }
         let now = now()
@@ -1383,7 +1399,10 @@ final class AppRoutesEngine: ObservableObject {
                                refused: refused.isEmpty ? nil : refused,
                                ipv6: total.ipv6, unaddressed: total.unaddressed, viaVPN: total.viaVPN,
                                unreadable: foreign.count, directFailed: failing,
-                               lastLearnedAt: lastLearnedAt)
+                               lastLearnedAt: lastLearnedAt,
+                               processes: state == .active ? matched.count : nil,
+                               connections: state == .active ? total.connections : nil,
+                               proxied: state == .active ? total.proxied : nil)
     }
 
     private static func key(_ rule: String, _ ip: String) -> String { rule + "|" + ip }

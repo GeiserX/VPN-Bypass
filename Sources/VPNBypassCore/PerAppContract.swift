@@ -77,6 +77,11 @@ public struct AppRoutesRuleCount: Codable, Equatable, Sendable {
     public var unaddressed: Int? = nil
     public var viaVPN: Int? = nil
     public var unreadable: Bool? = nil
+    /// Its running processes, and the connections they hold now, when it runs. Diagnostics only.
+    public var processes: Int? = nil
+    public var connections: Int? = nil
+    /// Of those connections, the ones another app's transparent proxy carries (Proxifier, say).
+    public var proxied: Int? = nil
 }
 
 /// The Routes method in the `status` reply and `vpnb engine.*`. Counts only: no address, name or
@@ -97,6 +102,11 @@ public struct AppRoutesStatus: Codable, Equatable, Sendable {
     public var unreadable: Int? = nil
     public var directFailed: Int? = nil
     public var lastLearnedAt: Date? = nil
+    /// The listed apps' running processes, the connections they hold now, and how many of those
+    /// another app's transparent proxy carries. Diagnostics only.
+    public var processes: Int? = nil
+    public var connections: Int? = nil
+    public var proxied: Int? = nil
 }
 
 /// One learned per-app route, for `vpnb engine.routes`.

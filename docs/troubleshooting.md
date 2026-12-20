@@ -96,6 +96,13 @@ cannot read (for example apps run by another user) cannot be inspected. A direct
 the first 20 seconds after a route is installed can also put a server back on the VPN for 30
 minutes. Use `vpnb engine.routes` to check the learned addresses, then let the app reconnect.
 
+`vpnb app.list` shows, for each listed app that runs, how many of its processes Routes reads and
+how many connections they hold now, for example `running  3 routed  processes 1  connections 4 (4
+through another proxy)`. `connections 0` while the app plays or downloads means its traffic leaves
+from another process: a helper with its own signing identifier, which you can add to the Apps list
+by its executable name. `through another proxy` counts connections that Proxifier or a similar app
+carries; Routes routes their servers too.
+
 ### A listed app still uses the VPN
 
 Settings > General > Per-app routing says why in its status line, and `vpnb engine.status` gives the same state as a code. The usual reasons:
