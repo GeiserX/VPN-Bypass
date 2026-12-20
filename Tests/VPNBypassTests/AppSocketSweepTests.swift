@@ -120,7 +120,7 @@ final class AppSocketSweepTests: XCTestCase {
         XCTAssertEqual(c?.proxied, true)
         XCTAssertEqual(c?.learns, true)
         XCTAssertEqual(c?.proto, .tcp(state: AppSocketSweep.tcpSynSent))
-        XCTAssertEqual(c?.isSynSent, false, "the other proxy may be waiting on its proxy server, not on this path")
+        XCTAssertEqual(c?.isSynSent, true, "a dial that has not got through counts towards a failed direct path")
         XCTAssertEqual(c?.isEstablished, false)
     }
 

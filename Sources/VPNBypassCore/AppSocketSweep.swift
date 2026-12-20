@@ -51,10 +51,11 @@ struct AppSocketSweep {
             }
         }
 
-        /// The kernel's own TCP states, for the direct-path check. Never for a proxied socket: the
-        /// other proxy decides where and when it dials (a proxy rule waits on its proxy server, not
-        /// on this path), so its socket says nothing about the direct path (design M1).
-        var isSynSent: Bool { !proxied && proto == .tcp(state: AppSocketSweep.tcpSynSent) }
+        /// For the direct-path check, which fails towards the VPN (design M1). A proxied socket still
+        /// connecting counts as a dial that has not got through, so a server only proxied dials reach
+        /// still goes back to the VPN when its direct path fails; a proxied socket that is connected
+        /// never proves the path, since the other proxy may have opened the flow before its own dial.
+        var isSynSent: Bool { proto == .tcp(state: AppSocketSweep.tcpSynSent) }
         var isEstablished: Bool { !proxied && proto == .tcp(state: AppSocketSweep.tcpEstablished) }
     }
 

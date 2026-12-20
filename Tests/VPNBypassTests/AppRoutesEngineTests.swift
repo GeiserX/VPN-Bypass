@@ -287,22 +287,24 @@ final class AppRoutesEngineTests: XCTestCase {
         XCTAssertEqual(engine.status.viaVPN, 0, "the quit app's connections are not shown as still in the VPN")
     }
 
-    /// A Proxifier proxy rule waiting on its proxy server leaves the app's socket connecting on the
-    /// physical address: that is no failure of the direct path, and the route stays.
-    func testAProxiedDialNeverFailsTheDirectPath() async {
+    /// A proxied dial that never connects sends the server back to the VPN, as a SYN_SENT does: the
+    /// check fails towards the VPN (with a proxy rule the route did nothing for the app anyway).
+    func testAProxiedDialThatNeverConnectsFailsTheDirectPath() async {
         await learnOne()
         var dialling = conn("151.101.1.1", state: AppSocketSweep.tcpSynSent, direct: true)
         dialling.proxied = true
         connections = [dialling]
-        for _ in 0..<5 {
+        for _ in 0..<3 {
             clock = clock.addingTimeInterval(5)
             await engine.tickForTests()
         }
-        XCTAssertEqual(appRoutes().count, 1)
-        XCTAssertNil(engine.status.directFailed.flatMap { $0 > 0 ? $0 : nil })
+        clock = clock.addingTimeInterval(10)
+        await engine.tickForTests()
+        XCTAssertTrue(appRoutes().isEmpty)
+        XCTAssertEqual(engine.status.directFailed, 1)
     }
 
-    /// Nor does a carried connection prove the path: the kernel's own SYN_SENT beside it still fails.
+    /// A carried connection never proves the path: the kernel's own SYN_SENT beside it still fails.
     func testAProxiedConnectionDoesNotMaskARealDirectFailure() async {
         await learnOne()
         var carried = conn("151.101.1.1", state: AppSocketSweep.tcpEstablished, direct: true)

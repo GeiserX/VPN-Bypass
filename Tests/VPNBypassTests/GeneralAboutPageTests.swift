@@ -353,6 +353,12 @@ final class GeneralAboutViewTests: XCTestCase {
         XCTAssertTrue(text.contains("apps 1 listed, 1 on"), text)
         XCTAssertTrue(text.contains("method routes; switch on; app rules 2; extension installed no"), text)
         XCTAssertTrue(text.contains("Routes method: 14 addresses for 2 running apps; via VPN 2; IPv6 5"), text)
+        XCTAssertFalse(text.contains("processes"), "no count the status does not carry:\n\(text)")
+        input.perApp?.routes?.processes = 1
+        input.perApp?.routes?.connections = 4
+        input.perApp?.routes?.proxied = 3
+        let seen = Diagnostics.bundle(input)
+        XCTAssertTrue(seen.contains("unreadable 0; processes 1; connections 4; through another proxy 3; direct failed 0"), seen)
         XCTAssertTrue(text.contains("Profiles: 1, one in use"), text)
         XCTAssertFalse(text.contains("SecretOffice"), "profile name leaked:\n\(text)")
         XCTAssertFalse(text.contains("vlc"), "dotless app pattern leaked:\n\(text)")

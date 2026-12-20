@@ -102,7 +102,8 @@ connections 4 (4 through another proxy)`. If it shows `connections 0` while the 
 downloads, the traffic may leave from a helper process with its own signing identifier, which you
 can add to the Apps list by its executable name. Unconnected UDP, connections shorter than a sweep
 and processes Routes cannot read also show 0. `through another proxy` counts connections that
-Proxifier or a similar app carries. Routes routes their servers too.
+Proxifier or a similar app carries. Routes routes their servers too. For those connections, `via
+VPN` shows the route the app's own socket got, not the way the other proxy sent the traffic.
 
 ### A listed app still uses the VPN
 
