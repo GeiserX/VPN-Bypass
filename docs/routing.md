@@ -1,5 +1,5 @@
 ---
-title: "Routing modes: Bypass, VPN Only, Custom, GeoIP, and Block"
+title: "Bypass, VPN Only and Custom modes, GeoIP rules, Block route"
 description: "Choose Bypass, VPN Only, or Custom first-match rules for Direct, VPN, HTTP/SOCKS5 proxy, Tailscale peer, and Block routes, plus GeoIP and GeoSite lists."
 ---
 
