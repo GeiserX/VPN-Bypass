@@ -1,4 +1,6 @@
 ---
+title: "macOS split tunneling: bypass your VPN by domain or app"
+description: "macOS menu bar app for Bypass, VPN Only, and Custom split tunneling by domain or service, with optional per-app routing for listed apps. macOS 13+."
 hide:
   - navigation
 ---

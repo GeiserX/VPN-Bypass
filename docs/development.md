@@ -1,3 +1,8 @@
+---
+title: "Build, test, translate, and render screenshots on macOS"
+description: "Build and test with full Xcode, add translations across 20 languages using check-localizations.py, regenerate doc screenshots, and allocate test ports safely."
+---
+
 # Development
 
 ## Building

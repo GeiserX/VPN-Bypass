@@ -1,3 +1,8 @@
+---
+title: "Fix Gatekeeper blocks, VPN DNS, routes, and extensions"
+description: "Fix Gatekeeper blocks, routes not applying, DNS going through VPN, proxy 407 errors, verification failures, and per-app routing stalls or extension removal."
+---
+
 # Troubleshooting
 
 Multi-VPN or proxy setups: **[Coexistence with other VPNs and proxies](coexistence.md)** explains the selection

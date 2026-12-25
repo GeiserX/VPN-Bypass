@@ -1,3 +1,8 @@
+---
+title: "Use with Tailscale, Proxifier, local proxies, kill switches"
+description: "How routing behaves alongside multiple VPNs, Tailscale, local proxies, transparent proxies like Proxifier and AdGuard for Mac, and macOS VPN kill switches."
+---
+
 # Other VPNs and proxies
 
 VPN Bypass is rarely the only thing touching the network. A typical machine runs a corporate VPN

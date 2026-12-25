@@ -1,3 +1,8 @@
+---
+title: "Supported VPNs, GlobalProtect split tunnel, per-app routing"
+description: "How GlobalProtect, Cisco AnyConnect, WireGuard, OpenVPN, and Zscaler detection, IPv4 routing priority, wildcard DNS, and optional per-app routing work."
+---
+
 # How it works
 
 ## Supported VPN types
