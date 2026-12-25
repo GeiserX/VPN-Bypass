@@ -1,3 +1,8 @@
+---
+title: "Companion VPN, proxy VPS, and Mac launcher discounts"
+description: "Tools and discounts that pair with split tunneling on macOS: AdGuard VPN, 10% off Raycast Pro for vpnb commands, Hostinger VPS for proxies, and sponsor links."
+---
+
 # Useful tools & discounts
 
 Tools and discounts that pair well with VPN Bypass, from a VPN of your own to running `vpnb` from the keyboard.

@@ -1,3 +1,8 @@
+---
+title: "Menu bar, Settings, Lookups, vpnb CLI, and Shortcuts"
+description: "Use the menu bar dropdown, Settings, DNS Lookups, network profiles, pause timers, the vpnb CLI with JSON and why checks, and six Shortcuts actions."
+---
+
 # Usage
 
 Two words mean one thing each on screen. A **route** is a way out for traffic in Custom mode: Direct, your VPN, a proxy or a Tailscale peer. An **address** is one IP address or range the app has sent a certain way; a service such as Telegram is several of them.

@@ -1,3 +1,8 @@
+---
+title: "Install on macOS with Homebrew or DMG and first-run setup"
+description: "Install on macOS 13+ via the Homebrew tap, release DMG, or source. Covers the one-time helper setup, first-run checklist, permissions, and full uninstall."
+---
+
 # Getting started
 
 ## Homebrew (Recommended)

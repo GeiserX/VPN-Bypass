@@ -1,3 +1,8 @@
+---
+title: "Control macOS VPN split tunneling from AI agents via MCP"
+description: "Connect Claude Code, Claude Desktop, or Cursor to vpn-bypass-mcp over the local user-only socket via npx. Supports read-only mode and needs app 4.9.0+."
+---
+
 # MCP server
 
 [vpn-bypass-mcp](https://github.com/GeiserX/vpn-bypass-mcp) is an MCP server for VPN Bypass. With it, an AI agent such as Claude Code can read what the app is doing and change its routing. It talks to the app over the same control socket as [`vpnb`](usage.md#command-line-control-vpnb), so it reaches what `vpnb` reaches: the mode, the Bypass and VPN Only lists, the services, the routes the app has installed, the log, and Custom-mode routes and rules.
