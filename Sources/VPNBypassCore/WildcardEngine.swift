@@ -388,6 +388,7 @@ final class WildcardEngine {
             physicalDNS: physicalDNS,
             physicalUpstream: physicalUpstream,
             vpnGateway: manager.vpnGateway,
+            otherGateways: manager.protectedVPNGateways,
             vpnInterface: vpnInterface,
             vpnDNS: vpnDNS,
             pinnedGateway: { manager.ifaceGateway(for: $0, links: links) },

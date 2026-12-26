@@ -392,7 +392,8 @@ final class AppRoutesEngine: ObservableObject {
         physicalAddrs = await physicalAddresses(input.physicalInterface)
         guard !manager.isShuttingDown else { return }
         let rebuilt = AppRoutesGuard.safetyGuard(config: manager.config, localGateway: manager.localGateway,
-                                                 vpnGateway: manager.vpnGateway, detectedDNS: manager.detectedDNSServerDisplay,
+                                                 vpnGateway: manager.vpnGateway,
+                                                 otherGateways: manager.protectedVPNGateways, detectedDNS: manager.detectedDNSServerDisplay,
                                                  resolvers: resolvers,
                                                  activeRoutes: manager.activeRoutes + manager.ruleBlocks + manager.blockedRoutes)
         if rebuilt != safetyGuard {

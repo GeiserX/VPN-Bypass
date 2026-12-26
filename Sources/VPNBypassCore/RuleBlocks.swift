@@ -19,7 +19,7 @@ extension RouteManager {
         // ones the system resolvers use now (the physical network's and the tunnel's).
         let output = await runProcessAsync("/usr/sbin/scutil", arguments: ["--dns"], timeout: 3)?.output ?? ""
         let active = ScutilDNS.parse(output).flatMap(\.nameservers)
-        return [localGateway, vpnGateway, detectedDNSServerDisplay].compactMap { $0 } + config.fallbackDNS + active
+        return [localGateway, detectedDNSServerDisplay].compactMap { $0 } + protectedVPNGateways + config.fallbackDNS + active
     }
 
     /// A block on `destination` would cut the Mac off from its own network: it holds the gateway

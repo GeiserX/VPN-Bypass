@@ -31,6 +31,15 @@ final class RouteManager: ObservableObject {
     /// until the router's ARP entry has been read.
     @Published var currentNetwork: NetworkIdentity?
     @Published var vpnGateway: String?
+    /// The default route's own gateway when it is not the local one. It can belong to a tunnel
+    /// the app did not choose, so it never carries VPN Only's sites, but no route or block of
+    /// ours may cover it either.
+    var defaultRouteGateway: String?
+    /// The gateway addresses, as far as they are known, that no route or block may cover.
+    var protectedVPNGateways: [String] {
+        guard let vpnGateway else { return [] }
+        return Array(Set([vpnGateway, defaultRouteGateway].compactMap { $0 })).filter { !$0.hasPrefix("iface:") }.sorted()
+    }
     @Published var activeRoutes: [ActiveRoute] = [] {
         // A "removed all routes" footer line is a claim about what is installed. Once the count
         // moves the line is gone for good; only hiding it let it come back, hours later, when
@@ -418,6 +427,13 @@ final class RouteManager: ObservableObject {
         didSet { if reconnectSettleTask == nil { pendingReconnectApply = nil } }
     }
     private var reconnectDeferrals = 0
+    /// The launch or connect apply, waiting for a router that could not be read. Apart from
+    /// `reconnectSettleTask`: that wait has an end the dropdown can show, this one has none.
+    private var routerWaitTask: Task<Void, Never>?
+    /// The fast reads are used up and the user was told. VPN Only's blocks stop waiting too.
+    private var routerWaitIsLong = false
+    /// A launch or connect apply is still waiting for the router.
+    var isWaitingForRouter: Bool { routerWaitTask != nil }
     /// Apply-kill backoff (the resonance breaker). `lastKernelBurstAt` is stamped by the two
     /// batch funnels and the guarded per-app calls every kernel write goes through; a VPN drop detected within
     /// `ReconnectSettle.killWindow` of it counts a strike, and each strike doubles the next
@@ -1375,6 +1391,7 @@ final class RouteManager: ObservableObject {
                 reconnectDeferrals += 1
                 log(.info, "Settle-gated apply cancelled — VPN dropped during the wait (deferral \(reconnectDeferrals))")
             }
+            stopWaitingForRouter()
             cancelAllRetries()
             // Drop any latched re-route and stop its retry chain — there's nothing to
             // re-route once the VPN is gone. Prevents an orphaned retry Task and a
@@ -1434,7 +1451,7 @@ final class RouteManager: ObservableObject {
         // Blocks wait for the apply that replaces them. When none is coming (auto-apply off, the
         // apply skipped or refused, or it ran and left some out), they go now: the VPN is up, so
         // holding them back only keeps the sites unreachable.
-        await releaseBlocksIfNoApplyComing(applyPending: reconnectSettleTask != nil)
+        await releaseBlocksIfNoApplyComing(applyPending: reconnectSettleTask != nil || (isWaitingForRouter && !routerWaitIsLong))
     }
 
     /// The release above, apart so a test can say whether a settle-gated apply is pending.
@@ -1602,7 +1619,7 @@ final class RouteManager: ObservableObject {
             return
         }
         guard localGateway != nil else {
-            retryApplyOnceGatewayIsRead()
+            applyOnceRouterIsRead(requireAutoApply: requireAutoApply)
             return
         }
         reconnectDeferrals = 0
@@ -1628,6 +1645,54 @@ final class RouteManager: ObservableObject {
         }
         await applyAllRoutes(orphanGrace: true)
         isLoading = false
+    }
+
+    /// The VPN is up but the router could not be read, so the launch or connect apply cannot run,
+    /// and no later status pass would bring it back: each sees "was connected, still is". Reads
+    /// the router every 2 s for 30 s, then tells the user and leaves the reading to the status
+    /// passes. A drop, a pause, a Refresh, Remove All Routes and a quit end the wait.
+    private func applyOnceRouterIsRead(requireAutoApply: Bool) {
+        log(.warning, "Could not detect local gateway; the routes are applied as soon as it can be read")
+        stopWaitingForRouter()
+        routerWaitTask = Task { [weak self] in
+            var reads = 0
+            while true {
+                try? await Task.sleep(nanoseconds: Self.rerouteRetryDelayNs)
+                guard !Task.isCancelled, let self else { return }
+                if self.localGateway == nil {
+                    guard reads < Self.rerouteRetryMaxAttempts else { continue }
+                    reads += 1
+                    let router = await self.detectLocalGateway()
+                    guard !Task.isCancelled else { return }
+                    if router == nil {
+                        if reads == Self.rerouteRetryMaxAttempts {
+                            self.routerWaitIsLong = true
+                            self.log(.error, "Local gateway still not detected; no routes are applied until it is")
+                            NotificationManager.shared.notifyEnforcementFailed(
+                                reason: String(localized: "No network gateway was detected, so no routes could be applied.")
+                            )
+                        }
+                        continue
+                    }
+                }
+                // A whole status pass first: this network may have its own profile, and the VPN
+                // may be gone. In its own task, so a drop that ends this wait does not cancel
+                // the teardown it is running.
+                await Task { await self.checkVPNStatus() }.value
+                await self.waitForRouteWorkToSettle()
+                guard !Task.isCancelled else { return }
+                guard self.localGateway != nil else { continue }
+                self.routerWaitTask = nil
+                await self.runSettledApply(requireAutoApply: requireAutoApply)
+                return
+            }
+        }
+    }
+
+    func stopWaitingForRouter() {
+        routerWaitTask?.cancel()
+        routerWaitTask = nil
+        routerWaitIsLong = false
     }
 
     private func detectVPNInterface() async -> (connected: Bool, interface: String?, type: VPNType?) {
@@ -2353,6 +2418,8 @@ final class RouteManager: ObservableObject {
             await removeBlockedHosts(reason: "config failed to load")
             return
         }
+        // This run applies, or waits for the router again itself.
+        stopWaitingForRouter()
         isLoading = true
         log(.info, "Starting VPN detection and route application...")
         
@@ -2430,7 +2497,7 @@ final class RouteManager: ObservableObject {
             isLoading = false
         } else if localGateway == nil {
             isLoading = false
-            retryApplyOnceGatewayIsRead()
+            applyOnceRouterIsRead(requireAutoApply: false)
         }
 
         // P1: start/stop proxy-route listeners to match config (no-op without proxy routes).
@@ -3161,6 +3228,8 @@ final class RouteManager: ObservableObject {
     ///   across a quit, a pause, a mode switch's rebuild and a VPN drop (HostsBlocklist.swift).
     func removeAllRoutes(keepingBlocked: Bool = false, releasingBlocklist: Bool = false) async {
         routeEpoch &+= 1
+        // Remove All Routes: an apply still waiting for the router would put them back.
+        if releasingBlocklist { stopWaitingForRouter() }
         // A restore must not start while this runs: it would capture the new epoch, put back a
         // route this has already deleted, and this would then forget it (`reconcileMissingRoutes`).
         removingAll += 1
@@ -3355,6 +3424,7 @@ final class RouteManager: ObservableObject {
         // a deferred DNS refresh, a Resume apply, per-domain DNS retries (removeAllRoutes).
         reconnectSettleTask?.cancel()
         reconnectSettleTask = nil
+        stopWaitingForRouter()
         resumeApplyTask?.cancel()
         resumeApplyTask = nil
         pendingReroute = false
@@ -5109,19 +5179,6 @@ final class RouteManager: ObservableObject {
         }
     }
 
-    /// The VPN is up but the router could not be read, so the launch or connect apply cannot run.
-    /// Nothing else would bring it back: the next status pass sees "was connected, still is".
-    /// The re-route latch carries it instead: its retry reads the router again, then applies.
-    private func retryApplyOnceGatewayIsRead() {
-        log(.error, "Could not detect local gateway; applying the routes as soon as it can be read")
-        NotificationManager.shared.notifyEnforcementFailed(
-            reason: String(localized: "No network gateway was detected, so no routes could be applied.")
-        )
-        pendingReroute = true
-        pendingRerouteReason = "Local gateway detected; applying the routes that were waiting for it"
-        scheduleRerouteRetry()
-    }
-
     /// Drain a latched (deferred) re-route without waiting for the 30s status timer.
     /// Bounded and single-flight: at most one chain runs, it sleeps between attempts,
     /// and it stops as soon as the latch clears or after `rerouteRetryMaxAttempts`.
@@ -6465,13 +6522,13 @@ final class RouteManager: ObservableObject {
         var routes = routes
         // Refused gateway destinations count as failed, so callers never record them as owned.
         var protectedDests: [String] = []
-        if let gw = vpnGateway, !gw.hasPrefix("iface:") {
+        for gw in protectedVPNGateways {
             let protected = routes.filter { $0.destination == gw || $0.destination == gw + "/32" }
             if !protected.isEmpty {
                 log(.warning, "Refusing \(protected.count) route(s) targeting the VPN gateway \(gw) — protected")
                 routes.removeAll { $0.destination == gw || $0.destination == gw + "/32" }
-                protectedDests = protected.map { $0.destination }
-                if routes.isEmpty { return (0, protected.count, protectedDests, "protected: VPN gateway") }
+                protectedDests += protected.map { $0.destination }
+                if routes.isEmpty { return (0, protectedDests.count, protectedDests, "protected: VPN gateway") }
             }
         }
         pendingKernelAdds.formUnion(routes.map { $0.destination })
@@ -7021,9 +7078,10 @@ final class RouteManager: ObservableObject {
     /// leaves through the chosen tunnel, else the tunnel itself.
     private func detectVPNGateway() async -> String? {
         let route = await routeLookupAsync("default")
+        let gateway = route?.gatewayAddress.flatMap { isValidIP($0) ? $0 : nil }
+        defaultRouteGateway = gateway == localGateway ? nil : gateway
         return Self.vpnGateway(chosen: vpnInterface, defaultInterface: route?.interfaceName,
-                               defaultGateway: route?.gatewayAddress.flatMap { isValidIP($0) ? $0 : nil },
-                               localGateway: localGateway)
+                               defaultGateway: gateway, localGateway: localGateway)
     }
 
     /// Only the chosen tunnel may carry VPN Only's sites. With several tunnels up the default
@@ -7361,6 +7419,7 @@ final class RouteManager: ObservableObject {
         guard !isShuttingDown else { return }
         isShuttingDown = true
         backgroundRefreshTask?.cancel()
+        stopWaitingForRouter()
         // The pause dies with the app; its timer must not start an apply into the teardown.
         pauseTimerTask?.cancel()
         pauseTimerTask = nil
@@ -7986,7 +8045,7 @@ extension RouteManager {
             await reconcileProxyListeners()
         }
         if NetworkProfiles.applyAction(vpnConnected: isVPNConnected, justConnected: justConnected,
-                                       paused: isPaused, settlePending: reconnectSettleTask != nil) == .now {
+                                       paused: isPaused, settlePending: reconnectSettleTask != nil || isWaitingForRouter) == .now {
             applyRoutingModeChange()
         }
     }

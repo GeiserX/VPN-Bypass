@@ -13,14 +13,15 @@ final class MissedApplyTests: XCTestCase {
 
     private var rm: RouteManager { RouteManager.shared }
     private var saved: (config: RouteManager.Config, connected: Bool, iface: String?, gateway: String?,
-                        vpnGateway: String?, loading: Bool, helper: HelperState, update: Date?, refresh: Date?)!
+                        vpnGateway: String?, defaultGateway: String?, type: VPNType?, network: NetworkIdentity?, loading: Bool, helper: HelperState, update: Date?, refresh: Date?)!
     private var kernel: FakeKernel!
     private var startedAt = Date()
     private let a = "198.51.100.20"
     private let router = "192.0.2.1"
 
     override func setUp() async throws {
-        saved = (rm.config, rm.isVPNConnected, rm.vpnInterface, rm.localGateway, rm.vpnGateway, rm.isLoading,
+        saved = (rm.config, rm.isVPNConnected, rm.vpnInterface, rm.localGateway, rm.vpnGateway,
+                 rm.defaultRouteGateway, rm.vpnType, rm.currentNetwork, rm.isLoading,
                  HelperManager.shared.helperState, rm.lastUpdate, rm.lastDNSRefresh)
         var cfg = RouteManager.Config()
         cfg.routingMode = .bypass
@@ -37,6 +38,8 @@ final class MissedApplyTests: XCTestCase {
         rm.activeRoutes = []
         rm.isVPNConnected = false
         rm.vpnInterface = nil
+        rm.vpnGateway = nil
+        rm.defaultRouteGateway = nil
         rm.localGateway = nil
         rm.isLoading = false
         rm.lastUpdate = nil
@@ -52,11 +55,13 @@ final class MissedApplyTests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        rm.stopWaitingForRouter()
         await rm.waitForBackgroundRefreshForTests()
         DNSResolver.resolveOverrideForTests = nil
         rm.settleDelayOverrideForTests = nil
         rm.detectVPNInterfaceOverrideForTests = nil
         rm.detectLocalGatewayOverrideForTests = nil
+        rm.detectNetworkIdentityOverrideForTests = nil
         rm.resetRerouteStateForTests()
         rm.setDNSDiskCacheForTests([:])
         FakeKernel.detach(from: rm)
@@ -67,6 +72,9 @@ final class MissedApplyTests: XCTestCase {
         rm.vpnInterface = saved.iface
         rm.localGateway = saved.gateway
         rm.vpnGateway = saved.vpnGateway
+        rm.defaultRouteGateway = saved.defaultGateway
+        rm.vpnType = saved.type
+        rm.currentNetwork = saved.network
         rm.isLoading = saved.loading
         rm.lastUpdate = saved.update
         rm.lastDNSRefresh = saved.refresh
@@ -103,24 +111,24 @@ final class MissedApplyTests: XCTestCase {
 
     /// A Tailscale exit node, or a tunnel the pin passed over, holds the default route.
     func testAnotherTunnelsDefaultRouteIsNotTheVPNGateway() {
-        XCTAssertEqual(gateway("utun9", via: "utun4", nil), "iface:utun9")
-        XCTAssertEqual(gateway("utun9", via: "utun4", "10.8.0.1"), "iface:utun9")
+        XCTAssertEqual(gateway("utun99", via: "utun4", nil), "iface:utun99")
+        XCTAssertEqual(gateway("utun99", via: "utun4", "10.8.0.1"), "iface:utun99")
     }
 
     /// Two networks with different routers, or the local router not read: the physical default's
     /// gateway is a router, not the VPN.
     func testAPhysicalDefaultRouteIsNotTheVPNGateway() {
-        XCTAssertEqual(gateway("utun9", via: "en0", "198.51.100.1"), "iface:utun9")
-        XCTAssertEqual(gateway("utun9", via: "en0", "192.0.2.1", local: nil), "iface:utun9")
+        XCTAssertEqual(gateway("utun99", via: "en0", "198.51.100.1"), "iface:utun99")
+        XCTAssertEqual(gateway("utun99", via: "en0", "192.0.2.1", local: nil), "iface:utun99")
     }
 
     /// Unchanged: one VPN with the default route, with and without a next-hop address, a lookup
     /// from before the VPN, and one that failed.
     func testTheChosenTunnelsOwnGateway() {
-        XCTAssertEqual(gateway("utun9", via: "utun9", "10.20.0.1"), "10.20.0.1")
-        XCTAssertEqual(gateway("utun9", via: "utun9", nil), "iface:utun9")
-        XCTAssertEqual(gateway("utun9", via: "en0", "192.0.2.1"), "iface:utun9")
-        XCTAssertEqual(gateway("utun9", via: nil, nil), "iface:utun9")
+        XCTAssertEqual(gateway("utun99", via: "utun99", "10.20.0.1"), "10.20.0.1")
+        XCTAssertEqual(gateway("utun99", via: "utun99", nil), "iface:utun99")
+        XCTAssertEqual(gateway("utun99", via: "en0", "192.0.2.1"), "iface:utun99")
+        XCTAssertEqual(gateway("utun99", via: nil, nil), "iface:utun99")
     }
 
     func testNoVPNHasNoGateway() {
@@ -128,45 +136,105 @@ final class MissedApplyTests: XCTestCase {
         XCTAssertNil(gateway(nil, via: "en0", "198.51.100.1"))
     }
 
+    /// Another tunnel's gateway carries none of the listed sites, but nothing may cover it either.
+    func testAnotherTunnelsGatewayStaysProtected() async {
+        rm.vpnGateway = "iface:utun99"
+        rm.defaultRouteGateway = "10.8.0.1"
+        XCTAssertEqual(rm.protectedVPNGateways, ["10.8.0.1"])
+        let result = await rm.addRoutesBatchTracked(routes: [("10.8.0.1", router, false), (a, router, false)])
+        XCTAssertEqual(result.failedDestinations, ["10.8.0.1"])
+        XCTAssertEqual(kernel.installed, [a])
+        rm.vpnGateway = nil
+        XCTAssertEqual(rm.protectedVPNGateways, [], "a gone VPN's gateway is still protected")
+    }
+
     // MARK: - The router could not be read
 
-    func testAConnectThatCannotReadTheRouterAppliesOnceItCan() async throws {
+    /// A connect whose apply is waiting for the router.
+    private func connectWithNoRouter() async throws {
         routerReads([nil])
-        vpn("utun9")
+        vpn("utun99")
         await rm.checkVPNStatus()
-        try await waitUntil(5) { rm.pendingReroute }
-        XCTAssertTrue(rm.pendingReroute, "the apply was lost: " + trail)
+        try await waitUntil(5) { rm.isWaitingForRouter }
+        XCTAssertTrue(rm.isWaitingForRouter, "the apply was lost: " + trail)
         XCTAssertTrue(kernel.installed.isEmpty)
+    }
 
+    /// Longer than the 2 s between two reads.
+    private func letTheRouterBeRead() async throws {
         routerReads([router])
-        try await waitUntil(8) { kernel.installed.contains(a) }
+        try await Task.sleep(nanoseconds: 3_500_000_000)
+    }
+
+    func testAConnectThatCannotReadTheRouterAppliesOnceItCan() async throws {
+        try await connectWithNoRouter()
+        routerReads([router])
+        try await waitUntil(8) { kernel.installed.contains(a) && !rm.isLoading }
         XCTAssertEqual(kernel.gateways[a], router, trail)
-        XCTAssertFalse(rm.pendingReroute)
+        XCTAssertFalse(rm.isWaitingForRouter)
         XCTAssertFalse(rm.isLoading)
     }
 
     func testALaunchThatCannotReadTheRouterAppliesOnceItCan() async throws {
         routerReads([nil, router])
-        vpn("utun9")
+        vpn("utun99")
         await rm.detectAndApplyRoutesAsync()
+        XCTAssertTrue(rm.isWaitingForRouter, "the apply was lost: " + trail)
         XCTAssertFalse(rm.isLoading)
-        try await waitUntil(8) { kernel.installed.contains(a) }
+        try await waitUntil(8) { kernel.installed.contains(a) && !rm.isLoading }
         XCTAssertEqual(kernel.gateways[a], router, trail)
-        XCTAssertFalse(rm.pendingReroute)
+        XCTAssertFalse(rm.isWaitingForRouter)
     }
 
-    /// The way out of the wait: the VPN drops before the router is read.
+    /// The network is known only once its router is: its profile goes in, not the last one's.
+    func testTheWaitAppliesThisNetworksProfile() async throws {
+        let office = NetworkIdentity(gateway: router, routerMAC: "a4:91:b1:0a:0b:0c", kind: .wifi)
+        let home = NetworkIdentity(gateway: "192.0.2.254", routerMAC: "3c:84:6a:01:02:03", kind: .wifi)
+        var c = NetworkProfiles.creatingProfile(named: "Office", for: office, in: rm.config)
+        c = NetworkProfiles.creatingProfile(named: "Home", for: home, in: c)
+        c.domains = [DomainEntry(domain: "home.example.com")]
+        rm.config = c
+        rm.setDNSDiskCacheForTests(["listed.example.com": [a], "home.example.com": ["198.51.100.99"]])
+        rm.detectNetworkIdentityOverrideForTests = { [unowned self] in self.rm.localGateway == nil ? nil : office }
+        try await connectWithNoRouter()
+        routerReads([router])
+        try await waitUntil(8) { kernel.installed.contains(a) && !rm.isLoading }
+        XCTAssertEqual(kernel.installed, [a], trail)
+    }
+
+    /// The ways out of the wait.
     func testADropWhileWaitingForTheRouterAppliesNothing() async throws {
-        routerReads([nil])
-        vpn("utun9")
-        await rm.checkVPNStatus()
-        try await waitUntil(5) { rm.pendingReroute }
+        try await connectWithNoRouter()
         vpn(nil)
         await rm.checkVPNStatus()
-        XCTAssertFalse(rm.pendingReroute)
-        routerReads([router])
-        try await Task.sleep(nanoseconds: 3_000_000_000)
+        XCTAssertFalse(rm.isWaitingForRouter)
+        try await letTheRouterBeRead()
         XCTAssertTrue(kernel.installed.isEmpty, trail)
+    }
+
+    func testRemoveAllRoutesEndsTheWait() async throws {
+        try await connectWithNoRouter()
+        await rm.removeAllRoutes(releasingBlocklist: true)
+        XCTAssertFalse(rm.isWaitingForRouter)
+        try await letTheRouterBeRead()
+        XCTAssertTrue(kernel.installed.isEmpty, "Remove All Routes was undone: " + trail)
+    }
+
+    func testAutoApplyTurnedOffWhileWaitingAppliesNothing() async throws {
+        try await connectWithNoRouter()
+        rm.config.autoApplyOnVPN = false
+        try await letTheRouterBeRead()
+        XCTAssertTrue(kernel.installed.isEmpty, trail)
+        XCTAssertFalse(rm.isWaitingForRouter)
+    }
+
+    /// Refresh applies by itself, so the wait has nothing left to do.
+    func testARefreshReplacesTheWait() async throws {
+        try await connectWithNoRouter()
+        routerReads([router])
+        await rm.detectAndApplyRoutesAsync()
+        XCTAssertFalse(rm.isWaitingForRouter)
+        XCTAssertEqual(kernel.installed, [a], trail)
     }
 
     // MARK: - A reconnect right after the teardown
@@ -174,27 +242,27 @@ final class MissedApplyTests: XCTestCase {
     func testAQuickReconnectInVPNOnlyPutsTheRoutesBack() async throws {
         rm.config.routingMode = .vpnOnly
         routerReads([router])
-        vpn("utun9")
+        vpn("utun99")
         await rm.checkVPNStatus()
         try await waitUntil(5) { kernel.installed.contains(a) && !rm.isLoading }
-        XCTAssertEqual(kernel.gateways[a], "iface:utun9", trail)
+        XCTAssertEqual(kernel.gateways[a], "iface:utun99", trail)
         await rm.waitForBackgroundRefreshForTests()
 
         vpn(nil)
         await rm.checkVPNStatus()
         XCTAssertTrue(kernel.installed.isEmpty, "the drop did not tear down: " + trail)
 
-        vpn("utun9")
+        vpn("utun99")
         await rm.checkVPNStatus()
-        try await waitUntil(5) { kernel.installed.contains(a) }
-        XCTAssertEqual(kernel.gateways[a], "iface:utun9", "skipped as a duplicate: " + trail)
+        try await waitUntil(5) { kernel.installed.contains(a) && !rm.isLoading }
+        XCTAssertEqual(kernel.gateways[a], "iface:utun99", "skipped as a duplicate: " + trail)
     }
 
     /// The skip still does its job when the last update was an apply.
     func testAConnectRightAfterAnApplyIsStillSkipped() async throws {
         routerReads([router])
         rm.lastUpdate = Date()
-        vpn("utun9")
+        vpn("utun99")
         await rm.checkVPNStatus()
         try await Task.sleep(nanoseconds: 700_000_000)
         XCTAssertTrue(kernel.installed.isEmpty, trail)

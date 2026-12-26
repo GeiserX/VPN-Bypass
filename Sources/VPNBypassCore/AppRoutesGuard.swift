@@ -18,7 +18,7 @@ enum AppRoutesGuard {
     /// Every entry is written the way the strict parsers here and in the helper read it
     /// (`canonical`), so a saved "52.0.0.0/08" is excluded as 52.0.0.0/8 and never dropped.
     /// `geoipRanges`: a Country code's ranges; a seam for tests.
-    static func safetyGuard(config: Config, localGateway: String?, vpnGateway: String?, detectedDNS: String?,
+    static func safetyGuard(config: Config, localGateway: String?, vpnGateway: String?, otherGateways: [String] = [], detectedDNS: String?,
                             resolvers: [ScutilDNS.Resolver], activeRoutes: [RouteManager.ActiveRoute],
                             geoipRanges: (Set<String>) -> [String: [String]] = { GeoDataFile.geoip.ranges(for: $0) })
         -> WildcardSafetyGuard {
@@ -29,7 +29,7 @@ enum AppRoutesGuard {
             if canonical.contains("/") { ranges.insert(canonical) } else { hosts.insert(canonical) }
         }
 
-        for gateway in [localGateway, vpnGateway, detectedDNS].compactMap({ $0 }) { add(gateway) }
+        for gateway in [localGateway, vpnGateway, detectedDNS].compactMap({ $0 }) + otherGateways { add(gateway) }
         for resolver in resolvers {
             for server in resolver.nameservers { add(server) }
         }
