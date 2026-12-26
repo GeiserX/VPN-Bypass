@@ -389,6 +389,9 @@ final class RouteManager: ObservableObject {
     /// When `localGateway` was last detected; set by tests to stand in for a fresh detection.
     var gatewayDetectedAt: Date?
     private var lastInterfaceReroute: Date?
+    /// The `lastUpdate` a `removeAllRoutes` wrote, which is no apply (see the duplicate check
+    /// in checkVPNStatus).
+    private var lastTeardownAt: Date?
     /// A re-route (interface change or Tailscale profile change) that was NEEDED but
     /// couldn't run when it was detected — the route-operation gate was held (e.g. by a
     /// concurrent DNS refresh), the 10s cooldown was active, or no gateway/helper was
@@ -1200,7 +1203,9 @@ final class RouteManager: ObservableObject {
             // Skip if routes were applied very recently (within 5 seconds) - prevents double-triggering
             // Not when the config changed since (a profile switch on this pass): that apply is
             // no duplicate, the lists are new.
-            if let lastUpdate = lastUpdate, now.timeIntervalSince(lastUpdate) < 5,
+            // Nor when `lastUpdate` is a teardown's: after a short drop in VPN Only or Custom the
+            // routes are gone, and a skip here leaves them out until something else applies.
+            if let lastUpdate = lastUpdate, now.timeIntervalSince(lastUpdate) < 5, lastUpdate != lastTeardownAt,
                (configChangedAt.map { $0 <= lastUpdate } ?? true) {
                 log(.info, "Skipping duplicate route application (applied \(Int(now.timeIntervalSince(lastUpdate)))s ago)")
             } else if ReconnectSettle.reconnectAction(routingMode: config.routingMode,
@@ -1594,6 +1599,10 @@ final class RouteManager: ObservableObject {
         guard isVPNConnected, config.autoApplyOnVPN || !requireAutoApply, !isPaused, !isLoading, !isApplyingRoutes,
               HelperManager.shared.isHelperInstalled else {
             log(.info, "Settle-gated apply skipped — preconditions changed during the wait")
+            return
+        }
+        guard localGateway != nil else {
+            retryApplyOnceGatewayIsRead()
             return
         }
         reconnectDeferrals = 0
@@ -2420,8 +2429,8 @@ final class RouteManager: ObservableObject {
             await startupSweepIfNeeded(desired: [])
             isLoading = false
         } else if localGateway == nil {
-            log(.error, "Could not detect local gateway")
             isLoading = false
+            retryApplyOnceGatewayIsRead()
         }
 
         // P1: start/stop proxy-route listeners to match config (no-op without proxy routes).
@@ -3268,6 +3277,7 @@ final class RouteManager: ObservableObject {
         clearRouteCheck()
         dnsCache.removeAll()
         lastUpdate = Date()
+        lastTeardownAt = lastUpdate
         if config.manageHostsFile {
             if activeRoutes.isEmpty {
                 await cleanHostsFile()
@@ -5099,6 +5109,19 @@ final class RouteManager: ObservableObject {
         }
     }
 
+    /// The VPN is up but the router could not be read, so the launch or connect apply cannot run.
+    /// Nothing else would bring it back: the next status pass sees "was connected, still is".
+    /// The re-route latch carries it instead: its retry reads the router again, then applies.
+    private func retryApplyOnceGatewayIsRead() {
+        log(.error, "Could not detect local gateway; applying the routes as soon as it can be read")
+        NotificationManager.shared.notifyEnforcementFailed(
+            reason: String(localized: "No network gateway was detected, so no routes could be applied.")
+        )
+        pendingReroute = true
+        pendingRerouteReason = "Local gateway detected; applying the routes that were waiting for it"
+        scheduleRerouteRetry()
+    }
+
     /// Drain a latched (deferred) re-route without waiting for the 30s status timer.
     /// Bounded and single-flight: at most one chain runs, it sleeps between attempts,
     /// and it stops as soon as the latch clears or after `rerouteRetryMaxAttempts`.
@@ -6726,6 +6749,7 @@ final class RouteManager: ObservableObject {
     }
     
     private func detectLocalGateway() async -> String? {
+        if let override = detectLocalGatewayOverrideForTests { return await override() }
         // Enumerate the machine's ACTUAL network services, in macOS's own order.
         //
         // This used to try a hardcoded list — "Wi-Fi", "Ethernet", "USB 10/100/1000 LAN",
@@ -6993,33 +7017,26 @@ final class RouteManager: ObservableObject {
         return nil
     }
 
-    /// Detect VPN gateway for VPN Only mode routing.
-    /// Reads the default route (the kernel's RTM_GET answer) for both gateway IP and interface.
-    /// Falls back to interface-based routing when no IP gateway is available
-    /// (e.g., Cisco Secure Client routes via link# without setting an IP gateway).
+    /// Detect VPN gateway for VPN Only mode routing: the next hop of the default route when it
+    /// leaves through the chosen tunnel, else the tunnel itself.
     private func detectVPNGateway() async -> String? {
-        guard let route = await routeLookupAsync("default") else {
-            if let iface = vpnInterface { return "iface:\(iface)" }
-            return nil
-        }
+        let route = await routeLookupAsync("default")
+        return Self.vpnGateway(chosen: vpnInterface, defaultInterface: route?.interfaceName,
+                               defaultGateway: route?.gatewayAddress.flatMap { isValidIP($0) ? $0 : nil },
+                               localGateway: localGateway)
+    }
 
-        let gateway = route.gatewayAddress.flatMap { isValidIP($0) ? $0 : nil }
-        let routeInterface = route.interfaceName
-
-        // Prefer IP gateway when available and different from local gateway
-        // (same IP means route -n get default still shows pre-VPN default — race condition)
-        if let gw = gateway, gw != localGateway { return gw }
-
-        // No IP gateway — use interface from route output when it still looks
-        // like a VPN/tunnel device. This preserves the multi-VPN fix without
-        // turning an odd physical default interface into an invalid helper
-        // gateway like `iface:en0`.
-        if let iface = routeInterface, isVPNInterface(iface) { return "iface:\(iface)" }
-
-        // Last resort: use detected VPN interface from ifconfig
-        if let iface = vpnInterface { return "iface:\(iface)" }
-
-        return nil
+    /// Only the chosen tunnel may carry VPN Only's sites. With several tunnels up the default
+    /// route can leave through another one, such as a Tailscale exit node or the tunnel a pin
+    /// passed over; its gateway would send the listed sites there. Nor is a physical default's
+    /// gateway a VPN's, even when it is not the local one read (two networks, or none read).
+    /// `iface:` also serves a client that sets no gateway address (Cisco Secure Client).
+    nonisolated static func vpnGateway(chosen: String?, defaultInterface: String?, defaultGateway: String?,
+                                       localGateway: String?) -> String? {
+        guard let chosen else { return nil }
+        // The local gateway here means the lookup still saw the default from before the VPN.
+        if defaultInterface == chosen, let defaultGateway, defaultGateway != localGateway { return defaultGateway }
+        return "iface:\(chosen)"
     }
     
     private var failedDomains: Set<String> = []
@@ -7057,6 +7074,8 @@ final class RouteManager: ObservableObject {
     var resolveIPsOverrideForTests: ((_ domain: String) async -> [String]?)?
     /// The helper's block batch, for the VPN Only block tests.
     var addBlockRoutesBatchOverrideForTests: (([String]) async -> (successCount: Int, failureCount: Int, failedDestinations: [String], error: String?))?
+    /// What `detectLocalGateway` answers, so a test can fail one reading of the router.
+    var detectLocalGatewayOverrideForTests: (() async -> String?)?
     /// What `detectVPNInterface` answers, so a test can drive `checkVPNStatus` through a drop
     /// or a flap with no real tunnel.
     var detectVPNInterfaceOverrideForTests: (() async -> (connected: Bool, interface: String?, type: VPNType?))?
