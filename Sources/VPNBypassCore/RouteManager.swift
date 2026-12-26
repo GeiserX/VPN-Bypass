@@ -1071,7 +1071,7 @@ final class RouteManager: ObservableObject {
     ) async -> (output: String, exitCode: Int32)? {
         if let override = runProcessOverrideForTests { return await override(executablePath, arguments) }
         // Use dedicated queue to avoid GCD thread pool exhaustion
-        await withCheckedContinuation { continuation in
+        return await withCheckedContinuation { continuation in
             vpnBypassProcessQueue.async {
                 let result = DNSResolver.runProcessSyncSafe(executablePath, arguments: arguments, timeout: timeout)
                 continuation.resume(returning: result)
@@ -2001,16 +2001,24 @@ final class RouteManager: ObservableObject {
         for p in parsed {
             guard p.isUp, !p.addresses.isEmpty else { continue }
             let ownerLabel = tunnelOwnersByInterface[p.interface].map(TunnelOwnership.displayLabel)
-            // With the status unread, the tunnel's owner still tells Tailscale's apart. Unflagged,
-            // it would be offered as a VPN, remembered in the config, and a route could name it.
-            // A status that answered wins: utun numbers are reused, so an owner can be stale.
-            let isTailscale = p.isTailscale || (tailscaleIPs == nil && ownerLabel == "Tailscale")
+            // With the status unread, a shared CGNAT address is judged by the tunnel's owner, and
+            // with no owner known it is refused while Tailscale runs, as in the VPN's selection.
+            // Unflagged, Tailscale's tunnel would be offered as a VPN, remembered in the config,
+            // and a route could name it.
+            var isTailscale = p.isTailscale
+            if tailscaleIPs == nil, p.addresses.contains(where: Self.isSharedCGNAT) {
+                if let ownerLabel {
+                    isTailscale = ownerLabel == "Tailscale"
+                } else {
+                    isTailscale = await isTailscaleProcessRunning()
+                }
+            }
             let label: String
             if let ownerLabel {
                 // The kernel knows who created this tunnel; that beats every heuristic below,
                 // and is the only thing that can name a mesh VPN like NetBird at all.
                 label = ownerLabel
-            } else if isTailscale {
+            } else if p.isTailscale {
                 label = "Tailscale"
             } else if vpnInterface == p.interface, let t = vpnType {
                 label = t.rawValue

@@ -137,6 +137,26 @@ final class TailscaleReadingTests: XCTestCase {
         XCTAssertEqual(links.map(\.isTailscale), [true, false])
     }
 
+    /// With no owner known either, the list agrees with the VPN's selection: refused while
+    /// Tailscale runs, offered when no Tailscale runs here.
+    func testAnUnreadStatusWithNoOwnerIsRefusedOnlyWhileTailscaleRuns() async {
+        arrange(ifconfig: zscalerTunnel + corporateTunnel, status: [nil])
+        var links = await manager.listVPNLinks()
+        XCTAssertEqual(links.map(\.isTailscale), [true, false])
+
+        arrange(ifconfig: zscalerTunnel, status: [nil], tailscaleRunning: false)
+        links = await manager.listVPNLinks()
+        XCTAssertEqual(links.map(\.isTailscale), [false])
+    }
+
+    /// An owner entry left from a tunnel that is gone never flags an address Tailscale cannot have.
+    func testAStaleOwnerNeverFlagsACorporateAddress() async {
+        arrange(ifconfig: corporateTunnel, status: [nil])
+        manager.setTunnelOwnersForTests(["utun9": owner("utun9", "tailscaled")])
+        let links = await manager.listVPNLinks()
+        XCTAssertEqual(links.map(\.isTailscale), [false])
+    }
+
     /// utun numbers are reused, so an old owner entry never overrules a status that answered.
     func testAStatusThatAnsweredOutranksTheOwner() async {
         arrange(ifconfig: zscalerTunnel, status: [exitNode])
