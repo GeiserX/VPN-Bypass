@@ -247,6 +247,25 @@ final class MissedApplyTests: XCTestCase {
         XCTAssertEqual(kernel.installed, [a], trail)
     }
 
+    /// The user's request is noted while a connect's settle wait runs, and that apply then misses
+    /// the router too: the request keeps its say.
+    func testALaterAutomaticMissDoesNotReplaceTheUsersRequest() async throws {
+        rm.settleDelayOverrideForTests = 1
+        routerReads([nil])
+        vpn("utun99")
+        await rm.checkVPNStatus()
+        XCTAssertNil(rm.missedApply, "the settle wait was already over: " + trail)
+        await rm.detectAndApplyRoutesAsync()
+        XCTAssertEqual(rm.missedApply?.automatic, false)
+        try await waitUntil(5) { rm.pendingReconnectApply == nil }
+        XCTAssertNil(rm.pendingReconnectApply, "the settled apply never ran: " + trail)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(rm.missedApply?.automatic, false)
+        rm.config.autoApplyOnVPN = false   // cancels an automatic apply only
+        try await passThatReadsTheRouter()
+        try await routesAreIn()
+    }
+
     /// Remove All Routes after the pass scheduled the apply, before it runs.
     func testRemoveAllRoutesStopsAScheduledMissedApply() async throws {
         try await connectWithNoRouter()
