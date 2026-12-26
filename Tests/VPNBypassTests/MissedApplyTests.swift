@@ -85,7 +85,7 @@ final class MissedApplyTests: XCTestCase {
     }
 
     /// The router's readings in turn; the last one repeats.
-    private func router(answers: [String?]) {
+    private func routerReads(_ answers: [String?]) {
         var left = answers
         rm.detectLocalGatewayOverrideForTests = { left.count > 1 ? left.removeFirst() : left[0] }
     }
@@ -131,14 +131,14 @@ final class MissedApplyTests: XCTestCase {
     // MARK: - The router could not be read
 
     func testAConnectThatCannotReadTheRouterAppliesOnceItCan() async throws {
-        router(answers: [nil])
+        routerReads([nil])
         vpn("utun9")
         await rm.checkVPNStatus()
         try await waitUntil(5) { rm.pendingReroute }
         XCTAssertTrue(rm.pendingReroute, "the apply was lost: " + trail)
         XCTAssertTrue(kernel.installed.isEmpty)
 
-        router(answers: [router])
+        routerReads([router])
         try await waitUntil(8) { kernel.installed.contains(a) }
         XCTAssertEqual(kernel.gateways[a], router, trail)
         XCTAssertFalse(rm.pendingReroute)
@@ -146,7 +146,7 @@ final class MissedApplyTests: XCTestCase {
     }
 
     func testALaunchThatCannotReadTheRouterAppliesOnceItCan() async throws {
-        router(answers: [nil, router])
+        routerReads([nil, router])
         vpn("utun9")
         await rm.detectAndApplyRoutesAsync()
         XCTAssertFalse(rm.isLoading)
@@ -157,14 +157,14 @@ final class MissedApplyTests: XCTestCase {
 
     /// The way out of the wait: the VPN drops before the router is read.
     func testADropWhileWaitingForTheRouterAppliesNothing() async throws {
-        router(answers: [nil])
+        routerReads([nil])
         vpn("utun9")
         await rm.checkVPNStatus()
         try await waitUntil(5) { rm.pendingReroute }
         vpn(nil)
         await rm.checkVPNStatus()
         XCTAssertFalse(rm.pendingReroute)
-        router(answers: [router])
+        routerReads([router])
         try await Task.sleep(nanoseconds: 3_000_000_000)
         XCTAssertTrue(kernel.installed.isEmpty, trail)
     }
@@ -173,7 +173,7 @@ final class MissedApplyTests: XCTestCase {
 
     func testAQuickReconnectInVPNOnlyPutsTheRoutesBack() async throws {
         rm.config.routingMode = .vpnOnly
-        router(answers: [router])
+        routerReads([router])
         vpn("utun9")
         await rm.checkVPNStatus()
         try await waitUntil(5) { kernel.installed.contains(a) && !rm.isLoading }
@@ -192,7 +192,7 @@ final class MissedApplyTests: XCTestCase {
 
     /// The skip still does its job when the last update was an apply.
     func testAConnectRightAfterAnApplyIsStillSkipped() async throws {
-        router(answers: [router])
+        routerReads([router])
         rm.lastUpdate = Date()
         vpn("utun9")
         await rm.checkVPNStatus()
