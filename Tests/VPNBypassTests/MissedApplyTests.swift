@@ -152,13 +152,13 @@ final class MissedApplyTests: XCTestCase {
     // MARK: - The router could not be read
 
     /// A connect whose apply could not run for want of the router.
-    private func connectWithNoRouter() async throws {
+    private func connectWithNoRouter(installed: Set<String> = []) async throws {
         routerReads([nil])
         vpn("utun99")
         await rm.checkVPNStatus()
         try await waitUntil(5) { rm.missedApply != nil }
-        XCTAssertEqual(rm.missedApply?.kind, .settled(requireAutoApply: true), "the apply was lost: " + trail)
-        XCTAssertTrue(kernel.installed.isEmpty)
+        XCTAssertEqual(rm.missedApply?.automatic, true, "the apply was lost: " + trail)
+        XCTAssertEqual(kernel.installed, installed)
     }
 
     /// The next status pass reads the router; then time for an apply that must not come.
@@ -181,13 +181,12 @@ final class MissedApplyTests: XCTestCase {
         try await routesAreIn()
     }
 
-    /// The launch and Refresh. The whole detection runs again, not the reconnect's apply, which
-    /// would keep the catch-alls of a mode the user just left for its grace period.
+    /// The launch, Refresh and a config change.
     func testALaunchThatCannotReadTheRouterAppliesOnceItCan() async throws {
         routerReads([nil])
         vpn("utun99")
         await rm.detectAndApplyRoutesAsync()
-        XCTAssertEqual(rm.missedApply?.kind, .detection(sendNotification: false), "the apply was lost: " + trail)
+        XCTAssertEqual(rm.missedApply?.automatic, false, "the apply was lost: " + trail)
         XCTAssertFalse(rm.isLoading)
         try await passThatReadsTheRouter()
         try await routesAreIn()
@@ -230,13 +229,40 @@ final class MissedApplyTests: XCTestCase {
         try await routesAreIn()
     }
 
+    /// VPN Only's catch-alls are in, the mode goes to Bypass and the router is unread: they go
+    /// with the missed apply, not after the grace a reconnect gives rotated addresses. A
+    /// post-connect apply that runs in between, router read or not, keeps to that.
+    func testAModeChangeThatMissedTheRouterStillRemovesTheCatchAlls() async throws {
+        for catchAll in RouteCompiler.catchAllDestinations {
+            _ = kernel.add(catchAll, gateway: router)
+            rm.activeRoutes.append(.init(destination: catchAll, gateway: router, source: "bypass-all", timestamp: Date()))
+        }
+        try await connectWithNoRouter(installed: Set(RouteCompiler.catchAllDestinations))
+        await rm.detectAndApplyRoutesAsync()
+        XCTAssertEqual(rm.missedApply?.automatic, false)
+        await rm.checkVPNStatus()   // still unread
+        XCTAssertEqual(rm.missedApply?.automatic, false)
+        try await passThatReadsTheRouter()
+        try await routesAreIn()
+        XCTAssertEqual(kernel.installed, [a], trail)
+    }
+
+    /// Remove All Routes after the pass scheduled the apply, before it runs.
+    func testRemoveAllRoutesStopsAScheduledMissedApply() async throws {
+        try await connectWithNoRouter()
+        routerReads([router])
+        await rm.checkVPNStatus()
+        rm.setMissedApplyForTests(nil)
+        try await Task.sleep(nanoseconds: 700_000_000)
+        XCTAssertTrue(kernel.installed.isEmpty, trail)
+    }
+
     /// Quiet at first, told once later, and from then on VPN Only's blocks stop waiting.
     func testARouterThatStaysUnreadIsReportedOnce() async throws {
         try await connectWithNoRouter()
         await rm.checkVPNStatus()
         XCTAssertEqual(rm.missedApply?.reported, false, "told too soon")
-        rm.setMissedApplyForTests(.init(kind: .settled(requireAutoApply: true),
-                                        since: Date().addingTimeInterval(-60)))
+        rm.setMissedApplyForTests(.init(automatic: true, since: Date().addingTimeInterval(-60)))
         await rm.checkVPNStatus()
         await rm.checkVPNStatus()
         XCTAssertEqual(rm.missedApply?.reported, true)

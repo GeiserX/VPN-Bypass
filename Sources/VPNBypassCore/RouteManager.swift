@@ -431,13 +431,9 @@ final class RouteManager: ObservableObject {
     /// status pass would bring it back by itself (each sees "was connected, still is"), so the
     /// first one that reads the router runs it again (`runMissedApply`).
     struct MissedApply: Equatable {
-        enum Kind: Equatable {
-            /// The post-connect apply, its settle wait already over.
-            case settled(requireAutoApply: Bool)
-            /// The launch, a Refresh or a config change: the whole detection runs again.
-            case detection(sendNotification: Bool)
-        }
-        var kind: Kind
+        /// False once the user asked for it (launch, Refresh, a config change): auto-apply off
+        /// does not cancel it, and what the lists no longer want goes at once.
+        var automatic: Bool
         var since: Date
         /// The user was told. VPN Only's blocks stop waiting for this apply then.
         var reported = false
@@ -448,7 +444,7 @@ final class RouteManager: ObservableObject {
     /// Whether the missed apply still has to run: turning auto-apply off cancels a connect's.
     private var missedApplyStands: Bool {
         guard let missedApply else { return false }
-        return missedApply.kind != .settled(requireAutoApply: true) || config.autoApplyOnVPN
+        return !missedApply.automatic || config.autoApplyOnVPN
     }
     /// Apply-kill backoff (the resonance breaker). `lastKernelBurstAt` is stamped by the two
     /// batch funnels and the guarded per-app calls every kernel write goes through; a VPN drop detected within
@@ -1467,8 +1463,8 @@ final class RouteManager: ObservableObject {
         // Blocks wait for the apply that replaces them. When none is coming (auto-apply off, the
         // apply skipped or refused, or it ran and left some out), they go now: the VPN is up, so
         // holding them back only keeps the sites unreachable.
-        await releaseBlocksIfNoApplyComing(applyPending: reconnectSettleTask != nil || (missedApplyStands && missedApply?.reported == false))
         runMissedApply()
+        await releaseBlocksIfNoApplyComing(applyPending: reconnectSettleTask != nil || (missedApplyStands && missedApply?.reported == false))
     }
 
     /// The release above, apart so a test can say whether a settle-gated apply is pending.
@@ -1617,7 +1613,8 @@ final class RouteManager: ObservableObject {
     /// all that time. The full apply still runs when the cache is empty, when a cached add
     /// fails (the refresh only adds changed answers, so it would never retry it), and in VPN
     /// Only under GlobalProtect, which both paths refuse.
-    private func runSettledApply(requireAutoApply: Bool = true) async {
+    /// `onlyIfMissed`: started for a missed apply, so not once something cleared its note.
+    private func runSettledApply(requireAutoApply: Bool = true, onlyIfMissed: Bool = false) async {
         guard !Task.isCancelled else { return }
         reconnectSettleTask = nil
         // A refresh an earlier connect (or the startup) started may still be resolving, holding
@@ -1630,13 +1627,16 @@ final class RouteManager: ObservableObject {
             // A newer connect scheduled its own settle during the wait: that one applies.
             guard reconnectSettleTask == nil else { return }
         }
-        guard isVPNConnected, config.autoApplyOnVPN || !requireAutoApply, !isPaused, !isLoading, !isApplyingRoutes,
+        guard !onlyIfMissed || missedApply != nil else { return }
+        // What the user asked for while the router was unread is part of this apply.
+        let automatic = missedApply?.automatic ?? true
+        guard isVPNConnected, config.autoApplyOnVPN || !requireAutoApply || !automatic, !isPaused, !isLoading, !isApplyingRoutes,
               HelperManager.shared.isHelperInstalled else {
             log(.info, "Settle-gated apply skipped — preconditions changed during the wait")
             return
         }
         guard localGateway != nil else {
-            noteMissedApply(.settled(requireAutoApply: requireAutoApply))
+            noteMissedApply(automatic: requireAutoApply)
             return
         }
         missedApply = nil
@@ -1645,7 +1645,7 @@ final class RouteManager: ObservableObject {
         let refusedFromCache = config.routingMode == .vpnOnly && vpnType == .globalProtect
         let startEpoch = routeEpoch
         if !dnsDiskCache.isEmpty && !refusedFromCache,
-           await applyRoutesFromCache(orphanGrace: true) {
+           await applyRoutesFromCache(orphanGrace: automatic) {
             isLoading = false
             log(.info, "Routes put back from the DNS cache; refreshing DNS in the background")
             let scheduledEpoch = routeEpoch
@@ -1661,21 +1661,26 @@ final class RouteManager: ObservableObject {
             log(.info, "Settle-gated apply skipped — the routes were taken out while it ran")
             return
         }
-        await applyAllRoutes(orphanGrace: true)
+        await applyAllRoutes(orphanGrace: automatic)
         isLoading = false
     }
 
-    private func noteMissedApply(_ kind: MissedApply.Kind) {
+    private func noteMissedApply(automatic: Bool) {
         // Paused, nothing is to be applied; Resume does it.
         guard !isPaused, !isShuttingDown else { return }
-        log(.warning, "Could not detect local gateway; the routes are applied as soon as it can be read")
-        missedApply = MissedApply(kind: kind, since: Date())
+        if missedApply == nil {
+            log(.warning, "Could not detect local gateway; the routes are applied as soon as it can be read")
+        }
+        // Missed again: the same wait goes on, so it is reported once, and a request stays one.
+        var missed = missedApply ?? MissedApply(automatic: automatic, since: Date())
+        missed.automatic = missed.automatic && automatic
+        missedApply = missed
     }
 
     /// The end of every status pass, so the VPN, the router and this network's profile are the
     /// ones just read. The note stays until its apply starts: while the helper or another
-    /// operation is in the way, the next pass tries again. A drop, a pause, a Refresh, Remove All
-    /// Routes and a quit clear it.
+    /// operation is in the way, the next pass tries again. A drop, a pause, Remove All Routes, a
+    /// quit and an apply that runs first clear it.
     private func runMissedApply() {
         guard let missed = missedApply, isVPNConnected, !isPaused, !isShuttingDown else { return }
         guard missedApplyStands else {
@@ -1695,21 +1700,8 @@ final class RouteManager: ObservableObject {
         // A scheduled post-connect apply does the same work, and clears the note when it runs.
         guard reconnectSettleTask == nil, !isLoading, !isApplyingRoutes,
               HelperManager.shared.isHelperInstalled else { return }
-        switch missed.kind {
-        case .settled(let requireAutoApply):
-            reconnectSettleTask = Task { [weak self] in
-                guard !Task.isCancelled, let self else { return }
-                guard self.missedApply != nil else {
-                    self.reconnectSettleTask = nil   // Remove All Routes came first
-                    return
-                }
-                await self.runSettledApply(requireAutoApply: requireAutoApply)
-            }
-        case .detection(let sendNotification):
-            Task { [weak self] in
-                guard let self, self.missedApply != nil else { return }
-                await self.detectAndApplyRoutesAsync(sendNotification: sendNotification)
-            }
+        reconnectSettleTask = Task { [weak self] in
+            await self?.runSettledApply(requireAutoApply: missed.automatic, onlyIfMissed: true)
         }
     }
 
@@ -2436,8 +2428,6 @@ final class RouteManager: ObservableObject {
             await removeBlockedHosts(reason: "config failed to load")
             return
         }
-        // This run applies, or notes that it could not.
-        missedApply = nil
         isLoading = true
         log(.info, "Starting VPN detection and route application...")
         
@@ -2473,6 +2463,7 @@ final class RouteManager: ObservableObject {
         requestBlockedHostsSync()
 
         // Apply routes if VPN is connected
+        if !isVPNConnected || localGateway != nil { missedApply = nil }
         if isVPNConnected && localGateway != nil {
             log(.success, "VPN detected via \(interface ?? "unknown") (\(detectedType?.rawValue ?? "unknown")), applying routes...")
             
@@ -2515,7 +2506,7 @@ final class RouteManager: ObservableObject {
             isLoading = false
         } else if localGateway == nil {
             isLoading = false
-            noteMissedApply(.detection(sendNotification: sendNotification))
+            noteMissedApply(automatic: false)
         }
 
         // P1: start/stop proxy-route listeners to match config (no-op without proxy routes).
