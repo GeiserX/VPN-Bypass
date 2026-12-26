@@ -1652,6 +1652,8 @@ final class RouteManager: ObservableObject {
     /// the router every 2 s for 30 s, then tells the user and leaves the reading to the status
     /// passes. A drop, a pause, a Refresh, Remove All Routes and a quit end the wait.
     private func applyOnceRouterIsRead(requireAutoApply: Bool) {
+        // Paused, nothing is to be applied; Resume does it.
+        guard !isPaused else { return }
         log(.warning, "Could not detect local gateway; the routes are applied as soon as it can be read")
         stopWaitingForRouter()
         routerWaitTask = Task { [weak self] in
