@@ -143,7 +143,8 @@ final class RouteManager: ObservableObject {
 
     /// Which process owns each `utun`, as the helper last reported it. It names tunnels and
     /// the client of the one acted on (`vpnType`), and must never decide which one gets
-    /// routed. Empty when the helper cannot be asked, in which case naming falls back to the
+    /// routed. It may only rule one out: with the Tailscale status unread, a tunnel Tailscale
+    /// owns is not offered as a VPN (`listVPNLinks`). Empty when the helper cannot be asked, in which case naming falls back to the
     /// running processes and the interface prefix.
     private(set) var tunnelOwnersByInterface: [String: TunnelOwner] = [:]
     /// The helper has answered the owner sweep at least once, so a tunnel missing from the
