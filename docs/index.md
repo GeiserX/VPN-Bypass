@@ -109,7 +109,7 @@ flowchart LR
     H -.->|optional| E["/etc/hosts"]
 ```
 
-- The app watches the network interfaces and running processes. A tunnel counts as a VPN when it is up and has an IPv4 address in a VPN range; Tailscale counts only when it is an exit node. See [Supported VPN types](how-it-works.md#supported-vpn-types).
+- The app watches the network interfaces and running processes. A tunnel counts as a VPN when it is up and has an IPv4 address in a VPN range; Tailscale is excluded from VPN selection, even as an exit node. See [Supported VPN types](how-it-works.md#supported-vpn-types), and [VPN detection logic](how-it-works.md#vpn-detection-logic) for how to send traffic through a Tailscale device.
 - When the VPN connects, disconnects, or the network changes, the routes are rebuilt. Domains are re-resolved on a schedule, so a route follows a CDN when its addresses rotate.
 - With several tunnels up, Bypass and VPN Only act on one and leave the others alone; in Custom mode a VPN route can name a specific tunnel. See [Other VPNs and proxies](coexistence.md).
 - Route verification checks which way up to 10 routed single addresses leave and whether they answer on port 443, with a control address that must leave the other way, and says how many of the routes it checked. `vpnb why <host>` answers the same for any site, with the entry or rule that routes it.

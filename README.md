@@ -35,7 +35,7 @@ Corporate VPN clients send everything through the tunnel, so streaming stalls, A
 - In Custom mode a rule can exit direct, through a specific VPN when several are up, through an HTTP or SOCKS5 proxy, or through a Tailscale peer.
 - A Block route in Custom mode blocks names, a GeoSite list or a country, and a hosts-format ad list by its address, such as StevenBlack's: its exact names (up to 100,000, not their subdomains) go into their own `/etc/hosts` section, which stays while the app is closed, until a normal restart of the Mac; the app puts it back when it opens.
 - Routes come back on their own when the VPN reconnects or the network changes, and domains are re-resolved as their addresses rotate.
-- Detects GlobalProtect, Cisco AnyConnect, OpenVPN, WireGuard, FortiClient, Zscaler, Cloudflare WARP, Pulse Secure, Check Point, Proton VPN, AWS VPN Client and Tailscale exit nodes, and says when a VPN's kill switch leaves routes with no effect.
+- Detects GlobalProtect, Cisco AnyConnect, OpenVPN, WireGuard, FortiClient, Zscaler, Cloudflare WARP, Pulse Secure, Check Point, Proton VPN and AWS VPN Client, and says when a VPN's kill switch leaves routes with no effect.
 - Leaves Tailscale's own range, loopback and the other tunnels alone, so a mesh VPN and local proxies keep working next to it.
 - `vpnb` scripts everything the app does over a socket only your account can open, answers in JSON with `--json`, and reads passwords from standard input, never from the command line.
 - Shortcuts actions set the mode, add a domain, turn a service on or off and get the status, so a Focus, a time of day or a Wi-Fi network can drive the app.

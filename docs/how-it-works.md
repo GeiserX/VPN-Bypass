@@ -20,8 +20,7 @@ description: "How GlobalProtect, Cisco AnyConnect, WireGuard, OpenVPN, and Zscal
 | Check Point | ✅ Full |
 | Proton VPN | ✅ Full (kill switch on: routes have no effect, see [VPN kill switches](coexistence.md#vpn-kill-switches)) |
 | AWS VPN Client | ✅ Full |
-| Tailscale (exit node) | ✅ Full |
-| Tailscale (mesh only) | ❌ Not VPN |
+| Tailscale (mesh or exit node) | ❌ Excluded; see [Coexistence](coexistence.md#tailscale-is-never-chosen) |
 
 ## Steps
 
@@ -69,10 +68,9 @@ The app intelligently detects corporate VPNs while avoiding false positives:
 |---------------|----------|-----------|
 | **Corporate VPN** (GlobalProtect, Cisco, etc.) | `10.x.x.x`, `172.16-31.x.x` | ✅ Detected as VPN |
 | **Cloudflare WARP** | `100.96-111.x.x` | ✅ Detected as VPN |
-| **Tailscale** (mesh networking) | `100.64-127.x.x` | ❌ Not detected* |
-| **Tailscale** (exit node active) | `100.64-127.x.x` | ✅ Detected as VPN |
+| **Tailscale** (mesh or exit node) | `100.64-127.x.x` | ❌ Excluded* |
 
-**\*Tailscale in normal mode** only routes traffic to other Tailscale devices. It's not a "full VPN" because your regular internet traffic still goes through your normal connection. The app only considers Tailscale as a VPN when you're using an **exit node** (routing all traffic through another Tailscale device).
+**\*Tailscale** is excluded from VPN selection even when an exit node is active and carries the default route, so that VPN Bypass does not reroute Tailscale's tunnel. The app recognises Tailscale by asking the Tailscale command-line tool, so if that query fails during a check, the app can choose an active exit node by mistake. To send traffic out through a Tailscale device, run an HTTP CONNECT proxy on that device, such as tinyproxy, listening on its Tailscale IP; a SOCKS5 proxy does not work here. Then add a **Tailscale Peer** route in Custom mode and set your apps to use its local proxy address. That address needs a password, so copy it as [Routing modes](routing.md#routes-and-rules-custom-mode) describes. See [Tailscale is never chosen](coexistence.md#tailscale-is-never-chosen).
 
 When more than one corporate tunnel is up, the log says which one the app acts on ("Multiple tunnels up (utun4, utun5) — using utun5"). The status pass runs every 30 seconds, so the line is logged once, and again only when the set of tunnels or the chosen one changes.
 
