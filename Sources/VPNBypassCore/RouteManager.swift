@@ -326,7 +326,7 @@ final class RouteManager: ObservableObject {
         /// before the helper sees the batch, gets that reason instead.
         static func batch(_ kind: Kind, failed: some Collection<String>,
                           sources: [(destination: String, source: String)], error: String?,
-                          vpnGateway: String? = nil) -> [RouteFailure] {
+                          vpnGateway: String? = nil, otherGateways: [String] = []) -> [RouteFailure] {
             var entryFor: [String: String] = [:]
             for item in sources where entryFor[item.destination] == nil {
                 entryFor[item.destination] = item.source
@@ -334,9 +334,9 @@ final class RouteManager: ObservableObject {
             let reason = error.flatMap { $0.isEmpty ? nil : $0 } ?? (kind == .notRemoved
                 ? String(localized: "the system did not remove it")
                 : String(localized: "the system refused the route"))
-            let gateway = vpnGateway.flatMap { $0.hasPrefix("iface:") ? nil : $0 }
+            let gateways = ([vpnGateway].compactMap { $0 } + otherGateways).filter { !$0.hasPrefix("iface:") }
             return failed.sorted().map {
-                let isGateway = kind == .notRouted && gateway != nil && ($0 == gateway || $0 == gateway! + "/32")
+                let isGateway = kind == .notRouted && gateways.contains($0.hasSuffix("/32") ? String($0.dropLast(3)) : $0)
                 return RouteFailure(kind: kind, target: $0, entry: entryFor[$0] ?? "",
                                     reason: isGateway ? String(localized: "it is the VPN's own gateway, which is never rerouted")
                                                       : reason)
@@ -427,13 +427,29 @@ final class RouteManager: ObservableObject {
         didSet { if reconnectSettleTask == nil { pendingReconnectApply = nil } }
     }
     private var reconnectDeferrals = 0
-    /// The launch or connect apply, waiting for a router that could not be read. Apart from
-    /// `reconnectSettleTask`: that wait has an end the dropdown can show, this one has none.
-    private var routerWaitTask: Task<Void, Never>?
-    /// The fast reads are used up and the user was told. VPN Only's blocks stop waiting too.
-    private var routerWaitIsLong = false
-    /// A launch or connect apply is still waiting for the router.
-    var isWaitingForRouter: Bool { routerWaitTask != nil }
+    /// An apply that could not run because the router could not be read with the VPN up. No later
+    /// status pass would bring it back by itself (each sees "was connected, still is"), so the
+    /// first one that reads the router runs it again (`runMissedApply`).
+    struct MissedApply: Equatable {
+        enum Kind: Equatable {
+            /// The post-connect apply, its settle wait already over.
+            case settled(requireAutoApply: Bool)
+            /// The launch, a Refresh or a config change: the whole detection runs again.
+            case detection(sendNotification: Bool)
+        }
+        var kind: Kind
+        var since: Date
+        /// The user was told. VPN Only's blocks stop waiting for this apply then.
+        var reported = false
+    }
+    private(set) var missedApply: MissedApply?
+    /// How long a missed apply stays quiet: a router that answers on the next pass is no news.
+    static let missedApplyReportDelay: TimeInterval = 25
+    /// Whether the missed apply still has to run: turning auto-apply off cancels a connect's.
+    private var missedApplyStands: Bool {
+        guard let missedApply else { return false }
+        return missedApply.kind != .settled(requireAutoApply: true) || config.autoApplyOnVPN
+    }
     /// Apply-kill backoff (the resonance breaker). `lastKernelBurstAt` is stamped by the two
     /// batch funnels and the guarded per-app calls every kernel write goes through; a VPN drop detected within
     /// `ReconnectSettle.killWindow` of it counts a strike, and each strike doubles the next
@@ -1391,7 +1407,7 @@ final class RouteManager: ObservableObject {
                 reconnectDeferrals += 1
                 log(.info, "Settle-gated apply cancelled — VPN dropped during the wait (deferral \(reconnectDeferrals))")
             }
-            stopWaitingForRouter()
+            missedApply = nil
             cancelAllRetries()
             // Drop any latched re-route and stop its retry chain — there's nothing to
             // re-route once the VPN is gone. Prevents an orphaned retry Task and a
@@ -1451,7 +1467,8 @@ final class RouteManager: ObservableObject {
         // Blocks wait for the apply that replaces them. When none is coming (auto-apply off, the
         // apply skipped or refused, or it ran and left some out), they go now: the VPN is up, so
         // holding them back only keeps the sites unreachable.
-        await releaseBlocksIfNoApplyComing(applyPending: reconnectSettleTask != nil || (isWaitingForRouter && !routerWaitIsLong))
+        await releaseBlocksIfNoApplyComing(applyPending: reconnectSettleTask != nil || (missedApplyStands && missedApply?.reported == false))
+        runMissedApply()
     }
 
     /// The release above, apart so a test can say whether a settle-gated apply is pending.
@@ -1619,9 +1636,10 @@ final class RouteManager: ObservableObject {
             return
         }
         guard localGateway != nil else {
-            applyOnceRouterIsRead(requireAutoApply: requireAutoApply)
+            noteMissedApply(.settled(requireAutoApply: requireAutoApply))
             return
         }
+        missedApply = nil
         reconnectDeferrals = 0
         isLoading = true
         let refusedFromCache = config.routingMode == .vpnOnly && vpnType == .globalProtect
@@ -1647,54 +1665,52 @@ final class RouteManager: ObservableObject {
         isLoading = false
     }
 
-    /// The VPN is up but the router could not be read, so the launch or connect apply cannot run,
-    /// and no later status pass would bring it back: each sees "was connected, still is". Reads
-    /// the router every 2 s for 30 s, then tells the user and leaves the reading to the status
-    /// passes. A drop, a pause, a Refresh, Remove All Routes and a quit end the wait.
-    private func applyOnceRouterIsRead(requireAutoApply: Bool) {
+    private func noteMissedApply(_ kind: MissedApply.Kind) {
         // Paused, nothing is to be applied; Resume does it.
-        guard !isPaused else { return }
+        guard !isPaused, !isShuttingDown else { return }
         log(.warning, "Could not detect local gateway; the routes are applied as soon as it can be read")
-        stopWaitingForRouter()
-        routerWaitTask = Task { [weak self] in
-            var reads = 0
-            while true {
-                try? await Task.sleep(nanoseconds: Self.rerouteRetryDelayNs)
-                guard !Task.isCancelled, let self else { return }
-                if self.localGateway == nil {
-                    guard reads < Self.rerouteRetryMaxAttempts else { continue }
-                    reads += 1
-                    let router = await self.detectLocalGateway()
-                    guard !Task.isCancelled else { return }
-                    if router == nil {
-                        if reads == Self.rerouteRetryMaxAttempts {
-                            self.routerWaitIsLong = true
-                            self.log(.error, "Local gateway still not detected; no routes are applied until it is")
-                            NotificationManager.shared.notifyEnforcementFailed(
-                                reason: String(localized: "No network gateway was detected, so no routes could be applied.")
-                            )
-                        }
-                        continue
-                    }
-                }
-                // A whole status pass first: this network may have its own profile, and the VPN
-                // may be gone. In its own task, so a drop that ends this wait does not cancel
-                // the teardown it is running.
-                await Task { await self.checkVPNStatus() }.value
-                await self.waitForRouteWorkToSettle()
-                guard !Task.isCancelled else { return }
-                guard self.localGateway != nil else { continue }
-                self.routerWaitTask = nil
-                await self.runSettledApply(requireAutoApply: requireAutoApply)
-                return
-            }
-        }
+        missedApply = MissedApply(kind: kind, since: Date())
     }
 
-    func stopWaitingForRouter() {
-        routerWaitTask?.cancel()
-        routerWaitTask = nil
-        routerWaitIsLong = false
+    /// The end of every status pass, so the VPN, the router and this network's profile are the
+    /// ones just read. The note stays until its apply starts: while the helper or another
+    /// operation is in the way, the next pass tries again. A drop, a pause, a Refresh, Remove All
+    /// Routes and a quit clear it.
+    private func runMissedApply() {
+        guard let missed = missedApply, isVPNConnected, !isPaused, !isShuttingDown else { return }
+        guard missedApplyStands else {
+            missedApply = nil
+            return
+        }
+        guard localGateway != nil else {
+            if !missed.reported, Date().timeIntervalSince(missed.since) >= Self.missedApplyReportDelay {
+                missedApply?.reported = true
+                log(.error, "Local gateway still not detected; no routes are applied until it is")
+                NotificationManager.shared.notifyEnforcementFailed(
+                    reason: String(localized: "No network gateway was detected, so no routes could be applied.")
+                )
+            }
+            return
+        }
+        // A scheduled post-connect apply does the same work, and clears the note when it runs.
+        guard reconnectSettleTask == nil, !isLoading, !isApplyingRoutes,
+              HelperManager.shared.isHelperInstalled else { return }
+        switch missed.kind {
+        case .settled(let requireAutoApply):
+            reconnectSettleTask = Task { [weak self] in
+                guard !Task.isCancelled, let self else { return }
+                guard self.missedApply != nil else {
+                    self.reconnectSettleTask = nil   // Remove All Routes came first
+                    return
+                }
+                await self.runSettledApply(requireAutoApply: requireAutoApply)
+            }
+        case .detection(let sendNotification):
+            Task { [weak self] in
+                guard let self, self.missedApply != nil else { return }
+                await self.detectAndApplyRoutesAsync(sendNotification: sendNotification)
+            }
+        }
     }
 
     private func detectVPNInterface() async -> (connected: Bool, interface: String?, type: VPNType?) {
@@ -2420,8 +2436,8 @@ final class RouteManager: ObservableObject {
             await removeBlockedHosts(reason: "config failed to load")
             return
         }
-        // This run applies, or waits for the router again itself.
-        stopWaitingForRouter()
+        // This run applies, or notes that it could not.
+        missedApply = nil
         isLoading = true
         log(.info, "Starting VPN detection and route application...")
         
@@ -2499,7 +2515,7 @@ final class RouteManager: ObservableObject {
             isLoading = false
         } else if localGateway == nil {
             isLoading = false
-            applyOnceRouterIsRead(requireAutoApply: false)
+            noteMissedApply(.detection(sendNotification: sendNotification))
         }
 
         // P1: start/stop proxy-route listeners to match config (no-op without proxy routes).
@@ -2901,7 +2917,7 @@ final class RouteManager: ObservableObject {
         let failures = RouteFailure.unresolved(unresolvedNames)
             + RouteFailure.batch(.notRouted, failed: batchFailedDests,
                                  sources: routesToAdd.map { ($0.destination, $0.source) }, error: batchError,
-                                 vpnGateway: vpnGateway)
+                                 vpnGateway: vpnGateway, otherGateways: protectedVPNGateways)
         lastRouteChange = RouteChangeOutcome(kind: .applied, at: Date(), routeCount: routedAddressCount, failedCount: totalFailures, failures: failures)
         // The last check described the routes before this apply; a stale wrong-way or broken
         // result must not keep the pill amber over routes that were just put back.
@@ -3070,7 +3086,7 @@ final class RouteManager: ObservableObject {
         }
         let failures = RouteFailure.batch(.notRouted, failed: batchFailedDests,
                                           sources: routesToAdd.map { ($0.destination, serviceRuleNames[$0.source] ?? $0.source) },
-                                          error: batchError, vpnGateway: vpnGateway)
+                                          error: batchError, vpnGateway: vpnGateway, otherGateways: protectedVPNGateways)
         lastRouteChange = RouteChangeOutcome(kind: .applied, at: Date(), routeCount: routedAddressCount, failedCount: batchFailureCount, failures: failures)
         // The last check described the routes before this apply; a stale wrong-way or broken
         // result must not keep the pill amber over routes that were just put back.
@@ -3231,7 +3247,7 @@ final class RouteManager: ObservableObject {
     func removeAllRoutes(keepingBlocked: Bool = false, releasingBlocklist: Bool = false) async {
         routeEpoch &+= 1
         // Remove All Routes: an apply still waiting for the router would put them back.
-        if releasingBlocklist { stopWaitingForRouter() }
+        if releasingBlocklist { missedApply = nil }
         // A restore must not start while this runs: it would capture the new epoch, put back a
         // route this has already deleted, and this would then forget it (`reconcileMissingRoutes`).
         removingAll += 1
@@ -3426,7 +3442,7 @@ final class RouteManager: ObservableObject {
         // a deferred DNS refresh, a Resume apply, per-domain DNS retries (removeAllRoutes).
         reconnectSettleTask?.cancel()
         reconnectSettleTask = nil
-        stopWaitingForRouter()
+        missedApply = nil
         resumeApplyTask?.cancel()
         resumeApplyTask = nil
         pendingReroute = false
@@ -3741,7 +3757,7 @@ final class RouteManager: ObservableObject {
         guard committed else { return false }
         let failures = RouteFailure.batch(.notRouted, failed: batchFailedDests,
                                           sources: routesToAdd.map { ($0.destination, $0.source) }, error: batchError,
-                                          vpnGateway: vpnGateway)
+                                          vpnGateway: vpnGateway, otherGateways: protectedVPNGateways)
         lastRouteChange = RouteChangeOutcome(kind: .applied, at: Date(), routeCount: routedAddressCount, failedCount: batchFailureCount, failures: failures)
         // The last check described the routes before this apply; a stale wrong-way or broken
         // result must not keep the pill amber over routes that were just put back.
@@ -7398,6 +7414,9 @@ final class RouteManager: ObservableObject {
         lastApplyKillAt = nil
     }
 
+    /// Sets or forgets an apply that waits for the router.
+    func setMissedApplyForTests(_ missed: MissedApply?) { missedApply = missed }
+
     /// Forgets the last re-route and any latched one, which an earlier test's tunnel switch
     /// leaves behind: the next switch would otherwise be held by the cooldown.
     func resetRerouteStateForTests() {
@@ -7421,7 +7440,7 @@ final class RouteManager: ObservableObject {
         guard !isShuttingDown else { return }
         isShuttingDown = true
         backgroundRefreshTask?.cancel()
-        stopWaitingForRouter()
+        missedApply = nil
         // The pause dies with the app; its timer must not start an apply into the teardown.
         pauseTimerTask?.cancel()
         pauseTimerTask = nil
@@ -8047,7 +8066,7 @@ extension RouteManager {
             await reconcileProxyListeners()
         }
         if NetworkProfiles.applyAction(vpnConnected: isVPNConnected, justConnected: justConnected,
-                                       paused: isPaused, settlePending: reconnectSettleTask != nil || isWaitingForRouter) == .now {
+                                       paused: isPaused, settlePending: reconnectSettleTask != nil || missedApplyStands) == .now {
             applyRoutingModeChange()
         }
     }

@@ -36,6 +36,7 @@ final class MissedApplyTests: XCTestCase {
         rm.resetRerouteStateForTests()
         rm.pendingKernelAdds = []
         rm.activeRoutes = []
+        rm.setMissedApplyForTests(nil)
         rm.isVPNConnected = false
         rm.vpnInterface = nil
         rm.vpnGateway = nil
@@ -55,7 +56,7 @@ final class MissedApplyTests: XCTestCase {
     }
 
     override func tearDown() async throws {
-        rm.stopWaitingForRouter()
+        rm.setMissedApplyForTests(nil)
         await rm.waitForBackgroundRefreshForTests()
         DNSResolver.resolveOverrideForTests = nil
         rm.settleDelayOverrideForTests = nil
@@ -150,91 +151,132 @@ final class MissedApplyTests: XCTestCase {
 
     // MARK: - The router could not be read
 
-    /// A connect whose apply is waiting for the router.
+    /// A connect whose apply could not run for want of the router.
     private func connectWithNoRouter() async throws {
         routerReads([nil])
         vpn("utun99")
         await rm.checkVPNStatus()
-        try await waitUntil(5) { rm.isWaitingForRouter }
-        XCTAssertTrue(rm.isWaitingForRouter, "the apply was lost: " + trail)
+        try await waitUntil(5) { rm.missedApply != nil }
+        XCTAssertEqual(rm.missedApply?.kind, .settled(requireAutoApply: true), "the apply was lost: " + trail)
         XCTAssertTrue(kernel.installed.isEmpty)
     }
 
-    /// Longer than the 2 s between two reads.
-    private func letTheRouterBeRead() async throws {
+    /// The next status pass reads the router; then time for an apply that must not come.
+    private func passThatReadsTheRouter(andWait wait: Bool = false) async throws {
         routerReads([router])
-        try await Task.sleep(nanoseconds: 3_500_000_000)
+        await rm.checkVPNStatus()
+        if wait { try await Task.sleep(nanoseconds: 700_000_000) }
+    }
+
+    private func routesAreIn() async throws {
+        try await waitUntil(5) { kernel.installed.contains(a) && !rm.isLoading }
+        XCTAssertEqual(kernel.gateways[a], router, trail)
+        XCTAssertNil(rm.missedApply)
+        XCTAssertFalse(rm.isLoading)
     }
 
     func testAConnectThatCannotReadTheRouterAppliesOnceItCan() async throws {
         try await connectWithNoRouter()
-        routerReads([router])
-        try await waitUntil(8) { kernel.installed.contains(a) && !rm.isLoading }
-        XCTAssertEqual(kernel.gateways[a], router, trail)
-        XCTAssertFalse(rm.isWaitingForRouter)
-        XCTAssertFalse(rm.isLoading)
+        try await passThatReadsTheRouter()
+        try await routesAreIn()
     }
 
+    /// The launch and Refresh. The whole detection runs again, not the reconnect's apply, which
+    /// would keep the catch-alls of a mode the user just left for its grace period.
     func testALaunchThatCannotReadTheRouterAppliesOnceItCan() async throws {
-        routerReads([nil, router])
+        routerReads([nil])
         vpn("utun99")
         await rm.detectAndApplyRoutesAsync()
-        XCTAssertTrue(rm.isWaitingForRouter, "the apply was lost: " + trail)
+        XCTAssertEqual(rm.missedApply?.kind, .detection(sendNotification: false), "the apply was lost: " + trail)
         XCTAssertFalse(rm.isLoading)
-        try await waitUntil(8) { kernel.installed.contains(a) && !rm.isLoading }
-        XCTAssertEqual(kernel.gateways[a], router, trail)
-        XCTAssertFalse(rm.isWaitingForRouter)
+        try await passThatReadsTheRouter()
+        try await routesAreIn()
     }
 
     /// The network is known only once its router is: its profile goes in, not the last one's.
-    func testTheWaitAppliesThisNetworksProfile() async throws {
+    func testTheMissedApplyUsesThisNetworksProfile() async throws {
         let office = NetworkIdentity(gateway: router, routerMAC: "a4:91:b1:0a:0b:0c", kind: .wifi)
         let home = NetworkIdentity(gateway: "192.0.2.254", routerMAC: "3c:84:6a:01:02:03", kind: .wifi)
+        let other = "198.51.100.99"
         var c = NetworkProfiles.creatingProfile(named: "Office", for: office, in: rm.config)
+        let officeID = c.activeProfileId
         c = NetworkProfiles.creatingProfile(named: "Home", for: home, in: c)
         c.domains = [DomainEntry(domain: "home.example.com")]
         rm.config = c
-        rm.setDNSDiskCacheForTests(["listed.example.com": [a], "home.example.com": ["198.51.100.99"]])
+        rm.setDNSDiskCacheForTests(["listed.example.com": [a], "home.example.com": [other]])
+        kernel.dns["home.example.com"] = [other]
+        DNSResolver.resolveOverrideForTests = { [a] host in host == "home.example.com" ? [other] : [a] }
+        var added: Set<String> = []
+        rm.addRoutesBatchOverrideForTests = { [unowned self] routes in
+            added.formUnion(routes.map(\.destination))
+            return self.kernel.add(routes)
+        }
         rm.detectNetworkIdentityOverrideForTests = { [unowned self] in self.rm.localGateway == nil ? nil : office }
         try await connectWithNoRouter()
-        routerReads([router])
-        try await waitUntil(8) { kernel.installed.contains(a) && !rm.isLoading }
-        XCTAssertEqual(kernel.installed, [a], trail)
+        try await passThatReadsTheRouter()
+        try await routesAreIn()
+        XCTAssertEqual(rm.config.activeProfileId, officeID)
+        XCTAssertEqual(added, [a], "the other network's list went in: " + trail)
     }
 
-    /// The ways out of the wait.
-    func testADropWhileWaitingForTheRouterAppliesNothing() async throws {
+    /// Another operation holds the routes when the router is read: the apply waits for a later pass.
+    func testABusyPassKeepsTheMissedApply() async throws {
+        try await connectWithNoRouter()
+        XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
+        try await passThatReadsTheRouter(andWait: true)
+        XCTAssertNotNil(rm.missedApply, "the apply was lost: " + trail)
+        rm.releaseRouteOperationForTests()
+        await rm.checkVPNStatus()
+        try await routesAreIn()
+    }
+
+    /// Quiet at first, told once later, and from then on VPN Only's blocks stop waiting.
+    func testARouterThatStaysUnreadIsReportedOnce() async throws {
+        try await connectWithNoRouter()
+        await rm.checkVPNStatus()
+        XCTAssertEqual(rm.missedApply?.reported, false, "told too soon")
+        rm.setMissedApplyForTests(.init(kind: .settled(requireAutoApply: true),
+                                        since: Date().addingTimeInterval(-60)))
+        await rm.checkVPNStatus()
+        await rm.checkVPNStatus()
+        XCTAssertEqual(rm.missedApply?.reported, true)
+        let told = rm.recentLogs.filter { $0.timestamp >= startedAt && $0.message.contains("still not detected") }
+        XCTAssertEqual(told.count, 1, trail)
+        try await passThatReadsTheRouter()
+        try await routesAreIn()
+    }
+
+    // The ways out: each leaves nothing to apply.
+
+    func testADropForgetsTheMissedApply() async throws {
         try await connectWithNoRouter()
         vpn(nil)
         await rm.checkVPNStatus()
-        XCTAssertFalse(rm.isWaitingForRouter)
-        try await letTheRouterBeRead()
+        XCTAssertNil(rm.missedApply)
         XCTAssertTrue(kernel.installed.isEmpty, trail)
     }
 
-    func testRemoveAllRoutesEndsTheWait() async throws {
+    func testRemoveAllRoutesForgetsTheMissedApply() async throws {
         try await connectWithNoRouter()
         await rm.removeAllRoutes(releasingBlocklist: true)
-        XCTAssertFalse(rm.isWaitingForRouter)
-        try await letTheRouterBeRead()
+        XCTAssertNil(rm.missedApply)
+        try await passThatReadsTheRouter(andWait: true)
         XCTAssertTrue(kernel.installed.isEmpty, "Remove All Routes was undone: " + trail)
     }
 
-    func testAutoApplyTurnedOffWhileWaitingAppliesNothing() async throws {
+    func testAutoApplyTurnedOffForgetsTheMissedApply() async throws {
         try await connectWithNoRouter()
         rm.config.autoApplyOnVPN = false
-        try await letTheRouterBeRead()
+        try await passThatReadsTheRouter(andWait: true)
+        XCTAssertNil(rm.missedApply)
         XCTAssertTrue(kernel.installed.isEmpty, trail)
-        XCTAssertFalse(rm.isWaitingForRouter)
     }
 
-    /// Refresh applies by itself, so the wait has nothing left to do.
-    func testARefreshReplacesTheWait() async throws {
+    func testARefreshRunsTheMissedApplyItself() async throws {
         try await connectWithNoRouter()
         routerReads([router])
         await rm.detectAndApplyRoutesAsync()
-        XCTAssertFalse(rm.isWaitingForRouter)
-        XCTAssertEqual(kernel.installed, [a], trail)
+        try await routesAreIn()
     }
 
     // MARK: - A reconnect right after the teardown
