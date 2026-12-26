@@ -260,3 +260,111 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Interactive VPN & travel router compatibility matrix (coexistence.md). */
+.md-typeset .vb-matrix {
+  margin: 1rem 0 0.75rem;
+}
+
+.md-typeset .vb-matrix__controls {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.65rem;
+  padding: 0.75rem;
+  margin-bottom: 0.55rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  background-color: var(--md-code-bg-color);
+}
+
+.md-typeset .vb-matrix__field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+}
+
+.md-typeset .vb-matrix__label {
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--md-default-fg-color--light);
+}
+
+.md-typeset .vb-matrix__select,
+.md-typeset .vb-matrix__search {
+  width: 100%;
+  min-height: 2rem;
+  padding: 0.35rem 0.55rem;
+  font-size: 0.75rem;
+  font-family: inherit;
+  color: var(--md-default-fg-color);
+  background-color: var(--md-default-bg-color);
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 0.35rem;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.md-typeset .vb-matrix__select:focus,
+.md-typeset .vb-matrix__search:focus {
+  outline: none;
+  border-color: var(--md-typeset-a-color);
+  box-shadow: 0 0 0 0.15rem #38BDF833;
+}
+
+.md-typeset .vb-matrix__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.45rem;
+  font-size: 0.72rem;
+  color: var(--md-default-fg-color--light);
+}
+
+.md-typeset .vb-matrix__reset {
+  padding: 0.2rem 0.6rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  font-family: inherit;
+  color: var(--md-typeset-a-color);
+  background: transparent;
+  border: 1px solid var(--md-typeset-a-color);
+  border-radius: 0.35rem;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.md-typeset .vb-matrix__reset:hover,
+.md-typeset .vb-matrix__reset:focus {
+  background-color: var(--md-typeset-a-color);
+  color: #ffffff;
+}
+
+[data-md-color-scheme="slate"] .md-typeset .vb-matrix__reset:hover,
+[data-md-color-scheme="slate"] .md-typeset .vb-matrix__reset:focus {
+  color: #0B1220;
+}
+
+.md-typeset .vb-matrix__empty {
+  padding: 0.85rem 1rem;
+  margin: 0.5rem 0;
+  border-radius: 0.45rem;
+  border: 1px dashed var(--md-default-fg-color--lightest);
+  font-size: 0.78rem;
+  color: var(--md-default-fg-color--light);
+  text-align: center;
+}
+
+@media screen and (max-width: 60em) {
+  .md-typeset .vb-matrix__controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media screen and (max-width: 34em) {
+  .md-typeset .vb-matrix__controls {
+    grid-template-columns: 1fr;
+  }
+}

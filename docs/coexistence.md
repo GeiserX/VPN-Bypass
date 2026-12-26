@@ -16,6 +16,30 @@ can send traffic through more than one.
 
 ---
 
+## VPN and travel router compatibility matrix
+
+Filter common macOS VPN clients, travel routers, and companion tools by protocol, split-tunnel behavior with VPN Bypass, and hardware router support.
+
+<div id="vb-vpn-matrix" class="vb-matrix" markdown="1">
+
+| Provider / Tool | Protocol | macOS split-tunnel behavior with VPN Bypass | Hardware router option |
+|---|---|---|---|
+| **[AdGuard VPN](https://adguard-vpn.com?aid=138805)** | Proprietary (HTTP/2, QUIC) | **Native coexistence** — Bypass and VPN Only modes route selected domains around its tunnel; turn off its kill switch if enabled. | Router CLI (Linux / compatible routers) |
+| **[AdGuard DNS](https://adguard-dns.io?aid=138805)** | Proprietary (DoH, DoT, DoQ) | **Native coexistence** — Works alongside domain and IP routes; with per-app routing, use the **Routes** method or a physical-interface resolver instead of a loopback-only DNS proxy. | Yes — configures directly on home and travel routers |
+| **[AdGuard Ad Blocker](https://adguard.com?aid=138805)** | Proprietary (Local transparent proxy) | **Kill-switch / proxy notes** — Domain and IP routes work normally; for per-app routing, choose the **Routes** method instead of System extension to avoid chaining two macOS transparent proxies. | No — macOS app (pair with AdGuard DNS on routers) |
+| **[Raycast](https://raycast.com/?via=sergio-fernandez)** (**10% off** Raycast Pro) | Proprietary (macOS launcher) | **Native coexistence** — Runs `vpnb` script commands to toggle rules, switch modes, and verify routes from the keyboard. | No — macOS desktop launcher |
+| **Proton VPN** | WireGuard, OpenVPN, IKEv2, Proprietary (Stealth) | **Kill-switch notes** — Works in all modes when Kill Switch (`includeAllNetworks`) is off. When on, macOS overrides the routing table (`vpnb status` reports `kill switch: includeAllNetworks`); Allow LAN (`excludeLocalNetworks`) still lets local-network routes go direct. | Yes — WireGuard and OpenVPN router configs |
+| **NordVPN** | WireGuard (NordLynx), OpenVPN, IKEv2 | **Kill-switch notes** — Works cleanly when Kill Switch is disabled; NordLynx creates a standard `utun` interface detected automatically. | Yes — OpenVPN and NordLynx on compatible routers |
+| **Mullvad** | WireGuard, OpenVPN | **Kill-switch notes** — Works cleanly when Lockdown mode is off; enable Local network sharing so LAN routes stay reachable. | Yes — WireGuard and OpenVPN config export |
+| **Tailscale** | WireGuard | **Native coexistence** — Always excluded from VPN Bypass tunnel selection (including exit nodes), and `100.64.0.0/10` plus `100.100.100.100` are protected by the helper. Use a Custom **Tailscale Peer** rule to send chosen traffic via an exit node. | Yes — runs on GL.iNet and OpenWrt routers |
+| **GL.iNet Travel Routers** | WireGuard, OpenVPN | **Native coexistence** — Runs the VPN tunnel on the router so macOS sees a standard Wi-Fi or Ethernet gateway; VPN Bypass on macOS can still split a second corporate VPN, or pair with AdGuard DNS on the router. | Yes — dedicated travel router hardware (Beryl AX, Slate AX, Opal) |
+
+</div>
+
+<sub>Some links above may be affiliate links — if you use them, the author may earn a small commission at no extra cost to you, which helps keep VPN Bypass maintained. Direct support: [GitHub Sponsors](https://github.com/sponsors/geiserx) · [Buy Me a Coffee](https://www.buymeacoffee.com/geiser).</sub>
+
+---
+
 ## What VPN Bypass can and cannot control
 
 VPN Bypass works by adding entries to the system routing table. That single fact explains most of
