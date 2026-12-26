@@ -1069,6 +1069,7 @@ final class RouteManager: ObservableObject {
         arguments: [String] = [],
         timeout: TimeInterval = 5.0
     ) async -> (output: String, exitCode: Int32)? {
+        if let override = runProcessOverrideForTests { return await override(executablePath, arguments) }
         // Use dedicated queue to avoid GCD thread pool exhaustion
         await withCheckedContinuation { continuation in
             vpnBypassProcessQueue.async {
@@ -1682,7 +1683,7 @@ final class RouteManager: ObservableObject {
         return VPNClientAttribution.runningClients(psOutput: result.output)
     }
     
-    private func detectVPNViaIfconfig(runningClients: [VPNType]) async -> (connected: Bool, interface: String?, type: VPNType?) {
+    func detectVPNViaIfconfig(runningClients: [VPNType]) async -> (connected: Bool, interface: String?, type: VPNType?) {
         guard let result = await runProcessAsync("/sbin/ifconfig", timeout: 5.0) else {
             // Command failed/timed out - don't change VPN status (return current state)
             await MainActor.run { log(.warning, "ifconfig command failed/timed out") }
@@ -2278,6 +2279,7 @@ final class RouteManager: ObservableObject {
 
     /// Read tailscale status JSON (self only, no peers) from any known CLI path.
     private func readTailscaleStatusJSON() async -> [String: Any]? {
+        if let override = tailscaleStatusOverrideForTests { return await override() }
         for path in Self.tailscaleCLIPaths where FileManager.default.fileExists(atPath: path) {
             guard let result = await runProcessAsync(path, arguments: ["status", "--json", "--self", "--peers=false"], timeout: 3.0) else {
                 continue
@@ -7057,6 +7059,11 @@ final class RouteManager: ObservableObject {
     var resolveIPsOverrideForTests: ((_ domain: String) async -> [String]?)?
     /// The helper's block batch, for the VPN Only block tests.
     var addBlockRoutesBatchOverrideForTests: (([String]) async -> (successCount: Int, failureCount: Int, failedDestinations: [String], error: String?))?
+    /// What a subprocess and one Tailscale status query answer, so a test can run the real
+    /// detection against a written `ifconfig` and a query that fails once.
+    var runProcessOverrideForTests: ((_ path: String, _ arguments: [String]) async -> (output: String, exitCode: Int32)?)?
+    var tailscaleStatusOverrideForTests: (() async -> [String: Any]?)?
+    func setTunnelOwnersForTests(_ owners: [String: TunnelOwner]) { tunnelOwnersByInterface = owners }
     /// What `detectVPNInterface` answers, so a test can drive `checkVPNStatus` through a drop
     /// or a flap with no real tunnel.
     var detectVPNInterfaceOverrideForTests: (() async -> (connected: Bool, interface: String?, type: VPNType?))?
