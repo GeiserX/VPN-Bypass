@@ -1665,15 +1665,16 @@ final class RouteManager: ObservableObject {
         isLoading = false
     }
 
-    private func noteMissedApply(automatic: Bool) {
+    private func noteMissedApply(automatic: Bool, reported: Bool = false) {
         // Paused, nothing is to be applied; Resume does it.
-        guard !isPaused, !isShuttingDown else { return }
+        guard isVPNConnected, !isPaused, !isShuttingDown else { return }
         if missedApply == nil {
             log(.warning, "Could not detect local gateway; the routes are applied as soon as it can be read")
         }
         // Missed again: the same wait goes on, so it is reported once, and a request stays one.
         var missed = missedApply ?? MissedApply(automatic: automatic, since: Date())
         missed.automatic = missed.automatic && automatic
+        missed.reported = missed.reported || reported
         missedApply = missed
     }
 
@@ -1691,9 +1692,12 @@ final class RouteManager: ObservableObject {
             if !missed.reported, Date().timeIntervalSince(missed.since) >= Self.missedApplyReportDelay {
                 missedApply?.reported = true
                 log(.error, "Local gateway still not detected; no routes are applied until it is")
-                NotificationManager.shared.notifyEnforcementFailed(
-                    reason: String(localized: "No network gateway was detected, so no routes could be applied.")
-                )
+                // The notice says nothing is routed: not true after a Refresh that kept its routes.
+                if activeRoutes.isEmpty {
+                    NotificationManager.shared.notifyEnforcementFailed(
+                        reason: String(localized: "No network gateway was detected, so no routes could be applied.")
+                    )
+                }
             }
             return
         }
@@ -2429,6 +2433,7 @@ final class RouteManager: ObservableObject {
             return
         }
         isLoading = true
+        let startEpoch = routeEpoch
         log(.info, "Starting VPN detection and route application...")
         
         // Detect user's DNS server (respects pre-VPN DNS configuration)
@@ -2506,7 +2511,8 @@ final class RouteManager: ObservableObject {
             isLoading = false
         } else if localGateway == nil {
             isLoading = false
-            noteMissedApply(automatic: false)
+            // Not when Remove All Routes ran meanwhile.
+            if routeEpoch == startEpoch { noteMissedApply(automatic: false) }
         }
 
         // P1: start/stop proxy-route listeners to match config (no-op without proxy routes).
@@ -2683,6 +2689,8 @@ final class RouteManager: ObservableObject {
             NotificationManager.shared.notifyEnforcementFailed(
                 reason: String(localized: "No network gateway was detected, so no routes could be applied.")
             )
+            // A mode switch, a Resume or an edit of the whole list: its routes are already out.
+            noteMissedApply(automatic: false, reported: true)
             return
         }
 
