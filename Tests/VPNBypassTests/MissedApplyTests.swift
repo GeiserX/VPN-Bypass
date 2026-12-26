@@ -268,11 +268,12 @@ final class MissedApplyTests: XCTestCase {
 
     /// A mode switch takes the routes out first, so its own apply missing the router leaves none.
     func testAModeSwitchThatMissesTheRouterAppliesOnceItCan() async throws {
+        rm.config.routingMode = .vpnOnly
         rm.isVPNConnected = true
         rm.vpnInterface = "utun99"
         routerReads([nil])
         vpn("utun99")
-        rm.applyRoutingModeChange()
+        rm.setRoutingMode(.bypass)
         try await waitUntil(5) { rm.missedApply != nil }
         XCTAssertEqual(rm.missedApply?.automatic, false, "the apply was lost: " + trail)
         try await waitUntil(5) { !rm.isApplyingRoutes }
