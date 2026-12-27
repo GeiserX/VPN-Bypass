@@ -21,6 +21,8 @@ enum WildcardPlanner {
         /// The physical resolver choice, including the scoped loopback fallback.
         var physicalUpstream: PhysicalUpstream = PhysicalUpstream(servers: [], local: false)
         var vpnGateway: String?
+        /// Gateway addresses that carry no wildcard but must not be learned either (another tunnel's).
+        var otherGateways: [String] = []
         var vpnInterface: String?
         /// The tunnel's own DNS servers, for VPN Only names.
         var vpnDNS: [String]
@@ -458,7 +460,7 @@ enum WildcardPlanner {
     /// every DNS server a wildcard asks, and the VPN Only ranges.
     static func safetyGuard(_ config: Config, env: Environment, specs: [WildcardSpec]) -> WildcardSafetyGuard {
         var hosts = Set(specs.flatMap(\.upstream))
-        for gateway in [env.localGateway, env.vpnGateway] + specs.map(\.gateway) {
+        for gateway in [env.localGateway, env.vpnGateway] + env.otherGateways + specs.map(\.gateway) {
             if let gateway, WildcardIPv4.parse(gateway) != nil { hosts.insert(gateway) }
         }
         // Written as the helper's strict parser reads them: a saved "52.0.0.0/08" is not dropped.
