@@ -32,8 +32,8 @@ final class RouteManager: ObservableObject {
     /// Every local router read since launch: a direct route through one that is not the current
     /// one was written on another network (`destinationsOnOldRouter`).
     private var routersRead: Set<String> = []
-    /// A new router, and since when it is read, while listed routes still go through an old one.
-    private var newRouter: (address: String, since: Date)?
+    /// A new router, and its first and last reading, while listed routes still go through an old one.
+    private var newRouter: (address: String, since: Date, lastRead: Date)?
     private var routerRecheck: Task<Void, Never>?
     private var routerMoves: [Date] = []
     /// Routes through an old router that the last apply could not remove. Each pass tries those
@@ -1823,7 +1823,7 @@ final class RouteManager: ObservableObject {
         }
         let delay = routerHoldTime(now: now)
         guard newRouter?.address == router else {
-            newRouter = (router, now)
+            newRouter = (router, now, now)
             routerRecheck = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64((delay + 0.1) * 1_000_000_000))
                 // Another pass may have settled it meanwhile.
@@ -1832,6 +1832,7 @@ final class RouteManager: ObservableObject {
             }
             return false
         }
+        newRouter?.lastRead = now
         return newRouterHasHeld(now: now) && reconnectSettleTask == nil && tunnelHasSettled(now: now)
     }
 
@@ -1842,7 +1843,7 @@ final class RouteManager: ObservableObject {
 
     private func newRouterHasHeld(now: Date = Date()) -> Bool {
         guard let seen = newRouter, seen.address == localGateway else { return false }
-        return now.timeIntervalSince(seen.since) >= routerHoldTime(now: now)
+        return seen.lastRead.timeIntervalSince(seen.since) >= routerHoldTime(now: now)
     }
 
     /// Whether the tunnel has been up long enough for a write that is not urgent. Yes with no VPN.
@@ -2534,6 +2535,7 @@ final class RouteManager: ObservableObject {
         }
         isLoading = true
         let startEpoch = routeEpoch
+        let clears = routeClears
         log(.info, "Starting VPN detection and route application...")
         
         // Detect user's DNS server (respects pre-VPN DNS configuration)
@@ -2570,12 +2572,14 @@ final class RouteManager: ObservableObject {
         // Apply routes if VPN is connected
         if !isVPNConnected { missedApply = nil }
         // The apply below skips when another operation holds the routes. A Refresh then waits for
-        // it, and what already waited is the user's request, no longer the connect's. Not when
-        // Remove All Routes ran meanwhile.
-        if routeEpoch == startEpoch, isApplyingRoutes, localGateway != nil, sendNotification || missedApply != nil {
+        // it, and what already waited is the user's request, no longer the connect's.
+        if routeClears == clears, isApplyingRoutes, localGateway != nil, sendNotification || missedApply != nil {
             noteMissedApply(automatic: false, forceReassert: sendNotification)
         }
-        if isVPNConnected && localGateway != nil {
+        if isVPNConnected && routeClears != clears {
+            log(.info, "Remove All Routes ran meanwhile, nothing is applied")
+            isLoading = false
+        } else if isVPNConnected && localGateway != nil {
             log(.success, "VPN detected via \(interface ?? "unknown") (\(detectedType?.rawValue ?? "unknown")), applying routes...")
             
             // Fast path: if we have DNS cache, apply instantly then refresh in background

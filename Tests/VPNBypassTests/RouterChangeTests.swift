@@ -635,27 +635,50 @@ final class RouterChangeTests: XCTestCase {
         XCTAssertNil(rm.missedApply)
     }
 
-    /// Remove All Routes while a Refresh still reads the network, and another operation runs.
-    func testARefreshOlderThanRemoveAllIsNotKept() async throws {
-        try await connectedAtHome()
-        rm.setDNSDiskCacheForTests([:])
-        XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
-        var release: CheckedContinuation<Void, Never>?
-        rm.detectLocalGatewayOverrideForTests = { [home] in
-            await withCheckedContinuation { release = $0 }
-            return home
+    /// Remove All Routes while a Refresh still reads the network, with and without another operation.
+    func testARefreshOlderThanRemoveAllIsDropped() async throws {
+        for busy in [true, false] {
+            if !busy { try await tearDown(); try await setUp() }
+            try await connectedAtHome()
+            if busy { XCTAssertTrue(rm.tryAcquireRouteOperationForTests()) }
+            var release: CheckedContinuation<Void, Never>?
+            rm.detectLocalGatewayOverrideForTests = { [home] in
+                await withCheckedContinuation { release = $0 }
+                return home
+            }
+            let refresh = Task { await rm.detectAndApplyRoutesAsync(sendNotification: true) }
+            try await waitUntil { release != nil }
+            await rm.removeAllRoutes(releasingBlocklist: true)
+            router(home)
+            release?.resume()
+            await refresh.value
+            XCTAssertNil(rm.missedApply, trail)
+            XCTAssertFalse(rm.isLoading)
+            if busy { rm.releaseRouteOperationForTests() }
+            await rm.checkVPNStatus()
+            try await Task.sleep(nanoseconds: 300_000_000)
+            await rm.waitForBackgroundRefreshForTests()
+            XCTAssertTrue(kernel.installed.isEmpty, "the Refresh undid it: " + trail)
         }
-        let refresh = Task { await rm.detectAndApplyRoutesAsync(sendNotification: true) }
-        try await waitUntil { release != nil }
-        await rm.removeAllRoutes(releasingBlocklist: true)
-        router(home)
-        release?.resume()
-        await refresh.value
-        XCTAssertNil(rm.missedApply, trail)
-        rm.releaseRouteOperationForTests()
+    }
+
+    /// Time alone confirms no router: the apply after a reconnect needs the second reading.
+    func testTheApplyAfterAReconnectNeedsASecondReading() async throws {
+        try await connectedAtHome()
+        vpn(nil)
         await rm.checkVPNStatus()
-        try await Task.sleep(nanoseconds: 300_000_000)
-        XCTAssertTrue(kernel.installed.isEmpty, "the Refresh undid it: " + trail)
+        rm.lastUpdate = Date().addingTimeInterval(-60)
+        // The recheck pass is half a minute away.
+        rm.routerConfirmDelayOverrideForTests = 30
+        router(office)
+        vpn("utun99")
+        await rm.checkVPNStatus()
+        rm.routerConfirmDelayOverrideForTests = 0.3
+        try await Task.sleep(nanoseconds: 900_000_000)
+        XCTAssertEqual(kernel.gateways[a], home, "moved after one reading: " + trail)
+        await rm.checkVPNStatus()
+        try await waitUntil { kernel.gateways[a] == office }
+        XCTAssertEqual(kernel.gateways[a], office, trail)
     }
 
     /// A Refresh while another operation runs: what waits is then the user's request, and writes
