@@ -2570,8 +2570,9 @@ final class RouteManager: ObservableObject {
         // Apply routes if VPN is connected
         if !isVPNConnected { missedApply = nil }
         // The apply below skips when another operation holds the routes. A Refresh then waits for
-        // it, and what already waited is the user's request, no longer the connect's.
-        if isApplyingRoutes, localGateway != nil, sendNotification || missedApply != nil {
+        // it, and what already waited is the user's request, no longer the connect's. Not when
+        // Remove All Routes ran meanwhile.
+        if routeEpoch == startEpoch, isApplyingRoutes, localGateway != nil, sendNotification || missedApply != nil {
             noteMissedApply(automatic: false, forceReassert: sendNotification)
         }
         if isVPNConnected && localGateway != nil {
@@ -3471,7 +3472,7 @@ final class RouteManager: ObservableObject {
             activeRoutes.removeAll { !AppRouteSource.isAppRoute($0.source) }
         }
         // Remove All Routes: what could not go must not bring the others back on another network.
-        if releasingBlocklist { leftoverRouteIDs = Set(listedRoutes.map(\.id)) }
+        if releasingBlocklist { leftoverRouteIDs = Set(activeRoutes.filter { !AppRouteSource.isAppRoute($0.source) }.map(\.id)) }
         clearRouteCheck()
         dnsCache.removeAll()
         lastUpdate = Date()

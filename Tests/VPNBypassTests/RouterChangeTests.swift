@@ -481,7 +481,10 @@ final class RouterChangeTests: XCTestCase {
         try await connectedAtHome()
         let other = "198.51.100.99"
         _ = kernel.add(other, gateway: home)
-        rm.activeRoutes.append(.init(destination: other, gateway: home, source: "listed.example.com", timestamp: Date()))
+        // A wildcard learned the same address.
+        for source in ["listed.example.com", "*.example.org"] {
+            rm.activeRoutes.append(.init(destination: other, gateway: home, source: source, timestamp: Date()))
+        }
         rm.removeRoutesBatchOverrideForTests = { [unowned self] destinations in
             let result = self.kernel.remove(destinations.filter { $0 != other })
             return (result.successCount, 1, [other], nil)
@@ -630,6 +633,29 @@ final class RouterChangeTests: XCTestCase {
         try await waitUntil { batches > 0 }
         XCTAssertEqual(batches, 1, trail)
         XCTAssertNil(rm.missedApply)
+    }
+
+    /// Remove All Routes while a Refresh still reads the network, and another operation runs.
+    func testARefreshOlderThanRemoveAllIsNotKept() async throws {
+        try await connectedAtHome()
+        rm.setDNSDiskCacheForTests([:])
+        XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
+        var release: CheckedContinuation<Void, Never>?
+        rm.detectLocalGatewayOverrideForTests = { [home] in
+            await withCheckedContinuation { release = $0 }
+            return home
+        }
+        let refresh = Task { await rm.detectAndApplyRoutesAsync(sendNotification: true) }
+        try await waitUntil { release != nil }
+        await rm.removeAllRoutes(releasingBlocklist: true)
+        router(home)
+        release?.resume()
+        await refresh.value
+        XCTAssertNil(rm.missedApply, trail)
+        rm.releaseRouteOperationForTests()
+        await rm.checkVPNStatus()
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertTrue(kernel.installed.isEmpty, "the Refresh undid it: " + trail)
     }
 
     /// A Refresh while another operation runs: what waits is then the user's request, and writes
