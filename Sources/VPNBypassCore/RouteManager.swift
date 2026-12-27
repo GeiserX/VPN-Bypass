@@ -144,12 +144,15 @@ final class RouteManager: ObservableObject {
     /// Which process owns each `utun`, as the helper last reported it. It names tunnels and
     /// the client of the one acted on (`vpnType`), and must never decide which one gets
     /// routed. It may only rule one out: with the Tailscale status unread, a tunnel Tailscale
-    /// owns is not offered as a VPN (`listVPNLinks`). Empty when the helper cannot be asked, in which case naming falls back to the
-    /// running processes and the interface prefix.
+    /// owns is not offered as a VPN (`listVPNLinks`). Empty when the helper cannot be asked, in
+    /// which case naming falls back to the running processes and the interface prefix.
     private(set) var tunnelOwnersByInterface: [String: TunnelOwner] = [:]
     /// The helper has answered the owner sweep at least once, so a tunnel missing from the
     /// map really has no owner it can see. An older helper without the call never answers.
     private(set) var tunnelOwnersAnswered = false
+    /// The latest sweep answered. After a failed one the map is an older reading: good enough for
+    /// a name, not to rule a tunnel out, since utun numbers are reused.
+    private var tunnelOwnersAreCurrent = false
     /// The last "Multiple tunnels up" line, so the 30-second status pass logs it on a change only.
     var multiTunnelNotice = MultiTunnelNotice()
 
@@ -1884,6 +1887,7 @@ final class RouteManager: ObservableObject {
     /// Refresh the tunnel→owner map from the helper.
     private func refreshTunnelOwners() async {
         let fetched = await HelperManager.shared.tunnelOwners()
+        tunnelOwnersAreCurrent = fetched != nil
         if fetched != nil { tunnelOwnersAnswered = true }
         tunnelOwnersByInterface = Self.mergedTunnelOwners(previous: tunnelOwnersByInterface, fetched: fetched)
     }
@@ -2002,18 +2006,14 @@ final class RouteManager: ObservableObject {
         for p in parsed {
             guard p.isUp, !p.addresses.isEmpty else { continue }
             let ownerLabel = tunnelOwnersByInterface[p.interface].map(TunnelOwnership.displayLabel)
-            // With the status unread, a shared CGNAT address is judged by the tunnel's owner, and
-            // with no owner known it is refused while Tailscale runs, as in the VPN's selection.
-            // Unflagged, Tailscale's tunnel would be offered as a VPN, remembered in the config,
-            // and a route could name it.
-            var isTailscale = p.isTailscale
-            if tailscaleIPs == nil, p.addresses.contains(where: Self.isSharedCGNAT) {
-                if let ownerLabel {
-                    isTailscale = ownerLabel == "Tailscale"
-                } else {
-                    isTailscale = await isTailscaleProcessRunning()
-                }
-            }
+            // With the status unread, a shared CGNAT tunnel is Tailscale's when its owner says so:
+            // unflagged, it would be offered as a VPN, remembered in the config, and a route could
+            // name it. With no current owner it stays usable, unlike in the VPN's selection: a
+            // route or a pin names this tunnel by the user's own choice, and refusing it on a doubt
+            // would send that traffic, and its names, somewhere else while the VPN is up.
+            let isTailscale = p.isTailscale
+                || (tailscaleIPs == nil && tunnelOwnersAreCurrent && ownerLabel == "Tailscale"
+                    && p.addresses.contains(where: Self.isSharedCGNAT))
             let label: String
             if let ownerLabel {
                 // The kernel knows who created this tunnel; that beats every heuristic below,
@@ -7011,7 +7011,10 @@ final class RouteManager: ObservableObject {
     /// detection against a written `ifconfig` and a query that fails once.
     var runProcessOverrideForTests: ((_ path: String, _ arguments: [String]) async -> (output: String, exitCode: Int32)?)?
     var tailscaleStatusOverrideForTests: (() async -> [String: Any]?)?
-    func setTunnelOwnersForTests(_ owners: [String: TunnelOwner]) { tunnelOwnersByInterface = owners }
+    func setTunnelOwnersForTests(_ owners: [String: TunnelOwner], current: Bool = true) {
+        tunnelOwnersByInterface = owners
+        tunnelOwnersAreCurrent = current
+    }
     /// What `detectVPNInterface` answers, so a test can drive `checkVPNStatus` through a drop
     /// or a flap with no real tunnel.
     var detectVPNInterfaceOverrideForTests: (() async -> (connected: Bool, interface: String?, type: VPNType?))?

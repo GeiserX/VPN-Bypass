@@ -47,7 +47,7 @@ final class TailscaleReadingTests: XCTestCase {
         manager.vpnInterface = savedInterface
         manager.isVPNConnected = savedConnected
         manager.config.pinnedVPNInterface = savedPin
-        manager.setTunnelOwnersForTests(savedOwners)
+        manager.setTunnelOwnersForTests(savedOwners, current: false)
     }
 
     private func arrange(ifconfig: String, status: [[String: Any]?], tailscaleRunning: Bool = true) {
@@ -137,15 +137,21 @@ final class TailscaleReadingTests: XCTestCase {
         XCTAssertEqual(links.map(\.isTailscale), [true, false])
     }
 
-    /// With no owner known either, the list agrees with the VPN's selection: refused while
-    /// Tailscale runs, offered when no Tailscale runs here.
-    func testAnUnreadStatusWithNoOwnerIsRefusedOnlyWhileTailscaleRuns() async {
-        arrange(ifconfig: zscalerTunnel + corporateTunnel, status: [nil])
-        var links = await manager.listVPNLinks()
-        XCTAssertEqual(links.map(\.isTailscale), [true, false])
+    /// With no owner known, a doubt does not take away a tunnel the user's own rule names.
+    func testAnUnreadStatusWithNoOwnerKeepsTheTunnelForItsRule() async {
+        arrange(ifconfig: zscalerTunnel, status: [nil])
+        let links = await manager.listVPNLinks()
+        XCTAssertEqual(links.map(\.isTailscale), [false])
+        let route = Route(name: "Work", egress: .vpnDefault,
+                          vpnSelector: VPNSelector(kind: .interface, interfaceName: "utun6"))
+        XCTAssertEqual(manager.ifaceGateway(for: route, links: links), "iface:utun6")
+    }
 
-        arrange(ifconfig: zscalerTunnel, status: [nil], tailscaleRunning: false)
-        links = await manager.listVPNLinks()
+    /// Zscaler got the number Tailscale's tunnel had, and the helper could not be asked since.
+    func testAnOwnerFromAnOlderSweepRulesNothingOut() async {
+        arrange(ifconfig: zscalerTunnel, status: [nil])
+        manager.setTunnelOwnersForTests(["utun6": owner("utun6", "tailscaled")], current: false)
+        let links = await manager.listVPNLinks()
         XCTAssertEqual(links.map(\.isTailscale), [false])
     }
 
