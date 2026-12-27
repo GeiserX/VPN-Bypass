@@ -249,6 +249,9 @@ final class LeftoverRouteTests: XCTestCase {
         rm.resetUnroutedRetryForTests()
         await rm.checkVPNStatus()
         XCTAssertEqual(rm.blockedDestinations, [], trail)
+        rm.addBlockRoutesBatchOverrideForTests = { ($0.count, 0, [], nil) }
+        await rm.checkVPNStatus()
+        XCTAssertEqual(rm.blockedDestinations, [b], "outside the VPN until the next retry: " + trail)
     }
 
     /// A DNS refresh put the route in over the block, and then the block setting goes off.
@@ -552,6 +555,59 @@ final class LeftoverRouteTests: XCTestCase {
         await rm.checkVPNStatus()
         await rm.reconcileMissingRoutes()
         XCTAssertEqual(batches, [[a, b]], trail)
+    }
+
+    /// Tailscale takes one pin's number while its status does not answer, and another pin moves.
+    func testAPinMovesAlthoughTailscaleTookTheNumberOfAnother() async throws {
+        let main = link("utun99", "NetBird"), other = "198.51.100.77"
+        var links = [main, link("utun11", "WireGuard")]
+        custom { links }
+        let third = Route(name: "Third", egress: .vpnDefault, vpnSelector: VPNSelector(kind: .interface, interfaceName: "utun12"))
+        rm.config.routes.append(third)
+        rm.config.rules.append(Rule(matchType: .ip, pattern: other, routeId: third.id, order: 1))
+        for taken in [false, true] {
+            // Not up at the apply, then up and in use.
+            links = [main, link("utun11", "WireGuard")] + (taken ? [link("utun12", "ZeroTier")] : [])
+            rm.resetRerouteStateForTests()
+            await rm.applyAllRoutes()
+            try await connect()
+            XCTAssertEqual(tracked.contains(other), taken, trail)
+            batches = []
+            links = [main, link("utun14", "WireGuard"), link("utun12", "Tailscale")]
+            await rm.checkVPNStatus()
+            try await waitUntil { kernel.gateways[a] == "iface:utun14" }
+            try await waitUntil { !rm.isLoading && !rm.isApplyingRoutes }
+            XCTAssertEqual(kernel.gateways[a], "iface:utun14", trail)
+            XCTAssertFalse(batches.joined().contains(other), "written into Tailscale: " + trail)
+            XCTAssertEqual(tracked.contains(other), taken, "the doubt decided about it: " + trail)
+        }
+    }
+
+    /// The same, with an address of the pin in doubt that has no route yet.
+    func testAnAddressWithoutARouteIsNotWrittenIntoTailscaleWithAnotherPinsMove() async throws {
+        let main = link("utun99", "NetBird"), in_ = "198.51.100.77", out = "198.51.100.78"
+        var links = [main, link("utun11", "WireGuard"), link("utun12", "ZeroTier")]
+        custom { links }
+        let third = Route(name: "Third", egress: .vpnDefault, vpnSelector: VPNSelector(kind: .interface, interfaceName: "utun12"))
+        rm.config.routes.append(third)
+        rm.config.rules += [in_, out].enumerated().map { Rule(matchType: .ip, pattern: $1, routeId: third.id, order: $0 + 1) }
+        refused = [out]
+        try await connect()
+        XCTAssertTrue(tracked.contains(in_) && !tracked.contains(out), trail)
+        refused = []
+        batches = []
+        links = [main, link("utun14", "WireGuard"), link("utun12", "Tailscale")]
+        await rm.checkVPNStatus()
+        try await waitUntil { kernel.gateways[a] == "iface:utun14" }
+        try await waitUntil { !rm.isLoading && !rm.isApplyingRoutes }
+        await rm.waitForBackgroundRefreshForTests()
+        XCTAssertTrue(Set(batches.joined()).isDisjoint(with: [in_, out]), "written into Tailscale: " + trail)
+        XCTAssertTrue(tracked.contains(in_) && !tracked.contains(out), trail)
+
+        links = [main, link("utun14", "WireGuard"), link("utun12", "ZeroTier")]
+        rm.resetUnroutedRetryForTests()
+        await rm.checkVPNStatus()
+        XCTAssertEqual(kernel.gateways[out], "iface:utun12", "the doubt is gone: " + trail)
     }
 
     /// Tailscale has the number a pin already used: the name is the same, the tunnel is not.

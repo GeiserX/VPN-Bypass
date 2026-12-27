@@ -1900,13 +1900,27 @@ final class RouteManager: ObservableObject {
         return config.routes.filter { used.contains($0.id) && $0.enabled && $0.egress == .vpnDefault && $0.vpnSelector?.kind == .interface }
     }
 
-    private func forgetPinReading() {
+    private func forgetPinReading(stillUnsure: Set<String> = []) {
         newPins = nil
-        unsureGateways = []
+        unsureGateways = stillUnsure
     }
 
+    /// The tunnel of each pinned route. One in doubt keeps its tunnel but does not get a new one.
     private func pins(_ routes: [Route], links: [VPNLink]) -> [UUID: String] {
-        routes.reduce(into: [:]) { $0[$1.id] = ifaceGateway(for: $1, links: links, quiet: true) }
+        let doubtful = gatewaysInDoubt(links)
+        return routes.reduce(into: [:]) { pins, route in
+            guard let token = ifaceGateway(for: route, links: links, quiet: true) else { return }
+            if doubtful.contains(token), appliedPins?[route.id] != token { return }
+            pins[route.id] = token
+        }
+    }
+
+    /// Tunnels that Tailscale's program holds while its status does not answer: `ifaceGateway`
+    /// takes them, since that owner can be an old reading. After the first apply nothing new is
+    /// written into them.
+    private func gatewaysInDoubt(_ links: [VPNLink]) -> Set<String> {
+        guard appliedPins != nil else { return [] }
+        return Set(links.filter { $0.label == "Tailscale" && !$0.isTailscale }.map { "iface:\($0.interface)" })
     }
 
     /// Whether a pinned route's tunnel came up, went away or got another name since the last
@@ -1929,11 +1943,8 @@ final class RouteManager: ObservableObject {
         // The VPN is up, so no tunnel at all is a reading that failed.
         guard applied(), !links.isEmpty else { return false }
         let now = pins(routes, links: links)
-        // Tailscale's own tunnel can get the number while its status does not answer, and
-        // `ifaceGateway` would take it.
-        let doubtful = Set(links.filter { $0.label == "Tailscale" && !$0.isTailscale }.map { "iface:\($0.interface)" })
-        unsureGateways = Set(appliedPins.filter { now[$0.key] != $0.value }.values).union(doubtful)
-        guard now != appliedPins, !now.contains(where: { doubtful.contains($0.value) && appliedPins[$0.key] != $0.value }) else {
+        unsureGateways = Set(appliedPins.filter { now[$0.key] != $0.value }.values).union(gatewaysInDoubt(links))
+        guard now != appliedPins else {
             newPins = nil
             return false
         }
@@ -2059,6 +2070,8 @@ final class RouteManager: ObservableObject {
                 unroutedRetries += 1
             }
             await blockUnrouted(addFailed: failed, epoch: epoch)
+            // One without a route or a block goes outside the VPN: the next pass tries it again.
+            unroutedTried.subtract(heldForTheirRoute.subtracting(blockedDestinations))
         }
         if !added.isEmpty, config.manageHostsFile, routeEpoch == epoch { await updateHostsFile() }
     }
@@ -3392,12 +3405,12 @@ final class RouteManager: ObservableObject {
         // stays on the OS default, unchanged.
         let pinned = pinnedRoutes
         let links = pinned.isEmpty ? [] : await listVPNLinks()
-        let pinsNow = pins(pinned, links: links)
+        let pinsNow = pins(pinned, links: links), inDoubt = gatewaysInDoubt(links)
         let compiledAll = RouteCompiler.compileAll(
             resolvedRules: resolved,
             routes: config.routes,
             localGateway: gateway,
-            ifaceGatewayForRoute: { route in self.ifaceGateway(for: route, links: links) }
+            ifaceGatewayForRoute: { route in self.ifaceGateway(for: route, links: links).flatMap { _ in pinsNow[route.id] } }
         )
         var compiled = compiledAll.routes
 
@@ -3441,7 +3454,7 @@ final class RouteManager: ObservableObject {
             // As the classic skip path; a teardown since the start leaves its blocks out too.
             guard resumeLearningAfterSkip(epoch: epoch) else { return false }
             appliedPins = pinsNow
-            forgetPinReading()
+            forgetPinReading(stillUnsure: inDoubt)
             customAddFailures = []
             // No route changed, but a block may have: a rule edited, switched off or moved to another route.
             await applyRuleBlocks(compiledAll.blocks, epoch: epoch)
@@ -3455,12 +3468,17 @@ final class RouteManager: ObservableObject {
         var batchFailureCount = 0
         var batchFailedDests: Set<String> = []
         var batchError: String?
+        // Those in doubt are not written: one that is in stays, one that is not counts as failed
+        // and is tried again when the doubt is gone.
+        let held = Set(routesToAdd.filter { inDoubt.contains($0.gateway) && !activePairs.contains("\($0.destination)|\($0.gateway)") }.map(\.destination))
         if !routesToAdd.isEmpty {
             if HelperManager.shared.isHelperInstalled {
-                let helperRoutes = routesToAdd.map { (destination: $0.destination, gateway: $0.gateway, isNetwork: $0.isNetwork) }
-                let result = await addRoutesBatchTracked(routes: helperRoutes)
-                batchFailureCount = result.failureCount
-                batchFailedDests = Set(result.failedDestinations)
+                let helperRoutes = routesToAdd.filter { !inDoubt.contains($0.gateway) }
+                    .map { (destination: $0.destination, gateway: $0.gateway, isNetwork: $0.isNetwork) }
+                let result = helperRoutes.isEmpty ? (successCount: 0, failureCount: 0, failedDestinations: [], error: nil)
+                    : await addRoutesBatchTracked(routes: helperRoutes)
+                batchFailureCount = result.failureCount + held.count
+                batchFailedDests = Set(result.failedDestinations).union(held)
                 batchError = result.error
                 if result.failureCount > 0 {
                     log(.warning, "Custom route batch: \(result.successCount) succeeded, \(result.failureCount) failed (\(result.failedDestinations.prefix(3).joined(separator: ", "))...)")
@@ -3474,7 +3492,7 @@ final class RouteManager: ObservableObject {
         let committed = await commitAppliedRoutes(routesToAdd: routesToAdd, allSourceEntries: allSourceEntries, batchFailedDests: batchFailedDests, epoch: epoch, logLabel: "Custom ")
         guard committed else { return false }
         appliedPins = pinsNow
-        forgetPinReading()
+        forgetPinReading(stillUnsure: inDoubt)
         customAddFailures = routesToAdd.filter { batchFailedDests.contains($0.destination) }
             .map { .init(destination: $0.destination, gateway: $0.gateway, isNetwork: $0.isNetwork, source: $0.source) }
         customFailuresGateway = gateway
@@ -7976,6 +7994,8 @@ final class RouteManager: ObservableObject {
         appliedPins = nil
         forgetPinReading()
         pinRecheck?.cancel()
+        reconnectSettleTask?.cancel()
+        reconnectSettleTask = nil
         customAddFailures = []
         appliedMode = nil
         rewrittenPorts = []

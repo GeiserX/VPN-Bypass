@@ -17,6 +17,7 @@ enum InterfaceLink {
         guard let store = SCDynamicStoreCreate(nil, "VPNBypass" as CFString, nil, nil) else { return true }
         let link = SCDynamicStoreCopyValue(store, "State:/Network/Interface/\(name)/Link" as CFString) as? [String: Any]
         if link?["Active"] as? Bool == false { return false }
-        return SCDynamicStoreCopyValue(store, "State:/Network/Interface/\(name)/IPv4" as CFString) != nil
+        if SCDynamicStoreCopyValue(store, "State:/Network/Interface/\(name)/IPv4" as CFString) != nil { return true }
+        return SCError() != kSCStatusNoKey
     }
 }
