@@ -35,7 +35,7 @@
       hardwareRouter: true,
     },
     mullvad: {
-      protocols: ["wireguard", "openvpn"],
+      protocols: ["wireguard"],
       behavior: "kill-switch",
       hardwareRouter: true,
     },

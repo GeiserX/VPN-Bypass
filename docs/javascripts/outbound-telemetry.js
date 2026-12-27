@@ -17,6 +17,10 @@
     "buymeacoffee.com": "buymeacoffee",
   };
 
+  function hasPathPrefix(pathname, prefix) {
+    return pathname === prefix || pathname.startsWith(`${prefix}/`);
+  }
+
   function resolveProvider(anchor) {
     if (anchor.dataset && anchor.dataset.umamiProvider) {
       return anchor.dataset.umamiProvider;
@@ -35,20 +39,19 @@
 
     const host = url.hostname.toLowerCase().replace(/^www\./, "");
 
-    if (HOST_PROVIDERS[host]) {
+    if (Object.prototype.hasOwnProperty.call(HOST_PROVIDERS, host)) {
       return HOST_PROVIDERS[host];
     }
 
-    if (
-      host === "github.com" &&
-      url.pathname.toLowerCase().startsWith("/sponsors/geiserx")
-    ) {
+    const pathname = url.pathname.toLowerCase();
+
+    if (host === "github.com" && hasPathPrefix(pathname, "/sponsors/geiserx")) {
       return "github-sponsors";
     }
 
     if (
       host === "geiserx.github.io" &&
-      url.pathname.toLowerCase().startsWith("/referrals")
+      hasPathPrefix(pathname, "/referrals")
     ) {
       return "referrals-hub";
     }
