@@ -44,6 +44,9 @@ final class RouteManager: ObservableObject {
     private var appliedPins: [UUID: String]?
     /// Pins that differ from those, and when that was first read.
     private var newPins: (pins: [UUID: String], since: Date)?
+    /// Gateways of tunnels that changed since then: the number may be another VPN's now, so no
+    /// route is put back into them. The other pins' routes are.
+    private var unsureGateways: Set<String> = []
     private var pinRecheck: Task<Void, Never>?
     /// Custom routes the last apply could not add (`unrouted`).
     private var customAddFailures: [ClassicRouteCompiler.Route] = []
@@ -1159,7 +1162,7 @@ final class RouteManager: ObservableObject {
     /// observed live as THREE "VPN disconnected" teardowns and three notifications for one
     /// disconnect, four seconds apart. One run at a time; anything that fires mid-run queues
     /// exactly one trailing re-check so a state change during the run is never missed.
-    private var vpnStatusCheckInFlight = false
+    private(set) var vpnStatusCheckInFlight = false
     private var vpnStatusRecheckQueued = false
 
     func checkVPNStatus() async {
@@ -1600,7 +1603,9 @@ final class RouteManager: ObservableObject {
     func releaseBlocks(replacedBy replaced: Set<String> = [], only: Set<String>? = nil, reason: String) async {
         let candidates = blockedRoutes.filter { only?.contains($0.destination) ?? true }
         guard !candidates.isEmpty else { return }
-        let toRemove = Array(Set(candidates.map(\.destination)).subtracting(replaced)).sorted()
+        // A DNS refresh adds single addresses over their blocks, so a route in place counts too.
+        let toRemove = Array(Set(candidates.map(\.destination)).subtracting(replaced)
+            .subtracting(activeRoutes.map(\.destination))).sorted()
         var failed: Set<String> = []
         if !toRemove.isEmpty {
             if HelperManager.shared.isHelperInstalled || removeRoutesBatchOverrideForTests != nil {
@@ -1895,6 +1900,11 @@ final class RouteManager: ObservableObject {
         return config.routes.filter { used.contains($0.id) && $0.enabled && $0.egress == .vpnDefault && $0.vpnSelector?.kind == .interface }
     }
 
+    private func forgetPinReading() {
+        newPins = nil
+        unsureGateways = []
+    }
+
     private func pins(_ routes: [Route], links: [VPNLink]) -> [UUID: String] {
         routes.reduce(into: [:]) { $0[$1.id] = ifaceGateway(for: $1, links: links, quiet: true) }
     }
@@ -1907,27 +1917,24 @@ final class RouteManager: ObservableObject {
             isVPNConnected && !isPaused && removingAll == 0 && lastUpdate != lastTeardownAt && appliedMode == config.routingMode
         }
         guard applied(), let appliedPins else {
-            newPins = nil
+            forgetPinReading()
             return false
         }
         let routes = pinnedRoutes
         guard !routes.isEmpty else {
-            newPins = nil
+            forgetPinReading()
             return false
         }
         let links = await listVPNLinks()
         // The VPN is up, so no tunnel at all is a reading that failed.
         guard applied(), !links.isEmpty else { return false }
         let now = pins(routes, links: links)
-        guard now != appliedPins else {
-            newPins = nil
-            return false
-        }
-        // Tailscale's own tunnel got the number, and its status did not answer: `ifaceGateway`
-        // would take it. Nothing is written until the pin reads otherwise.
+        // Tailscale's own tunnel can get the number while its status does not answer, and
+        // `ifaceGateway` would take it.
         let doubtful = Set(links.filter { $0.label == "Tailscale" && !$0.isTailscale }.map { "iface:\($0.interface)" })
-        guard !now.contains(where: { doubtful.contains($0.value) && appliedPins[$0.key] != $0.value }) else {
-            newPins = (now, Date())
+        unsureGateways = Set(appliedPins.filter { now[$0.key] != $0.value }.values).union(doubtful)
+        guard now != appliedPins, !now.contains(where: { doubtful.contains($0.value) && appliedPins[$0.key] != $0.value }) else {
+            newPins = nil
             return false
         }
         let delay = routerConfirmDelayOverrideForTests ?? Self.routerConfirmDelay
@@ -1999,7 +2006,7 @@ final class RouteManager: ObservableObject {
 
     /// The routes went in and nothing took them out since, so an address without one is a failure.
     private var routesAreApplied: Bool {
-        isVPNConnected && !isPaused && !isShuttingDown && removingAll == 0 && missedApply == nil
+        isVPNConnected && !isPaused && !isShuttingDown && removingAll == 0
             && lastUpdate != nil && lastUpdate != lastTeardownAt && appliedMode == config.routingMode
     }
 
@@ -2014,17 +2021,16 @@ final class RouteManager: ObservableObject {
     /// others. VPN Only blocks the ones that still fail, when the user chose blocks over sites
     /// that open outside the VPN.
     func retryUnroutedAddresses() async {
-        // `newPins`: a pinned tunnel changed, so its name may belong to another VPN now.
-        guard routesAreApplied, reconnectSettleTask == nil, !pendingReroute, !isLoading, tunnelHasSettled(), !heldBackByStrikes, newPins == nil,
+        guard routesAreApplied, missedApply == nil, reconnectSettleTask == nil, !pendingReroute, !isLoading, tunnelHasSettled(), !heldBackByStrikes,
               localGateway != nil, config.routingMode != .vpnOnly || vpnGateway != nil,
               HelperManager.shared.isHelperInstalled || addRoutesBatchOverrideForTests != nil else { return }
-        let all = unrouted
+        let all = unrouted, unsure = unsureGateways
         guard !all.routesToAdd.isEmpty else {
             forgetUnroutedRetries()
             return
         }
         let everyOne = Date() >= nextUnroutedRetry
-        let missing = everyOne ? all.routesToAdd : all.routesToAdd.filter { !unroutedTried.contains($0.destination) }
+        let missing = all.routesToAdd.filter { !unsure.contains($0.gateway) && (everyOne || !unroutedTried.contains($0.destination)) }
         guard !missing.isEmpty, acquireRouteOperation() else { return }
         defer { releaseRouteOperation() }
         let epoch = routeEpoch
@@ -2077,6 +2083,12 @@ final class RouteManager: ObservableObject {
         blockedRoutes += owners.filter { new.contains($0.destination) }.map {
             ActiveRoute(destination: $0.destination, gateway: "", source: $0.source, timestamp: Date())
         }
+        // Taken out for the add and not put back: no longer blocked, so it is not shown as such.
+        let lost = toBlock.intersection(already).subtracting(blocked)
+        if !lost.isEmpty, let table = (reconcileTableForTests ?? RouteKernel.currentTable)() {
+            let inKernel = Set(table.filter(\.isOurBlock).map(\.destinationString))
+            blockedRoutes.removeAll { lost.contains($0.destination) && !inKernel.contains($0.destination) }
+        }
         if !new.isEmpty { log(.warning, "Blocked \(new.count) listed address(es) until their VPN route can be added") }
         // The routes were taken out during the batch, with the VPN still up: no block stays behind.
         if isShuttingDown || (routeEpoch != epoch && isVPNConnected) {
@@ -2096,10 +2108,10 @@ final class RouteManager: ObservableObject {
               acquireRouteOperation() else { return }
         defer { releaseRouteOperation() }
         log(.info, "Removing \(stale.count) route(s) through a router this Mac no longer uses")
-        let lastBurst = lastKernelBurstAt
+        let lastBurst = lastKernelBurstAt, tunnelWasUp = isVPNConnected
         let result = await removeRoutesBatchVia(stale.sorted())
         // With no tunnel up, it cannot be what knocks the next one down.
-        if !isVPNConnected { lastKernelBurstAt = lastBurst }
+        if !tunnelWasUp { lastKernelBurstAt = lastBurst }
         let removed = stale.subtracting(result.failedDestinations)
         activeRoutes.removeAll { removed.contains($0.destination) }
         // The next connect puts them back, however recent the last apply is.
@@ -2248,13 +2260,14 @@ final class RouteManager: ObservableObject {
             tailscaleRunning = await isTailscaleProcessRunning()
             if tailscaleRunning { tailscaleIPs = await tailscaleSelfIPs() }
             if tailscaleRunning, tailscaleIPs == nil, askOwners, await refreshTunnelOwners() {
+                let swept = tunnelOwnersByInterface
                 // The number can change hands during the sweep: only a tunnel that still has the
                 // address it had before counts.
                 let after = IfconfigParser.parse(await runProcessAsync("/sbin/ifconfig", timeout: 5.0)?.output ?? "",
                                                  tailscaleIPs: [], isVPNInterface: { self.isVPNInterface($0) })
-                owners = tunnelOwnersByInterface.filter { name, _ in
+                owners = swept.filter { name, _ in
                     let before = Set(interfaces.filter { $0.name == name }.map(\.ip))
-                    return after.contains { $0.interface == name && Set($0.addresses) == before }
+                    return after.contains { $0.interface == name && $0.isUp && Set($0.addresses) == before }
                 }
             }
         }
@@ -3428,7 +3441,7 @@ final class RouteManager: ObservableObject {
             // As the classic skip path; a teardown since the start leaves its blocks out too.
             guard resumeLearningAfterSkip(epoch: epoch) else { return false }
             appliedPins = pinsNow
-            newPins = nil
+            forgetPinReading()
             customAddFailures = []
             // No route changed, but a block may have: a rule edited, switched off or moved to another route.
             await applyRuleBlocks(compiledAll.blocks, epoch: epoch)
@@ -3461,7 +3474,7 @@ final class RouteManager: ObservableObject {
         let committed = await commitAppliedRoutes(routesToAdd: routesToAdd, allSourceEntries: allSourceEntries, batchFailedDests: batchFailedDests, epoch: epoch, logLabel: "Custom ")
         guard committed else { return false }
         appliedPins = pinsNow
-        newPins = nil
+        forgetPinReading()
         customAddFailures = routesToAdd.filter { batchFailedDests.contains($0.destination) }
             .map { .init(destination: $0.destination, gateway: $0.gateway, isNetwork: $0.isNetwork, source: $0.source) }
         customFailuresGateway = gateway
@@ -6862,9 +6875,8 @@ final class RouteManager: ObservableObject {
 
         // Not through a router of another network: those move or go (`routerChangeIsConfirmed`).
         let onOldRouter = destinationsOnOldRouter.union(leftoversOnOldRouter)
-        // Nor into a pinned tunnel that changed: its number may be another VPN's now.
         let gatewayFor = Self.restorableGateways(activeRoutes.filter {
-            !onOldRouter.contains($0.destination) && !(newPins != nil && $0.gateway.hasPrefix("iface:"))
+            !onOldRouter.contains($0.destination) && !unsureGateways.contains($0.gateway)
         })
         let gone = Self.missingDestinations(table: table, desired: Set(gatewayFor.keys))
         let stuck = routesToRouter(in: table)
@@ -6889,15 +6901,15 @@ final class RouteManager: ObservableObject {
         // catch-alls already stranded, so reaching it is useful rather than merely defensive.
         if refuseVPNOnlyUnderGlobalProtect() { return true }
 
-        let lastBurst = lastKernelBurstAt
+        let lastBurst = lastKernelBurstAt, tunnelWasUp = isVPNConnected
         // With no tunnel up, it cannot be what knocks the next one down.
-        defer { if !isVPNConnected { lastKernelBurstAt = lastBurst } }
+        defer { if !tunnelWasUp { lastKernelBurstAt = lastBurst } }
         if !gone.isEmpty { log(.warning, "\(gone.count) route(s) vanished from the routing table — restoring") }
         if !stuck.isEmpty {
             // The helper compares gateways, which are the same, so it would leave them as they are.
             log(.warning, "\(stuck.count) route(s) leave through a network port that is no longer in use — writing them again")
-            rewrittenPorts = unusedPorts
-            _ = await removeRoutesBatchVia(stuck)
+            let removal = await removeRoutesBatchVia(stuck)
+            if removal.failedDestinations.isEmpty, removal.error == nil { rewrittenPorts = unusedPorts }
             guard routeEpoch == epoch else { return true }
         }
         let batch = missing.compactMap { destination -> (destination: String, gateway: String, isNetwork: Bool)? in
@@ -7962,7 +7974,7 @@ final class RouteManager: ObservableObject {
         routersRead = []
         leftoverRouteIDs = []
         appliedPins = nil
-        newPins = nil
+        forgetPinReading()
         pinRecheck?.cancel()
         customAddFailures = []
         appliedMode = nil

@@ -86,6 +86,7 @@ final class LeftoverRouteTests: XCTestCase {
     override func tearDown() async throws {
         // The pass a changed pin asked for must not run into the next test.
         try await Task.sleep(nanoseconds: 400_000_000)
+        try await waitUntil(20) { !rm.vpnStatusCheckInFlight }
         rm.setMissedApplyForTests(nil)
         await rm.waitForBackgroundRefreshForTests()
         DNSResolver.resolveOverrideForTests = nil
@@ -238,6 +239,32 @@ final class LeftoverRouteTests: XCTestCase {
         XCTAssertEqual(rm.blockedRoutes.count, 1)
     }
 
+    func testABlockThatCouldNotBePutBackIsNotShownAsOne() async throws {
+        refused = [b]
+        rm.addRouteOverrideForTests = { _, _, _ in false }
+        try await connect()
+        XCTAssertEqual(rm.blockedDestinations, [b])
+        rm.addBlockRoutesBatchOverrideForTests = { (0, $0.count, $0, "refused") }
+        rm.reconcileTableForTests = { [] }
+        rm.resetUnroutedRetryForTests()
+        await rm.checkVPNStatus()
+        XCTAssertEqual(rm.blockedDestinations, [], trail)
+    }
+
+    /// A DNS refresh put the route in over the block, and then the block setting goes off.
+    func testReleasingABlockLeavesTheRouteThatReplacedIt() async throws {
+        refused = [b]
+        rm.addRouteOverrideForTests = { _, _, _ in false }
+        try await connect()
+        XCTAssertEqual(rm.blockedDestinations, [b])
+        _ = kernel.add(b, gateway: "iface:utun99")
+        rm.activeRoutes.append(.init(destination: b, gateway: "iface:utun99", source: "listed.example.com", timestamp: Date()))
+        rm.config.blockListedWhenVPNDown = false
+        await rm.releaseBlocksIfUnwanted()
+        XCTAssertEqual(rm.blockedDestinations, [])
+        XCTAssertTrue(kernel.installed.contains(b), "deleted a working route: " + trail)
+    }
+
     func testANewFailureDoesNotWaitForTheOthers() async throws {
         let c = "198.51.100.22"
         refused = [b, c]
@@ -309,6 +336,10 @@ final class LeftoverRouteTests: XCTestCase {
         rm.detectLocalGatewayOverrideForTests = { nil }
         await rm.checkVPNStatus()
         XCTAssertNil(rm.localGateway)
+        XCTAssertEqual(rm.blockedDestinations, [b], trail)
+        // Nor does an apply that waits for the router, reported or not.
+        rm.setMissedApplyForTests(.init(automatic: true, since: Date(timeIntervalSinceNow: -60), reported: true))
+        await rm.checkVPNStatus()
         XCTAssertEqual(rm.blockedDestinations, [b], trail)
     }
 
@@ -490,6 +521,41 @@ final class LeftoverRouteTests: XCTestCase {
         XCTAssertTrue(tracked.contains(a), "the real one came back: " + trail)
     }
 
+    /// One pin in doubt does not stop the others' routes.
+    func testAPinInDoubtDoesNotStopTheOthers() async throws {
+        let main = link("utun99", "NetBird"), second = link("utun11", "WireGuard")
+        var links = [main, second]
+        custom { links }
+        let third = Route(name: "Third", egress: .vpnDefault, vpnSelector: VPNSelector(kind: .interface, interfaceName: "utun12"))
+        rm.config.routes.append(third)
+        rm.config.rules.append(Rule(matchType: .ip, pattern: "198.51.100.77", routeId: third.id, order: 1))
+        try await connect()
+        links = [main, second, link("utun12", "Tailscale")]
+        rm.reconcileTableForTests = { [] }
+        batches = []
+        await rm.checkVPNStatus()
+        await rm.reconcileMissingRoutes()
+        XCTAssertEqual(batches, [[a, b]], trail)
+    }
+
+    /// Tailscale has the number a pin already used: the name is the same, the tunnel is not.
+    func testNothingIsPutBackIntoTailscaleUnderTheSameNumber() async throws {
+        let main = link("utun99", "NetBird")
+        var links = [main, link("utun11", "WireGuard")]
+        custom { links }
+        rm.config.routes[1].vpnSelector?.productHint = nil
+        refused = [b]
+        try await connect()
+        refused = []
+        rm.resetUnroutedRetryForTests()
+        links = [main, link("utun11", "Tailscale")]
+        rm.reconcileTableForTests = { [] }
+        batches = []
+        await rm.checkVPNStatus()
+        await rm.reconcileMissingRoutes()
+        XCTAssertEqual(batches, [], trail)
+    }
+
     /// The number of a tunnel that just changed can be another VPN's.
     func testNothingIsWrittenIntoAPinThatJustChanged() async throws {
         let main = link("utun99", "NetBird")
@@ -513,7 +579,7 @@ final class LeftoverRouteTests: XCTestCase {
         var links = [main, link("utun11", "WireGuard")]
         custom { links }
         try await connect()
-        links = [main]
+        links = [main, link("utun12", "WireGuard")]
         rm.routerConfirmDelayOverrideForTests = 0
         await rm.checkVPNStatus()
         rm.listVPNLinksOverrideForTests = { [rm] in
@@ -601,13 +667,13 @@ final class LeftoverRouteTests: XCTestCase {
               gatewayInterfaceIndex: nil, flags: RTF_UP | RTF_GATEWAY | RTF_HOST | (ours ? RTF_PROTO1 : 0), interfaceIndex: index)
     }
 
-    private func reconcile(rows: [RouteKernel.KernelRoute], live: Set<UInt16>, router: UInt16?, connected: Bool = true) async -> (removed: [String], added: [String]) {
+    private func reconcile(rows: [RouteKernel.KernelRoute], live: Set<UInt16>, router: UInt16?, connected: Bool = true, removalFails: Bool = false) async -> (removed: [String], added: [String]) {
         rm.isVPNConnected = connected
         rm.localGateway = home
         rm.activeRoutes = [a, b].map { .init(destination: $0, gateway: home, source: "listed.example.com", timestamp: Date()) }
         rm.config.routingMode = .bypass
         var removed: [String] = []
-        rm.removeRoutesBatchOverrideForTests = { removed += $0; return ($0.count, 0, [], nil) }
+        rm.removeRoutesBatchOverrideForTests = { removed += $0; return removalFails ? (0, $0.count, $0, "refused") : ($0.count, 0, [], nil) }
         rm.reconcileTableForTests = { rows }
         rm.interfaceIsLiveOverrideForTests = { live.contains($0) }
         rm.routerInterfaceOverrideForTests = { router }
@@ -620,6 +686,14 @@ final class LeftoverRouteTests: XCTestCase {
         let done = await reconcile(rows: [row(a, through: home, on: 7), row(b, through: home, on: 4)], live: [4], router: 4)
         XCTAssertEqual(done.removed, [a])
         XCTAssertEqual(done.added, [a])
+    }
+
+    func testAFailedRemovalIsTriedAgain() async {
+        let rows = [row(a, through: home, on: 7), row(b, through: home, on: 4)]
+        for _ in 0..<2 {
+            let done = await reconcile(rows: rows, live: [4], router: 4, removalFails: true)
+            XCTAssertEqual(done.removed, [a])
+        }
     }
 
     /// Were the kernel to bind them to the same port again, each pass would write them.
@@ -764,6 +838,18 @@ final class SilentTailscaleOwnerTests: XCTestCase {
         let found = await chosen([owner("ZscalerTunnel", "/Applications/Zscaler/x")])
         XCTAssertNil(found)
         XCTAssertEqual(readings, 2)
+    }
+
+    func testATunnelThatWentDownDuringTheSweepIsLeftOut() async {
+        let first = rm.runProcessOverrideForTests!
+        var readings = 0
+        rm.runProcessOverrideForTests = { path, arguments in
+            guard path == "/sbin/ifconfig", let result = await first(path, arguments) else { return await first(path, arguments) }
+            readings += 1
+            return (readings == 1 ? result.0 : result.0.replacingOccurrences(of: "<UP,", with: "<"), 0)
+        }
+        let found = await chosen([owner("ZscalerTunnel", "/Applications/Zscaler/x")])
+        XCTAssertNil(found)
     }
 
     func testAHelperThatDidNotAnswerIsNotAskedTwice() async {
