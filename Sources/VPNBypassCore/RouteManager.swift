@@ -143,16 +143,12 @@ final class RouteManager: ObservableObject {
 
     /// Which process owns each `utun`, as the helper last reported it. It names tunnels and
     /// the client of the one acted on (`vpnType`), and must never decide which one gets
-    /// routed. It may only rule one out: with the Tailscale status unread, a tunnel Tailscale
-    /// owns is not offered as a VPN (`listVPNLinks`). Empty when the helper cannot be asked, in
-    /// which case naming falls back to the running processes and the interface prefix.
+    /// routed. Empty when the helper cannot be asked, in which case naming falls back to the
+    /// running processes and the interface prefix.
     private(set) var tunnelOwnersByInterface: [String: TunnelOwner] = [:]
     /// The helper has answered the owner sweep at least once, so a tunnel missing from the
     /// map really has no owner it can see. An older helper without the call never answers.
     private(set) var tunnelOwnersAnswered = false
-    /// The latest sweep answered. After a failed one the map is an older reading: good enough for
-    /// a name, not to rule a tunnel out, since utun numbers are reused.
-    private var tunnelOwnersAreCurrent = false
     /// The last "Multiple tunnels up" line, so the 30-second status pass logs it on a change only.
     var multiTunnelNotice = MultiTunnelNotice()
 
@@ -1887,7 +1883,6 @@ final class RouteManager: ObservableObject {
     /// Refresh the tunnel→owner map from the helper.
     private func refreshTunnelOwners() async {
         let fetched = await HelperManager.shared.tunnelOwners()
-        tunnelOwnersAreCurrent = fetched != nil
         if fetched != nil { tunnelOwnersAnswered = true }
         tunnelOwnersByInterface = Self.mergedTunnelOwners(previous: tunnelOwnersByInterface, fetched: fetched)
     }
@@ -1998,27 +1993,19 @@ final class RouteManager: ObservableObject {
         // Pure parse of the ifconfig text (order + UP flag + inet addresses + Tailscale
         // marking) is delegated to IfconfigParser; only the labelling below needs live
         // actor state (vpnInterface/vpnType), and only UP interfaces with an address are
-        // offered as egresses.
+        // offered as egresses. With the status unread no tunnel is marked: a route or a pin names
+        // one by the user's own choice, and refusing it on a doubt would send its traffic elsewhere.
         let tailscaleIPs = await tailscaleSelfIPs()
         let parsed = IfconfigParser.parse(result.output, tailscaleIPs: tailscaleIPs ?? [], isVPNInterface: { self.isVPNInterface($0) })
 
         var links: [VPNLink] = []
         for p in parsed {
             guard p.isUp, !p.addresses.isEmpty else { continue }
-            let ownerLabel = tunnelOwnersByInterface[p.interface].map(TunnelOwnership.displayLabel)
-            // With the status unread, a shared CGNAT tunnel is Tailscale's when its owner says so:
-            // unflagged, it would be offered as a VPN, remembered in the config, and a route could
-            // name it. With no current owner it stays usable, unlike in the VPN's selection: a
-            // route or a pin names this tunnel by the user's own choice, and refusing it on a doubt
-            // would send that traffic, and its names, somewhere else while the VPN is up.
-            let isTailscale = p.isTailscale
-                || (tailscaleIPs == nil && tunnelOwnersAreCurrent && ownerLabel == "Tailscale"
-                    && p.addresses.contains(where: Self.isSharedCGNAT))
             let label: String
-            if let ownerLabel {
+            if let owner = tunnelOwnersByInterface[p.interface] {
                 // The kernel knows who created this tunnel; that beats every heuristic below,
                 // and is the only thing that can name a mesh VPN like NetBird at all.
-                label = ownerLabel
+                label = TunnelOwnership.displayLabel(for: owner)
             } else if p.isTailscale {
                 label = "Tailscale"
             } else if vpnInterface == p.interface, let t = vpnType {
@@ -2027,7 +2014,7 @@ final class RouteManager: ObservableObject {
                 let t = detectVPNTypeFromInterface(p.interface)
                 label = t == .unknown ? "VPN (\(p.interface))" : t.rawValue
             }
-            links.append(VPNLink(interface: p.interface, addresses: p.addresses, label: label, isTailscale: isTailscale))
+            links.append(VPNLink(interface: p.interface, addresses: p.addresses, label: label, isTailscale: p.isTailscale))
         }
         return links
     }
@@ -7011,9 +6998,8 @@ final class RouteManager: ObservableObject {
     /// detection against a written `ifconfig` and a query that fails once.
     var runProcessOverrideForTests: ((_ path: String, _ arguments: [String]) async -> (output: String, exitCode: Int32)?)?
     var tailscaleStatusOverrideForTests: (() async -> [String: Any]?)?
-    func setTunnelOwnersForTests(_ owners: [String: TunnelOwner], current: Bool = true) {
+    func setTunnelOwnersForTests(_ owners: [String: TunnelOwner]) {
         tunnelOwnersByInterface = owners
-        tunnelOwnersAreCurrent = current
     }
     /// What `detectVPNInterface` answers, so a test can drive `checkVPNStatus` through a drop
     /// or a flap with no real tunnel.

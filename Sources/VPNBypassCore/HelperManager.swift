@@ -725,8 +725,8 @@ final class HelperManager: ObservableObject {
     /// `nil` means "could not ask" — helper absent, too old to know the method, or timed out.
     /// An empty array means the sweep ran and found nothing, which is a real answer and must
     /// clear the map: utun numbers are recycled, so holding a departed tunnel's label would
-    /// eventually apply it to an unrelated tunnel. It never chooses which tunnel gets routed;
-    /// see `RouteManager.tunnelOwnersByInterface` for the one place it rules one out.
+    /// eventually apply it to an unrelated tunnel. Cosmetic either way — this never influences
+    /// which tunnel gets routed.
     func tunnelOwners() async -> [TunnelOwner]? {
         guard isHelperInstalled, runningHelperSupports(MethodSince.listTunnelOwners) else { return nil }
         let connection = getOrCreateConnection()

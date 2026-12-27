@@ -47,7 +47,7 @@ final class TailscaleReadingTests: XCTestCase {
         manager.vpnInterface = savedInterface
         manager.isVPNConnected = savedConnected
         manager.config.pinnedVPNInterface = savedPin
-        manager.setTunnelOwnersForTests(savedOwners, current: false)
+        manager.setTunnelOwnersForTests(savedOwners)
     }
 
     private func arrange(ifconfig: String, status: [[String: Any]?], tailscaleRunning: Bool = true) {
@@ -123,51 +123,25 @@ final class TailscaleReadingTests: XCTestCase {
 
     // MARK: - Listing the tunnels a route can use
 
-    private func owner(_ interface: String, _ name: String) -> TunnelOwner {
-        TunnelOwner(interface: interface, pid: 543, processName: name, executablePath: "/x/\(name)")
+    /// A doubt does not take away a tunnel the user's own rule names, not even when the owner
+    /// last seen on its number was Tailscale: utun numbers are reused.
+    func testAnUnreadStatusKeepsTheTunnelForItsRule() async {
+        let tailscale = TunnelOwner(interface: "utun6", pid: 543, processName: "tailscaled", executablePath: "/x/tailscaled")
+        let route = Route(name: "Work", egress: .vpnDefault,
+                          vpnSelector: VPNSelector(kind: .interface, interfaceName: "utun6"))
+        for owners in [[:], ["utun6": tailscale]] as [[String: TunnelOwner]] {
+            arrange(ifconfig: zscalerTunnel, status: [nil])
+            manager.setTunnelOwnersForTests(owners)
+            let links = await manager.listVPNLinks()
+            XCTAssertEqual(links.map(\.isTailscale), [false])
+            XCTAssertEqual(manager.ifaceGateway(for: route, links: links), "iface:utun6")
+        }
     }
 
-    /// Unflagged, Tailscale's tunnel is offered as a VPN and remembered in the config.
-    func testAnUnreadStatusStillFlagsTheTunnelTailscaleOwns() async {
-        arrange(ifconfig: tailscaleTunnel + zscalerTunnel, status: [nil])
-        manager.setTunnelOwnersForTests(["utun4": owner("utun4", "io.tailscale.ipn.macsys.network"),
-                                         "utun6": owner("utun6", "ZscalerTunnel")])
+    func testAStatusThatAnsweredMarksTailscalesTunnel() async {
+        arrange(ifconfig: tailscaleTunnel + zscalerTunnel, status: [exitNode])
         let links = await manager.listVPNLinks()
         XCTAssertEqual(links.map(\.interface), ["utun4", "utun6"])
         XCTAssertEqual(links.map(\.isTailscale), [true, false])
-    }
-
-    /// With no owner known, a doubt does not take away a tunnel the user's own rule names.
-    func testAnUnreadStatusWithNoOwnerKeepsTheTunnelForItsRule() async {
-        arrange(ifconfig: zscalerTunnel, status: [nil])
-        let links = await manager.listVPNLinks()
-        XCTAssertEqual(links.map(\.isTailscale), [false])
-        let route = Route(name: "Work", egress: .vpnDefault,
-                          vpnSelector: VPNSelector(kind: .interface, interfaceName: "utun6"))
-        XCTAssertEqual(manager.ifaceGateway(for: route, links: links), "iface:utun6")
-    }
-
-    /// Zscaler got the number Tailscale's tunnel had, and the helper could not be asked since.
-    func testAnOwnerFromAnOlderSweepRulesNothingOut() async {
-        arrange(ifconfig: zscalerTunnel, status: [nil])
-        manager.setTunnelOwnersForTests(["utun6": owner("utun6", "tailscaled")], current: false)
-        let links = await manager.listVPNLinks()
-        XCTAssertEqual(links.map(\.isTailscale), [false])
-    }
-
-    /// An owner entry left from a tunnel that is gone never flags an address Tailscale cannot have.
-    func testAStaleOwnerNeverFlagsACorporateAddress() async {
-        arrange(ifconfig: corporateTunnel, status: [nil])
-        manager.setTunnelOwnersForTests(["utun9": owner("utun9", "tailscaled")])
-        let links = await manager.listVPNLinks()
-        XCTAssertEqual(links.map(\.isTailscale), [false])
-    }
-
-    /// utun numbers are reused, so an old owner entry never overrules a status that answered.
-    func testAStatusThatAnsweredOutranksTheOwner() async {
-        arrange(ifconfig: zscalerTunnel, status: [exitNode])
-        manager.setTunnelOwnersForTests(["utun6": owner("utun6", "tailscaled")])
-        let links = await manager.listVPNLinks()
-        XCTAssertEqual(links.map(\.isTailscale), [false])
     }
 }
