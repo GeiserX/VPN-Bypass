@@ -335,6 +335,7 @@ final class RouterChangeTests: XCTestCase {
         await rm.checkVPNStatus()
         rm.lastUpdate = Date().addingTimeInterval(-60)
         rm.settleDelayOverrideForTests = 0.6
+        rm.routerConfirmDelayOverrideForTests = 30
         startedAt = Date()
         router(office)
         vpn("utun99")
@@ -472,6 +473,101 @@ final class RouterChangeTests: XCTestCase {
         await removal.value
         await rm.checkVPNStatus()
         XCTAssertTrue(kernel.installed.isEmpty, trail)
+    }
+
+    /// One route could not be taken out: it is tried again on the next network, and the ones the
+    /// user removed stay out.
+    func testAFailedRemoveAllDoesNotBringTheRestBack() async throws {
+        try await connectedAtHome()
+        let other = "198.51.100.99"
+        _ = kernel.add(other, gateway: home)
+        rm.activeRoutes.append(.init(destination: other, gateway: home, source: "listed.example.com", timestamp: Date()))
+        rm.removeRoutesBatchOverrideForTests = { [unowned self] destinations in
+            let result = self.kernel.remove(destinations.filter { $0 != other })
+            return (result.successCount, 1, [other], nil)
+        }
+        await rm.removeAllRoutes(releasingBlocklist: true)
+        XCTAssertEqual(kernel.installed, [other], trail)
+        router(office)
+        for _ in 0..<3 {
+            await rm.checkVPNStatus()
+            try await Task.sleep(nanoseconds: 400_000_000)
+        }
+        XCTAssertEqual(batches, 0, "the removed routes came back: " + trail)
+        rm.removeRoutesBatchOverrideForTests = { [unowned self] in self.kernel.remove($0) }
+        await rm.checkVPNStatus()
+        XCTAssertTrue(kernel.installed.isEmpty, trail)
+    }
+
+    /// An address left over from a failed removal that an entry has taken over since: its new
+    /// route is not deleted.
+    func testALeftoverAnEntryTookOverIsNotDeleted() async throws {
+        try await connectedAtHome()
+        let rotated = "198.51.100.99"
+        _ = kernel.add(rotated, gateway: home)
+        rm.activeRoutes.append(.init(destination: rotated, gateway: home, source: "listed.example.com", timestamp: Date()))
+        rm.removeRoutesBatchOverrideForTests = { (0, $0.count, $0, nil) }
+        router(office)
+        await rm.checkVPNStatus()
+        try await waitUntil { kernel.gateways[a] == office && !rm.isApplyingRoutes }
+        await rm.waitForBackgroundRefreshForTests()
+        // Gone from the kernel meanwhile, it is not put back through the old router.
+        rm.reconcileTableForTests = { [] }
+        kernel.gateways[rotated] = nil
+        await rm.reconcileMissingRoutes()
+        XCTAssertNil(kernel.gateways[rotated], trail)
+        rm.reconcileTableForTests = nil
+        // The add of a domain that resolves to it.
+        rm.config.domains.append(DomainEntry(domain: "new.example.com"))
+        rm.setDNSDiskCacheForTests(["listed.example.com": [a], "new.example.com": [rotated]])
+        DNSResolver.resolveOverrideForTests = { [a] in $0 == "new.example.com" ? [rotated] : [a] }
+        _ = kernel.add(rotated, gateway: office)
+        rm.activeRoutes.append(.init(destination: rotated, gateway: office, source: "new.example.com", timestamp: Date()))
+        var removed: [String] = []
+        rm.removeRoutesBatchOverrideForTests = { [unowned self] in removed += $0; return self.kernel.remove($0) }
+        for _ in 0..<3 {
+            await rm.checkVPNStatus()
+            try await Task.sleep(nanoseconds: 400_000_000)
+        }
+        await rm.waitForBackgroundRefreshForTests()
+        XCTAssertEqual(removed, [], trail)
+        XCTAssertEqual(kernel.gateways[rotated], office)
+    }
+
+    /// The router changes again just before the apply after a reconnect: it is confirmed first.
+    func testTheApplyAfterAReconnectWaitsForAConfirmedRouter() async throws {
+        try await connectedAtHome()
+        vpn(nil)
+        await rm.checkVPNStatus()
+        rm.lastUpdate = Date().addingTimeInterval(-60)
+        rm.settleDelayOverrideForTests = 0.6
+        rm.routerConfirmDelayOverrideForTests = 30
+        router(office)
+        vpn("utun99")
+        await rm.checkVPNStatus()
+        router("192.0.2.65")
+        await rm.checkVPNStatus()
+        try await waitUntil { rm.pendingReconnectApply == nil }
+        XCTAssertEqual(kernel.gateways[a], home, "written through a router read once: " + trail)
+        rm.routerConfirmDelayOverrideForTests = 0.3
+        router(office)
+        await rm.checkVPNStatus()
+        try await waitUntil { kernel.gateways[a] == office }
+        XCTAssertEqual(kernel.gateways[a], office, trail)
+    }
+
+    /// A Refresh while another operation runs, with nothing else waiting.
+    func testABusyRefreshIsNotLost() async throws {
+        try await connectedAtHome()
+        XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
+        await rm.detectAndApplyRoutesAsync(sendNotification: true)
+        XCTAssertEqual(rm.missedApply?.forceReassert, true, trail)
+        XCTAssertEqual(batches, 0)
+        rm.releaseRouteOperationForTests()
+        await rm.checkVPNStatus()
+        try await waitUntil { batches > 0 }
+        XCTAssertEqual(batches, 1, trail)
+        XCTAssertNil(rm.missedApply)
     }
 
     /// A Refresh while another operation runs: what waits is then the user's request, and writes
