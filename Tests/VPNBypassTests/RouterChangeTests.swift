@@ -154,24 +154,35 @@ final class RouterChangeTests: XCTestCase {
         router(home)
         try await Task.sleep(nanoseconds: 700_000_000)
         await rm.checkVPNStatus()
+        // Another odd one later counts from zero.
+        router(office)
+        await rm.checkVPNStatus()
         XCTAssertEqual(kernel.gateways[a], home)
         XCTAssertEqual(batches, 0, trail)
+        router(home)
+        await rm.checkVPNStatus()
     }
 
-    /// Two connected services whose answers take turns: the second move waits longer.
+    /// Two connected services whose answers take turns. One move and back is quick, or the listed
+    /// sites would not load for a minute; from the third on, the new router must hold longer.
     func testAlternatingRoutersDoNotRewriteTheRoutesEachTime() async throws {
         try await connectedAtHome()
         router(office)
         await rm.checkVPNStatus()
         try await waitUntil { kernel.gateways[a] == office }
         await rm.waitForBackgroundRefreshForTests()
-        batches = 0
         router(home)
+        await rm.checkVPNStatus()
+        try await waitUntil { kernel.gateways[a] == home }
+        XCTAssertEqual(kernel.gateways[a], home, "the way back waited: " + trail)
+        await rm.waitForBackgroundRefreshForTests()
+        batches = 0
+        router(office)
         for _ in 0..<3 {
             await rm.checkVPNStatus()
             try await Task.sleep(nanoseconds: 400_000_000)
         }
-        XCTAssertEqual(kernel.gateways[a], office, trail)
+        XCTAssertEqual(kernel.gateways[a], home, trail)
         XCTAssertEqual(batches, 0, trail)
     }
 
@@ -181,6 +192,28 @@ final class RouterChangeTests: XCTestCase {
         rm.settleDelayOverrideForTests = 60
         router(office)
         await rm.checkVPNStatus()
+        try await Task.sleep(nanoseconds: 700_000_000)
+        await rm.checkVPNStatus()
+        XCTAssertEqual(batches, 0, trail)
+        rm.settleDelayOverrideForTests = 0.1
+        await rm.checkVPNStatus()
+        try await waitUntil { kernel.gateways[a] == office }
+        XCTAssertEqual(kernel.gateways[a], office, trail)
+    }
+
+    /// So is one that was gone for a moment, too short for the app to report a drop.
+    func testATunnelBackWithinAPassIsLeftToSettle() async throws {
+        try await connectedAtHome()
+        rm.resetSettleStateForTests()
+        rm.settleDelayOverrideForTests = 60
+        var reads = 0
+        rm.detectVPNInterfaceOverrideForTests = {
+            reads += 1
+            return reads == 1 ? (false, nil, nil) : (true, "utun99", .wireGuard)
+        }
+        router(office)
+        await rm.checkVPNStatus()
+        XCTAssertTrue(trail.contains("VPN flap suppressed"), trail)
         try await Task.sleep(nanoseconds: 700_000_000)
         await rm.checkVPNStatus()
         XCTAssertEqual(batches, 0, trail)
@@ -290,6 +323,48 @@ final class RouterChangeTests: XCTestCase {
         vpn("utun99")
         await rm.checkVPNStatus()
         XCTAssertFalse(trail.contains("nothing to re-apply"), trail)
+        try await waitUntil { kernel.gateways[a] == office }
+        XCTAssertEqual(kernel.gateways[a], office, trail)
+    }
+
+    /// The pass that sees the VPN connect reads another service's router: the kept routes were
+    /// right, so nothing is written into the new tunnel, not even a DNS refresh.
+    func testOneOddReadingAtAReconnectWritesNothing() async throws {
+        try await connectedAtHome()
+        vpn(nil)
+        await rm.checkVPNStatus()
+        rm.lastUpdate = Date().addingTimeInterval(-60)
+        rm.settleDelayOverrideForTests = 0.6
+        startedAt = Date()
+        router(office)
+        vpn("utun99")
+        await rm.checkVPNStatus()
+        XCTAssertNotNil(rm.pendingReconnectApply, trail)
+        router(home)
+        await rm.checkVPNStatus()
+        try await waitUntil { rm.pendingReconnectApply == nil }
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertNil(rm.pendingReconnectApply)
+        XCTAssertEqual(batches, 0, trail)
+        XCTAssertFalse(trail.contains("refreshing DNS"), trail)
+        XCTAssertEqual(kernel.gateways[a], home)
+    }
+
+    /// With auto-apply off no connect puts the routes back, so they are not taken out.
+    func testKeptRoutesStayWithAutoApplyOff() async throws {
+        try await connectedAtHome()
+        rm.config.autoApplyOnVPN = false
+        vpn(nil)
+        await rm.checkVPNStatus()
+        router(office)
+        await rm.checkVPNStatus()
+        try await Task.sleep(nanoseconds: 700_000_000)
+        await rm.checkVPNStatus()
+        XCTAssertEqual(kernel.gateways[a], home, "nothing would put it back: " + trail)
+        vpn("utun99")
+        await rm.checkVPNStatus()
+        try await Task.sleep(nanoseconds: 200_000_000)
+        await rm.checkVPNStatus()
         try await waitUntil { kernel.gateways[a] == office }
         XCTAssertEqual(kernel.gateways[a], office, trail)
     }

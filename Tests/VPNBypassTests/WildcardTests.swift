@@ -1228,6 +1228,7 @@ final class LearnedWildcardRouteTests: XCTestCase {
             removed += dests
             return (dests.count, 0, [], nil)
         }
+        await engine.routesCleared()
         await engine.syncForTests()
         await engine.strayRemovalForTests?.value
         XCTAssertEqual(removed, [])
