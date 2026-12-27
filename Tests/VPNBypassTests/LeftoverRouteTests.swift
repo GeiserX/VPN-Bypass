@@ -398,6 +398,67 @@ final class LeftoverRouteTests: XCTestCase {
         XCTAssertEqual(kernel.gateways[a], "iface:utun11")
     }
 
+    func testARouteThatIsOffFollowsNothing() async throws {
+        let main = link("utun99", "NetBird")
+        var links = [main, link("utun11", "WireGuard")]
+        custom { links }
+        rm.config.routes[1].enabled = false
+        try await connect()
+        links = [main]
+        batches = []
+        await rm.checkVPNStatus()
+        try await Task.sleep(nanoseconds: 350_000_000)
+        await rm.checkVPNStatus()
+        XCTAssertFalse(trail.contains("Re-routing"), trail)
+        XCTAssertEqual(batches, [])
+    }
+
+    /// A reading from before an apply does not confirm one after it.
+    func testAnApplyForgetsTheReadingBeforeIt() async throws {
+        let up = [link("utun99", "NetBird"), link("utun11", "WireGuard")]
+        var links = up
+        custom { links }
+        try await connect()
+        links = [up[0]]
+        await rm.checkVPNStatus()
+        links = up
+        await rm.detectAndApplyRoutesAsync()
+        await rm.waitForBackgroundRefreshForTests()
+        try await Task.sleep(nanoseconds: 350_000_000)
+        links = [up[0]]
+        await rm.checkVPNStatus()
+        links = up
+        try await Task.sleep(nanoseconds: 350_000_000)
+        XCTAssertTrue(tracked.contains(a), trail)
+        XCTAssertEqual(kernel.gateways[a], "iface:utun11", "moved on one reading: " + trail)
+    }
+
+    /// After three drops that followed our writes, what can wait waits, for both kinds.
+    func testATunnelOurWritesKnockDownGetsNoRetryAndNoPinMove() async throws {
+        let main = link("utun99", "NetBird")
+        var links = [main, link("utun11", "WireGuard")]
+        custom { links }
+        refused = [b]
+        try await connect()
+        rm.resetUnroutedRetryForTests()
+        // The settle wait alone is over: 0.001 s, four times doubled.
+        rm.settleDelayOverrideForTests = 0.001
+        rm.setApplyKillsForTests(3)
+        batches = []
+        await rm.checkVPNStatus()
+        XCTAssertEqual(batches, [], "a retry: " + trail)
+        links = [main]
+        for _ in 0..<2 {
+            await rm.checkVPNStatus()
+            try await Task.sleep(nanoseconds: 300_000_000)
+        }
+        XCTAssertTrue(tracked.contains(a), "the pin moved: " + trail)
+        rm.setApplyKillsForTests(0)
+        await rm.checkVPNStatus()
+        try await waitUntil { !tracked.contains(a) }
+        XCTAssertFalse(tracked.contains(a), "never moves: " + trail)
+    }
+
     /// Tailscale takes the number of a VPN that went away, while its status does not answer.
     func testAPinIsNotMovedIntoTailscale() async throws {
         let main = link("utun99", "NetBird")
@@ -540,8 +601,8 @@ final class LeftoverRouteTests: XCTestCase {
               gatewayInterfaceIndex: nil, flags: RTF_UP | RTF_GATEWAY | RTF_HOST | (ours ? RTF_PROTO1 : 0), interfaceIndex: index)
     }
 
-    private func reconcile(rows: [RouteKernel.KernelRoute], live: Set<UInt16>, router: UInt16?) async -> (removed: [String], added: [String]) {
-        rm.isVPNConnected = true
+    private func reconcile(rows: [RouteKernel.KernelRoute], live: Set<UInt16>, router: UInt16?, connected: Bool = true) async -> (removed: [String], added: [String]) {
+        rm.isVPNConnected = connected
         rm.localGateway = home
         rm.activeRoutes = [a, b].map { .init(destination: $0, gateway: home, source: "listed.example.com", timestamp: Date()) }
         rm.config.routingMode = .bypass
@@ -571,6 +632,13 @@ final class LeftoverRouteTests: XCTestCase {
         _ = await reconcile(rows: [row(a, through: home, on: 4), row(b, through: home, on: 4)], live: [4], router: 4)
         done = await reconcile(rows: rows, live: [4], router: 4)
         XCTAssertEqual(done.added, [a])
+    }
+
+    func testWritingThemWithNoVPNUpIsNoReasonForTheNextDrop() async {
+        let before = rm.lastKernelBurstForTests
+        let done = await reconcile(rows: [row(a, through: home, on: 7), row(b, through: home, on: 4)], live: [4], router: 4, connected: false)
+        XCTAssertEqual(done.added, [a])
+        XCTAssertEqual(rm.lastKernelBurstForTests, before)
     }
 
     func testTheyWaitForTheTunnelToSettle() async {

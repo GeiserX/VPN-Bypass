@@ -1879,13 +1879,20 @@ final class RouteManager: ObservableObject {
                                                                        warm: settleDelayOverrideForTests ?? ReconnectSettle.warmDelay)
     }
 
+    /// After so many drops that followed our own writes, nothing is written that can wait, as for
+    /// the post-connect apply. Routes that lead nowhere since a network change cannot.
+    private var heldBackByStrikes: Bool {
+        let now = Date(), strikes = ReconnectSettle.effectiveStrikes(applyKillStrikes, lastStrikeAt: lastApplyKillAt, now: now)
+        return isVPNConnected && ReconnectSettle.withheldDelay(killStrikes: strikes, lastStrikeAt: lastApplyKillAt, now: now) != nil
+    }
+
     // MARK: - A second VPN that a Custom route is pinned to
 
     /// The enabled rules' routes pinned to one tunnel.
     private var pinnedRoutes: [Route] {
         guard Self.usesCustomEngine(schemaVersion: config.schemaVersion, routingMode: config.routingMode) else { return [] }
         let used = Set(config.rules.filter(\.enabled).map(\.routeId))
-        return config.routes.filter { used.contains($0.id) && $0.egress == .vpnDefault && $0.vpnSelector?.kind == .interface }
+        return config.routes.filter { used.contains($0.id) && $0.enabled && $0.egress == .vpnDefault && $0.vpnSelector?.kind == .interface }
     }
 
     private func pins(_ routes: [Route], links: [VPNLink]) -> [UUID: String] {
@@ -1934,7 +1941,7 @@ final class RouteManager: ObservableObject {
             }
             return false
         }
-        return Date().timeIntervalSince(seen.since) >= delay && reconnectSettleTask == nil && tunnelHasSettled()
+        return Date().timeIntervalSince(seen.since) >= delay && reconnectSettleTask == nil && tunnelHasSettled() && !heldBackByStrikes
     }
 
     // MARK: - Listed addresses whose route could not be added
@@ -2008,7 +2015,7 @@ final class RouteManager: ObservableObject {
     /// that open outside the VPN.
     func retryUnroutedAddresses() async {
         // `newPins`: a pinned tunnel changed, so its name may belong to another VPN now.
-        guard routesAreApplied, reconnectSettleTask == nil, !pendingReroute, !isLoading, tunnelHasSettled(), newPins == nil,
+        guard routesAreApplied, reconnectSettleTask == nil, !pendingReroute, !isLoading, tunnelHasSettled(), !heldBackByStrikes, newPins == nil,
               localGateway != nil, config.routingMode != .vpnOnly || vpnGateway != nil,
               HelperManager.shared.isHelperInstalled || addRoutesBatchOverrideForTests != nil else { return }
         let all = unrouted
@@ -3421,6 +3428,7 @@ final class RouteManager: ObservableObject {
             // As the classic skip path; a teardown since the start leaves its blocks out too.
             guard resumeLearningAfterSkip(epoch: epoch) else { return false }
             appliedPins = pinsNow
+            newPins = nil
             customAddFailures = []
             // No route changed, but a block may have: a rule edited, switched off or moved to another route.
             await applyRuleBlocks(compiledAll.blocks, epoch: epoch)
@@ -3453,6 +3461,7 @@ final class RouteManager: ObservableObject {
         let committed = await commitAppliedRoutes(routesToAdd: routesToAdd, allSourceEntries: allSourceEntries, batchFailedDests: batchFailedDests, epoch: epoch, logLabel: "Custom ")
         guard committed else { return false }
         appliedPins = pinsNow
+        newPins = nil
         customAddFailures = routesToAdd.filter { batchFailedDests.contains($0.destination) }
             .map { .init(destination: $0.destination, gateway: $0.gateway, isNetwork: $0.isNetwork, source: $0.source) }
         customFailuresGateway = gateway
@@ -6880,6 +6889,9 @@ final class RouteManager: ObservableObject {
         // catch-alls already stranded, so reaching it is useful rather than merely defensive.
         if refuseVPNOnlyUnderGlobalProtect() { return true }
 
+        let lastBurst = lastKernelBurstAt
+        // With no tunnel up, it cannot be what knocks the next one down.
+        defer { if !isVPNConnected { lastKernelBurstAt = lastBurst } }
         if !gone.isEmpty { log(.warning, "\(gone.count) route(s) vanished from the routing table — restoring") }
         if !stuck.isEmpty {
             // The helper compares gateways, which are the same, so it would leave them as they are.
@@ -7963,6 +7975,10 @@ final class RouteManager: ObservableObject {
     }
 
     /// Forgets the wait before the next try of `retryUnroutedAddresses`.
+    /// Drops that followed our own writes, the last one now.
+    func setApplyKillsForTests(_ count: Int) { applyKillStrikes = count; lastApplyKillAt = Date() }
+    var lastKernelBurstForTests: Date? { lastKernelBurstAt }
+
     func resetUnroutedRetryForTests() { forgetUnroutedRetries() }
 
     /// Stands in for a background refresh that has not ended.
