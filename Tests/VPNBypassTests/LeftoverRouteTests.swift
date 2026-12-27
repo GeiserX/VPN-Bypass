@@ -888,6 +888,7 @@ final class SilentTailscaleOwnerTests: XCTestCase {
             [owner("tailscaled", "/usr/local/bin/tailscaled")],
             [owner("io.tailscale.ipn.macsys.network-extension", "")],
             [owner("nesessionmanager", "/usr/libexec/nesessionmanager")],
+            [owner("neagent", "/Applications/Zscaler/neagent")],
             [owner("acme-tunneld", "/opt/acme/acme-tunneld")],
             [owner("ZscalerTunnel", "/Applications/Zscaler/x", on: "utun9")],
             [], nil,
@@ -955,9 +956,10 @@ final class SilentTailscaleOwnerTests: XCTestCase {
 
     /// A tunnel number is reused, so only a sweep made for the question answers it.
     func testAnOldSweepDecidesNothing() async {
-        rm.setTunnelOwnersForTests(["utun6": owner("ZscalerTunnel", "/Applications/Zscaler/x", pid: getpid())])
+        rm.setTunnelOwnersForTests(["utun6": owner("ZscalerTunnel", "", pid: getpid())])
         let found = await chosen(nil)
         XCTAssertNil(found)
+        XCTAssertNotNil(rm.tunnelOwnersByInterface["utun6"], "an owner that still runs stays on record")
     }
 
     // MARK: - Old labels
