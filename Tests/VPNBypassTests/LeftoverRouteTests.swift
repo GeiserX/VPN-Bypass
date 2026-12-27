@@ -429,6 +429,22 @@ final class LeftoverRouteTests: XCTestCase {
         XCTAssertEqual(kernel.gateways[a], "iface:utun11")
     }
 
+    /// The VPN is up, so an empty list of tunnels is a failed reading, however often it repeats.
+    func testAnEmptyListOfTunnelsMovesNoPinnedRoute() async throws {
+        var links = [link("utun99", "NetBird"), link("utun11", "WireGuard")]
+        custom { links }
+        try await connect()
+        batches = []
+        links = []
+        for _ in 0..<3 {
+            await rm.checkVPNStatus()
+            try await Task.sleep(nanoseconds: 350_000_000)
+        }
+        XCTAssertTrue(rm.isVPNConnected)
+        XCTAssertEqual(batches, [], trail)
+        XCTAssertEqual(kernel.gateways[a], "iface:utun11")
+    }
+
     func testARouteThatIsOffFollowsNothing() async throws {
         let main = link("utun99", "NetBird")
         var links = [main, link("utun11", "WireGuard")]
