@@ -377,6 +377,28 @@ final class RouterChangeTests: XCTestCase {
         XCTAssertTrue(kernel.installed.isEmpty, "the re-route undid it: " + trail)
     }
 
+    /// The network changes while Remove All Routes is taking the routes out.
+    func testRemoveAllRoutesIsNotUndoneByANewRouter() async throws {
+        try await connectedAtHome()
+        router(office)
+        await rm.checkVPNStatus()
+        var release: CheckedContinuation<Void, Never>?
+        rm.removeRoutesBatchOverrideForTests = { [unowned self] destinations in
+            if release == nil { await withCheckedContinuation { release = $0 } }
+            return self.kernel.remove(destinations)
+        }
+        let removal = Task { await rm.removeAllRoutes(releasingBlocklist: true) }
+        try await waitUntil { release != nil }
+        // Past the second reading, so only the running removal holds the move back.
+        try await Task.sleep(nanoseconds: 500_000_000)
+        await rm.checkVPNStatus()
+        XCTAssertEqual(batches, 0, "moved while Remove All Routes ran: " + trail)
+        release?.resume()
+        await removal.value
+        await rm.checkVPNStatus()
+        XCTAssertTrue(kernel.installed.isEmpty, trail)
+    }
+
     /// A Refresh while another operation runs: what waits is then the user's request, and writes
     /// every route again.
     func testABusyRefreshTakesOverTheMissedApply() async throws {
