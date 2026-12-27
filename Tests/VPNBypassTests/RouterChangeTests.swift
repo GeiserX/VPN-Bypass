@@ -1,0 +1,313 @@
+// RouterChangeTests.swift
+// The Mac moves to another network (another Wi-Fi, a dock): the routes that go direct must follow
+// the router. Run through the real status passes against FakeKernel.
+
+import XCTest
+@testable import VPNBypassCore
+
+@MainActor
+final class RouterChangeTests: XCTestCase {
+
+    private var rm: RouteManager { RouteManager.shared }
+    private var saved: (config: RouteManager.Config, connected: Bool, iface: String?, gateway: String?, vpnGateway: String?,
+                        defaultGateway: String?, type: VPNType?, loading: Bool, helper: HelperState, update: Date?, refresh: Date?)!
+    private var kernel: FakeKernel!
+    private var startedAt = Date()
+    private var batches = 0
+    private let a = "198.51.100.20"
+    private let home = "192.0.2.1"
+    private let office = "192.0.2.129"
+    private let catchAlls = ["0.0.0.0/2", "64.0.0.0/2", "128.0.0.0/2", "192.0.0.0/2"]
+
+    override func setUp() async throws {
+        saved = (rm.config, rm.isVPNConnected, rm.vpnInterface, rm.localGateway, rm.vpnGateway, rm.defaultRouteGateway,
+                 rm.vpnType, rm.isLoading, HelperManager.shared.helperState, rm.lastUpdate, rm.lastDNSRefresh)
+        var cfg = RouteManager.Config()
+        cfg.routingMode = .bypass
+        cfg.manageHostsFile = false
+        cfg.autoApplyOnVPN = true
+        cfg.services = []
+        cfg.domains = [DomainEntry(domain: "listed.example.com")]
+        cfg.inverseDomains = [DomainEntry(domain: "listed.example.com")]
+        rm.config = cfg
+        rm.resetShutdownStateForTests()
+        rm.resetSettleStateForTests()
+        rm.pendingKernelAdds = []
+        rm.activeRoutes = []
+        rm.setMissedApplyForTests(nil)
+        rm.isVPNConnected = false
+        rm.vpnInterface = nil
+        rm.vpnGateway = nil
+        rm.defaultRouteGateway = nil
+        rm.localGateway = nil
+        rm.resetRerouteStateForTests()
+        rm.isLoading = false
+        rm.lastUpdate = nil
+        rm.lastDNSRefresh = nil
+        HelperManager.shared.helperState = .ready
+        rm.settleDelayOverrideForTests = 0.1
+        rm.rerouteCooldownOverrideForTests = 0
+        rm.routerConfirmDelayOverrideForTests = 0.3
+        kernel = FakeKernel(installed: [])
+        kernel.attach(to: rm)
+        batches = 0
+        rm.addRoutesBatchOverrideForTests = { [unowned self] in self.batches += 1; return self.kernel.add($0) }
+        DNSResolver.resolveOverrideForTests = { [a] _ in [a] }
+        rm.setDNSDiskCacheForTests(["listed.example.com": [a]])
+        startedAt = Date()
+    }
+
+    override func tearDown() async throws {
+        // The pass a new router asked for must not run into the next test.
+        try await Task.sleep(nanoseconds: 500_000_000)
+        rm.setMissedApplyForTests(nil)
+        await rm.waitForBackgroundRefreshForTests()
+        DNSResolver.resolveOverrideForTests = nil
+        rm.settleDelayOverrideForTests = nil
+        rm.rerouteCooldownOverrideForTests = nil
+        rm.routerConfirmDelayOverrideForTests = nil
+        rm.reconcileTableForTests = nil
+        rm.detectVPNInterfaceOverrideForTests = nil
+        rm.detectLocalGatewayOverrideForTests = nil
+        rm.setDNSDiskCacheForTests([:])
+        FakeKernel.detach(from: rm)
+        rm.activeRoutes = []
+        rm.pendingKernelAdds = []
+        rm.config = saved.config
+        rm.isVPNConnected = saved.connected
+        rm.vpnInterface = saved.iface
+        rm.localGateway = saved.gateway
+        rm.vpnGateway = saved.vpnGateway
+        rm.defaultRouteGateway = saved.defaultGateway
+        rm.vpnType = saved.type
+        rm.isLoading = saved.loading
+        rm.lastUpdate = saved.update
+        rm.lastDNSRefresh = saved.refresh
+        HelperManager.shared.helperState = saved.helper
+        rm.resetRerouteStateForTests()
+        rm.resetSettleStateForTests()
+        rm.resetShutdownStateForTests()
+    }
+
+    private var trail: String {
+        rm.recentLogs.filter { $0.timestamp >= startedAt }.map(\.message).joined(separator: " | ")
+    }
+
+    private func waitUntil(_ timeout: TimeInterval = 5, _ condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() && Date() < deadline { try await Task.sleep(nanoseconds: 50_000_000) }
+    }
+
+    private func router(_ address: String?) { rm.detectLocalGatewayOverrideForTests = { address } }
+
+    private func vpn(_ interface: String?) {
+        rm.detectVPNInterfaceOverrideForTests = { (interface != nil, interface, interface == nil ? nil : .wireGuard) }
+    }
+
+    /// The VPN connects at home, the routes go in, and the tunnel has settled.
+    private func connectedAtHome() async throws {
+        router(home)
+        vpn("utun99")
+        await rm.checkVPNStatus()
+        try await waitUntil { kernel.installed.contains(a) && !rm.isLoading }
+        await rm.waitForBackgroundRefreshForTests()
+        XCTAssertTrue(kernel.installed.contains(a), trail)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        batches = 0
+    }
+
+    // MARK: - The VPN stays up
+
+    func testTheListedSitesFollowTheRouter() async throws {
+        try await connectedAtHome()
+        router(office)
+        await rm.checkVPNStatus()
+        XCTAssertEqual(kernel.gateways[a], home, "moved on one reading")
+        // The first pass asks for the second itself.
+        try await waitUntil { kernel.gateways[a] == office }
+        XCTAssertEqual(kernel.gateways[a], office, trail)
+        try await waitUntil { !rm.isApplyingRoutes }
+        XCTAssertEqual(rm.activeRoutes.map(\.gateway), [office])
+        // Done once: the next passes write nothing.
+        await rm.waitForBackgroundRefreshForTests()
+        batches = 0
+        for _ in 0..<3 { await rm.checkVPNStatus() }
+        XCTAssertEqual(batches, 0, trail)
+    }
+
+    func testVPNOnlysCatchAllsFollowTheRouterAndTheListedSitesStayInTheTunnel() async throws {
+        rm.config.routingMode = .vpnOnly
+        try await connectedAtHome()
+        XCTAssertTrue(catchAlls.allSatisfy { kernel.gateways[$0] == home }, trail)
+        router(office)
+        await rm.checkVPNStatus()
+        try await waitUntil { catchAlls.allSatisfy { kernel.gateways[$0] == office } }
+        XCTAssertTrue(catchAlls.allSatisfy { kernel.gateways[$0] == office }, trail)
+        XCTAssertEqual(kernel.gateways[a], "iface:utun99", trail)
+    }
+
+    /// One pass reads another service's router, because a query was slow.
+    func testOneOddReadingMovesNothing() async throws {
+        try await connectedAtHome()
+        router(office)
+        await rm.checkVPNStatus()
+        router(home)
+        try await Task.sleep(nanoseconds: 700_000_000)
+        await rm.checkVPNStatus()
+        XCTAssertEqual(kernel.gateways[a], home)
+        XCTAssertEqual(batches, 0, trail)
+    }
+
+    /// Between networks no router is read; the change still counts afterwards.
+    func testAnUnreadRouterInBetweenDoesNotHideTheChange() async throws {
+        try await connectedAtHome()
+        router(nil)
+        await rm.checkVPNStatus()
+        XCTAssertEqual(kernel.gateways[a], home)
+        router(office)
+        await rm.checkVPNStatus()
+        try await waitUntil { kernel.gateways[a] == office }
+        XCTAssertEqual(kernel.gateways[a], office, trail)
+    }
+
+    /// Another operation holds the routes when the change is confirmed.
+    func testABusyPassDoesNotLoseTheChange() async throws {
+        try await connectedAtHome()
+        XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
+        router(office)
+        await rm.checkVPNStatus()
+        try await Task.sleep(nanoseconds: 700_000_000)
+        XCTAssertEqual(kernel.gateways[a], home)
+        rm.releaseRouteOperationForTests()
+        await rm.checkVPNStatus()
+        try await waitUntil { kernel.gateways[a] == office }
+        XCTAssertEqual(kernel.gateways[a], office, trail)
+    }
+
+    /// The same tunnel is named by its address on one pass and by its interface on the next. That
+    /// address was never a local router, so a Custom route through it stays.
+    func testAVPNGatewayIsNotAnOldRouter() async throws {
+        try await connectedAtHome()
+        rm.activeRoutes.append(.init(destination: "198.51.100.77", gateway: "10.8.0.1", source: "rule", timestamp: Date()))
+        for _ in 0..<2 {
+            await rm.checkVPNStatus()
+            try await Task.sleep(nanoseconds: 400_000_000)
+        }
+        XCTAssertEqual(batches, 0, trail)
+    }
+
+    /// A vanished route is not put back through a router that is gone.
+    func testAVanishedRouteIsNotRestoredThroughTheOldRouter() async throws {
+        try await connectedAtHome()
+        rm.reconcileTableForTests = { [] }
+        rm.localGateway = office
+        await rm.reconcileMissingRoutes()
+        XCTAssertEqual(batches, 0, trail)
+        rm.localGateway = home
+        await rm.reconcileMissingRoutes()
+        XCTAssertEqual(batches, 1, trail)
+    }
+
+    // MARK: - The VPN is down on the way
+
+    func testAReconnectOnAnotherNetworkMovesTheKeptRoutes() async throws {
+        try await connectedAtHome()
+        vpn(nil)
+        await rm.checkVPNStatus()
+        XCTAssertEqual(kernel.gateways[a], home, "Bypass keeps its routes at a drop")
+        rm.lastUpdate = Date().addingTimeInterval(-60)
+        router(office)
+        vpn("utun99")
+        await rm.checkVPNStatus()
+        XCTAssertFalse(trail.contains("nothing to re-apply"), trail)
+        try await waitUntil { kernel.gateways[a] == office }
+        XCTAssertEqual(kernel.gateways[a], office, trail)
+    }
+
+    /// With no VPN the listed sites would go to a router that is gone.
+    func testKeptRoutesGoWhenTheNetworkChangesWithNoVPN() async throws {
+        try await connectedAtHome()
+        vpn(nil)
+        await rm.checkVPNStatus()
+        XCTAssertEqual(kernel.installed, [a])
+        router(office)
+        await rm.checkVPNStatus()
+        XCTAssertEqual(kernel.installed, [a], "removed on one reading")
+        try await waitUntil { kernel.installed.isEmpty }
+        XCTAssertTrue(kernel.installed.isEmpty, trail)
+        XCTAssertTrue(rm.activeRoutes.isEmpty)
+        // The next connect puts them back through the new one.
+        rm.lastUpdate = Date().addingTimeInterval(-60)
+        vpn("utun99")
+        await rm.checkVPNStatus()
+        try await waitUntil { kernel.gateways[a] == office }
+        XCTAssertEqual(kernel.gateways[a], office, trail)
+    }
+
+    /// An address that left DNS keeps its route for a while after a reconnect, not one that
+    /// names the old router.
+    func testNoGraceForARouteThroughTheOldRouter() async throws {
+        try await connectedAtHome()
+        let rotated = "198.51.100.99"
+        _ = kernel.add(rotated, gateway: home)
+        rm.activeRoutes.append(.init(destination: rotated, gateway: home, source: "listed.example.com", timestamp: Date()))
+        vpn(nil)
+        await rm.checkVPNStatus()
+        rm.lastUpdate = Date().addingTimeInterval(-60)
+        router(office)
+        vpn("utun99")
+        await rm.checkVPNStatus()
+        try await waitUntil { kernel.gateways[a] == office && !rm.isLoading }
+        XCTAssertEqual(kernel.installed, [a], trail)
+    }
+
+    // MARK: - Remove All Routes and Refresh
+
+    /// Whatever waits for its turn when the user removes every route must not put them back.
+    func testRemoveAllRoutesStopsEveryApplyThatWaits() async throws {
+        // The apply after a connect.
+        router(home)
+        vpn("utun99")
+        rm.settleDelayOverrideForTests = 0.4
+        await rm.checkVPNStatus()
+        XCTAssertNotNil(rm.pendingReconnectApply)
+        await rm.removeAllRoutes(releasingBlocklist: true)
+        XCTAssertNil(rm.pendingReconnectApply)
+        try await Task.sleep(nanoseconds: 700_000_000)
+        XCTAssertTrue(kernel.installed.isEmpty, "the connect's apply undid it: " + trail)
+
+        // A mode switch and a re-route held back by a running operation.
+        XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
+        rm.config.routingMode = .vpnOnly
+        rm.setRoutingMode(.bypass)
+        rm.pendingReroute = true
+        await rm.removeAllRoutes(releasingBlocklist: true)
+        rm.releaseRouteOperationForTests()
+        await rm.checkVPNStatus()
+        try await Task.sleep(nanoseconds: 700_000_000)
+        XCTAssertTrue(kernel.installed.isEmpty, "a waiting operation undid it: " + trail)
+    }
+
+    /// A Refresh while another operation runs: what waits is then the user's request, and writes
+    /// every route again.
+    func testABusyRefreshTakesOverTheMissedApply() async throws {
+        router(nil)
+        vpn("utun99")
+        await rm.checkVPNStatus()
+        try await waitUntil { rm.missedApply != nil }
+        XCTAssertEqual(rm.missedApply?.automatic, true, trail)
+        XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
+        router(home)
+        await rm.detectAndApplyRoutesAsync(sendNotification: true)
+        await rm.waitForBackgroundRefreshForTests()
+        XCTAssertEqual(rm.missedApply?.automatic, false)
+        XCTAssertEqual(rm.missedApply?.forceReassert, true)
+        rm.releaseRouteOperationForTests()
+        rm.config.autoApplyOnVPN = false
+        rm.activeRoutes = [.init(destination: a, gateway: home, source: "listed.example.com", timestamp: Date())]
+        batches = 0
+        await rm.checkVPNStatus()
+        try await waitUntil { kernel.gateways[a] == home }
+        XCTAssertEqual(kernel.gateways[a], home, "skipped as already in place: " + trail)
+    }
+}

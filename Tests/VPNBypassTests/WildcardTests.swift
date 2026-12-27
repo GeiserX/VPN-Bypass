@@ -1212,6 +1212,32 @@ final class LearnedWildcardRouteTests: XCTestCase {
         XCTAssertTrue(rm.activeRoutes.filter { $0.source == "*.example.com" }.isEmpty, "a stray was adopted")
     }
 
+    /// A VPN connects whose own gateway a wildcard learned before: that route goes, the others stay.
+    func testALearnedRouteToTheVPNGatewayGoes() async {
+        let rm = RouteManager.shared
+        let engine = rm.wildcards
+        let saved = (rm.vpnGateway, rm.defaultRouteGateway, rm.config, rm.activeRoutes)
+        defer { (rm.vpnGateway, rm.defaultRouteGateway, rm.config, rm.activeRoutes) = saved; rm.recentAppDeletes = [:] }
+        rm.config = RouteManager.Config()
+        rm.config.domains = [DomainEntry(domain: "*.example.com")]
+        rm.activeRoutes = ["34.6.6.1", "34.6.6.2"].map {
+            .init(destination: $0, gateway: "192.168.10.1", source: "*.example.com", timestamp: Date())
+        }
+        var removed: [String] = []
+        rm.removeRoutesBatchOverrideForTests = { dests in
+            removed += dests
+            return (dests.count, 0, [], nil)
+        }
+        await engine.syncForTests()
+        await engine.strayRemovalForTests?.value
+        XCTAssertEqual(removed, [])
+        rm.vpnGateway = "34.6.6.1"
+        await engine.syncForTests()
+        await engine.strayRemovalForTests?.value
+        XCTAssertEqual(removed, ["34.6.6.1"])
+        XCTAssertEqual(rm.activeRoutes.map(\.destination), ["34.6.6.2"])
+    }
+
     /// Stray removal decides under the route-operation gate, which every listed apply and
     /// per-app add holds: while another operation has it, nothing is removed, and an add that
     /// operation left pending keeps its address once the gate is free.
