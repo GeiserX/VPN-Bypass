@@ -95,3 +95,15 @@ enum VPNClientAttribution {
         return .unknown
     }
 }
+
+extension TunnelOwner {
+    /// Whether the process still runs, as itself: a pid is reused after its process ends. Here
+    /// and not in TunnelOwnership.swift, which the helper is built from too. It needs no
+    /// privileges, also for root's processes.
+    var isRunning: Bool {
+        guard kill(pid, 0) == 0 || errno == EPERM else { return false }
+        var buffer = [CChar](repeating: 0, count: 4 * Int(PATH_MAX))
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0, !executablePath.isEmpty else { return true }
+        return String(cString: buffer) == executablePath
+    }
+}

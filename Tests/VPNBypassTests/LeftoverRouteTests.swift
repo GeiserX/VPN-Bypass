@@ -1,0 +1,497 @@
+// LeftoverRouteTests.swift
+// Routes that stayed missing or wrong until the next hourly refresh: a second VPN a Custom route
+// is pinned to, a VPN Only address whose route could not be added, a router read wrong because the
+// network in use answered slowly, and routes bound to a network port that is no longer in use.
+
+import XCTest
+@testable import VPNBypassCore
+
+@MainActor
+final class LeftoverRouteTests: XCTestCase {
+
+    private var rm: RouteManager { RouteManager.shared }
+    private var saved: (config: RouteManager.Config, connected: Bool, iface: String?, gateway: String?, vpnGateway: String?,
+                        defaultGateway: String?, type: VPNType?, loading: Bool, helper: HelperState, update: Date?, refresh: Date?)!
+    private var kernel: FakeKernel!
+    private var refused: Set<String> = []
+    private var blocks: [String] = []
+    private var batches: [[String]] = []
+    private var startedAt = Date()
+    private let a = "198.51.100.20"
+    private let b = "198.51.100.21"
+    private let home = "192.0.2.1"
+    private let office = "192.0.2.129"
+    private let catchAlls = ["0.0.0.0/2", "64.0.0.0/2", "128.0.0.0/2", "192.0.0.0/2"]
+
+    override func setUp() async throws {
+        saved = (rm.config, rm.isVPNConnected, rm.vpnInterface, rm.localGateway, rm.vpnGateway, rm.defaultRouteGateway,
+                 rm.vpnType, rm.isLoading, HelperManager.shared.helperState, rm.lastUpdate, rm.lastDNSRefresh)
+        var cfg = RouteManager.Config()
+        cfg.routingMode = .vpnOnly
+        cfg.manageHostsFile = false
+        cfg.autoApplyOnVPN = true
+        cfg.blockListedWhenVPNDown = true
+        cfg.services = []
+        cfg.domains = []
+        cfg.inverseDomains = [DomainEntry(domain: "listed.example.com")]
+        rm.config = cfg
+        rm.resetShutdownStateForTests()
+        rm.resetSettleStateForTests()
+        rm.resetRerouteStateForTests()
+        rm.setMissedApplyForTests(nil)
+        rm.pendingKernelAdds = []
+        rm.activeRoutes = []
+        rm.blockedRoutes = []
+        rm.isVPNConnected = false
+        rm.vpnInterface = nil
+        rm.vpnGateway = nil
+        rm.defaultRouteGateway = nil
+        rm.localGateway = nil
+        rm.isLoading = false
+        rm.lastUpdate = nil
+        rm.lastDNSRefresh = nil
+        HelperManager.shared.helperState = .ready
+        rm.settleDelayOverrideForTests = 0.05
+        rm.rerouteCooldownOverrideForTests = 0
+        rm.routerConfirmDelayOverrideForTests = 0.2
+        kernel = FakeKernel(installed: [])
+        kernel.attach(to: rm)
+        refused = []
+        blocks = []
+        batches = []
+        rm.addRoutesBatchOverrideForTests = { [unowned self] routes in
+            self.batches.append(routes.map(\.destination))
+            let ok = routes.filter { !self.refused.contains($0.destination) }
+            _ = self.kernel.add(ok)
+            let failed = routes.map(\.destination).filter(self.refused.contains)
+            return (ok.count, failed.count, failed, failed.isEmpty ? nil : "refused")
+        }
+        rm.addBlockRoutesBatchOverrideForTests = { [unowned self] destinations in
+            self.blocks += destinations
+            return (destinations.count, 0, [], nil)
+        }
+        rm.detectLocalGatewayOverrideForTests = { [home] in home }
+        rm.detectVPNInterfaceOverrideForTests = { (true, "utun99", .wireGuard) }
+        let answer = [a, b]
+        DNSResolver.resolveOverrideForTests = { _ in answer }
+        rm.setDNSDiskCacheForTests(["listed.example.com": answer])
+        startedAt = Date()
+    }
+
+    override func tearDown() async throws {
+        // The pass a changed pin asked for must not run into the next test.
+        try await Task.sleep(nanoseconds: 400_000_000)
+        rm.setMissedApplyForTests(nil)
+        await rm.waitForBackgroundRefreshForTests()
+        DNSResolver.resolveOverrideForTests = nil
+        rm.settleDelayOverrideForTests = nil
+        rm.rerouteCooldownOverrideForTests = nil
+        rm.routerConfirmDelayOverrideForTests = nil
+        rm.addBlockRoutesBatchOverrideForTests = nil
+        rm.detectVPNInterfaceOverrideForTests = nil
+        rm.detectLocalGatewayOverrideForTests = nil
+        rm.listVPNLinksOverrideForTests = nil
+        rm.runProcessOverrideForTests = nil
+        rm.reconcileTableForTests = nil
+        rm.defaultRoutesTableForTests = nil
+        rm.interfaceIsLiveOverrideForTests = nil
+        rm.routerInterfaceOverrideForTests = nil
+        rm.setDNSDiskCacheForTests([:])
+        FakeKernel.detach(from: rm)
+        rm.activeRoutes = []
+        rm.blockedRoutes = []
+        rm.pendingKernelAdds = []
+        rm.config = saved.config
+        rm.isVPNConnected = saved.connected
+        rm.vpnInterface = saved.iface
+        rm.localGateway = saved.gateway
+        rm.vpnGateway = saved.vpnGateway
+        rm.defaultRouteGateway = saved.defaultGateway
+        rm.vpnType = saved.type
+        rm.isLoading = saved.loading
+        rm.lastUpdate = saved.update
+        rm.lastDNSRefresh = saved.refresh
+        HelperManager.shared.helperState = saved.helper
+        rm.resetRerouteStateForTests()
+        rm.resetSettleStateForTests()
+        rm.resetShutdownStateForTests()
+    }
+
+    private var trail: String {
+        rm.recentLogs.filter { $0.timestamp >= startedAt }.map(\.message).joined(separator: " | ")
+    }
+
+    private func waitUntil(_ timeout: TimeInterval = 5, _ condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() && Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
+    }
+
+    /// Connects, lets the first apply and its background refresh end, and the tunnel settle.
+    private func connect() async throws {
+        await rm.checkVPNStatus()
+        try await waitUntil { rm.lastUpdate != nil && !rm.isLoading && !rm.isApplyingRoutes }
+        await rm.waitForBackgroundRefreshForTests()
+        try await Task.sleep(nanoseconds: 100_000_000)
+    }
+
+    private var tracked: Set<String> { Set(rm.activeRoutes.map(\.destination)) }
+
+    // MARK: - VPN Only: a listed address whose route could not be added
+
+    func testAFailedVPNOnlyAddressIsBlockedThenRouted() async throws {
+        refused = [b]
+        rm.addRouteOverrideForTests = { [unowned self] destination, gateway, _ in
+            !self.refused.contains(destination) && self.kernel.add(destination, gateway: gateway)
+        }
+        try await connect()
+        XCTAssertTrue(kernel.installed.isSuperset(of: catchAlls + [a]), trail)
+        XCTAssertEqual(rm.blockedDestinations, [b], "the catch-alls send it outside the VPN: " + trail)
+        await rm.checkVPNStatus()
+        XCTAssertEqual(rm.blockedDestinations, [b], "released while its route is still missing: " + trail)
+
+        refused = []
+        rm.resetUnroutedRetryForTests()
+        await rm.checkVPNStatus()
+        XCTAssertTrue(tracked.contains(b), trail)
+        XCTAssertEqual(kernel.gateways[b], rm.vpnGateway)
+        XCTAssertEqual(rm.blockedDestinations, [])
+    }
+
+    func testWithTheBlockSettingOffAFailedAddressIsOnlyTriedAgain() async throws {
+        rm.config.blockListedWhenVPNDown = false
+        refused = [b]
+        rm.addRouteOverrideForTests = { _, _, _ in false }
+        try await connect()
+        XCTAssertEqual(blocks, [])
+        refused = []
+        rm.resetUnroutedRetryForTests()
+        await rm.checkVPNStatus()
+        XCTAssertTrue(tracked.contains(b), trail)
+    }
+
+    func testAMissingCatchAllIsTriedAgainAndNeverBlocked() async throws {
+        refused = [catchAlls[2]]
+        try await connect()
+        XCTAssertFalse(tracked.contains(catchAlls[2]))
+        XCTAssertEqual(blocks, [])
+        refused = []
+        rm.resetUnroutedRetryForTests()
+        await rm.checkVPNStatus()
+        XCTAssertEqual(kernel.gateways[catchAlls[2]], home, trail)
+    }
+
+    func testTheRetriesGetRarer() async throws {
+        refused = [b]
+        rm.addRouteOverrideForTests = { _, _, _ in false }
+        try await connect()
+        rm.resetUnroutedRetryForTests()
+        batches = []
+        for _ in 0..<5 { await rm.checkVPNStatus() }
+        XCTAssertEqual(batches, [[b]], "a write each pass reaches every VPN client's routing socket")
+    }
+
+    func testTheVPNsOwnGatewayIsNeitherTriedNorBlocked() async throws {
+        rm.setDNSDiskCacheForTests(["listed.example.com": [a]])
+        DNSResolver.resolveOverrideForTests = { [a] _ in [a] }
+        try await connect()
+        rm.setDNSDiskCacheForTests(["listed.example.com": [a, b]])
+        rm.vpnGateway = "198.51.100.1"
+        rm.defaultRouteGateway = b
+        batches = []
+        await rm.retryUnroutedAddresses()
+        XCTAssertEqual(batches, [], trail)
+        XCTAssertEqual(blocks, [])
+    }
+
+    func testNothingComesBackAfterRemoveAllRoutes() async throws {
+        try await connect()
+        kernel.installed = []
+        await rm.removeAllRoutes(releasingBlocklist: true)
+        batches = []
+        for _ in 0..<2 { await rm.checkVPNStatus() }
+        XCTAssertEqual(batches, [], trail)
+        XCTAssertEqual(rm.blockedDestinations, [])
+    }
+
+    func testAWorkingSetIsNotWrittenAgain() async throws {
+        try await connect()
+        batches = []
+        for _ in 0..<3 { await rm.checkVPNStatus() }
+        XCTAssertEqual(batches, [], trail)
+    }
+
+    // MARK: - Custom: a route pinned to a second VPN
+
+    private func custom(_ links: @escaping () -> [RouteManager.VPNLink]) {
+        let direct = Route(name: "Direct", egress: .direct)
+        let pinned = Route(name: "Office", egress: .vpnDefault,
+                           vpnSelector: VPNSelector(kind: .interface, interfaceName: "utun11", productHint: "WireGuard"))
+        rm.config.routingMode = .custom
+        rm.config.schemaVersion = 2
+        rm.config.routes = [direct, pinned]
+        rm.config.rules = [Rule(matchType: .domain, pattern: "listed.example.com", routeId: pinned.id, order: 0)]
+        rm.config.defaultRouteId = direct.id
+        rm.listVPNLinksOverrideForTests = links
+    }
+
+    private func link(_ interface: String, _ label: String) -> RouteManager.VPNLink {
+        .init(interface: interface, addresses: ["198.18.0.2"], label: label, isTailscale: false)
+    }
+
+    func testAPinnedRouteFollowsItsVPNDownAndUp() async throws {
+        let main = link("utun99", "NetBird")
+        var links = [main, link("utun11", "WireGuard")]
+        custom { links }
+        try await connect()
+        XCTAssertEqual(kernel.gateways[a], "iface:utun11", trail)
+
+        links = [main]
+        await rm.checkVPNStatus()
+        XCTAssertTrue(tracked.contains(a), "changed on one reading")
+        try await waitUntil { !tracked.contains(a) }
+        XCTAssertFalse(tracked.contains(a), "still says it goes through a VPN that is down: " + trail)
+        try await waitUntil { !rm.isLoading && !rm.isApplyingRoutes }
+
+        links = [main, link("utun12", "WireGuard")]
+        await rm.checkVPNStatus()
+        try await waitUntil { kernel.gateways[a] == "iface:utun12" }
+        XCTAssertEqual(kernel.gateways[a], "iface:utun12", trail)
+        try await waitUntil { !rm.isLoading && !rm.isApplyingRoutes }
+        await rm.waitForBackgroundRefreshForTests()
+
+        batches = []
+        for _ in 0..<3 { await rm.checkVPNStatus() }
+        XCTAssertEqual(batches, [], "nothing changed: " + trail)
+    }
+
+    func testOneMissedReadingOfTheTunnelsChangesNothing() async throws {
+        let up = [link("utun99", "NetBird"), link("utun11", "WireGuard")]
+        var links = up
+        custom { links }
+        try await connect()
+        batches = []
+        for reading in [[], [up[0]]] {
+            links = reading
+            await rm.checkVPNStatus()
+            links = up
+            await rm.checkVPNStatus()
+            try await Task.sleep(nanoseconds: 350_000_000)
+        }
+        XCTAssertEqual(batches, [], trail)
+        XCTAssertEqual(kernel.gateways[a], "iface:utun11")
+    }
+
+    func testAPinnedRouteThatFailedIsTriedAgain() async throws {
+        let links = [link("utun99", "NetBird"), link("utun11", "WireGuard")]
+        custom { links }
+        refused = [b]
+        try await connect()
+        XCTAssertFalse(tracked.contains(b))
+        XCTAssertEqual(blocks, [], "blocks are VPN Only's")
+        refused = []
+        rm.resetUnroutedRetryForTests()
+        await rm.checkVPNStatus()
+        XCTAssertEqual(kernel.gateways[b], "iface:utun11", trail)
+        XCTAssertTrue(tracked.contains(b))
+    }
+
+    // MARK: - The router, when the network in use answers slowly
+
+    private func defaultRoute(_ gateway: String, ours: Bool = false) -> RouteKernel.KernelRoute {
+        .init(destination: 0, prefix: 0, gatewayAddress: RouteKernel.ipv4ToUInt32(gateway), gatewayInterfaceIndex: nil,
+              flags: RTF_UP | RTF_GATEWAY | (ours ? RTF_PROTO1 | RTF_IFSCOPE : 0), interfaceIndex: 4)
+    }
+
+    /// Ethernet has the router at home and Wi-Fi another one. `ethernet` nil: it does not answer.
+    private func services(ethernet: String?, listing: Bool = true) {
+        rm.detectLocalGatewayOverrideForTests = nil
+        rm.runProcessOverrideForTests = { path, arguments in
+            guard path == "/usr/sbin/networksetup" else { return nil }
+            if arguments.first == "-listnetworkserviceorder" {
+                return listing ? ("(1) Ethernet\n(Hardware Port: Ethernet, Device: en0)\n\n(2) Wi-Fi\n(Hardware Port: Wi-Fi, Device: en1)\n", 0) : nil
+            }
+            return arguments.last == "Ethernet" ? ethernet.map { ("Router: \($0)\n", 0) } : ("Router: 192.0.2.129\n", 0)
+        }
+    }
+
+    private func routerRead(last: String?, defaults: [RouteKernel.KernelRoute]) async -> String? {
+        rm.localGateway = last
+        rm.defaultRoutesTableForTests = { defaults }
+        await rm.checkVPNStatus()
+        return rm.localGateway
+    }
+
+    func testASlowAnswerKeepsTheRouterThatIsStillThere() async {
+        services(ethernet: nil)
+        var read = await routerRead(last: home, defaults: [defaultRoute(home), defaultRoute(office)])
+        XCTAssertEqual(read, home)
+        // The Mac left that network: the other router is the right one.
+        read = await routerRead(last: home, defaults: [defaultRoute(office)])
+        XCTAssertEqual(read, office)
+        // Our own scoped default does not prove the network is there.
+        read = await routerRead(last: home, defaults: [defaultRoute(home, ours: true), defaultRoute(office)])
+        XCTAssertEqual(read, office)
+        // Nothing read before.
+        read = await routerRead(last: nil, defaults: [defaultRoute(home), defaultRoute(office)])
+        XCTAssertEqual(read, office)
+    }
+
+    func testAnAnswerIsBelievedWhateverTheTableHolds() async {
+        services(ethernet: "none")
+        let read = await routerRead(last: home, defaults: [defaultRoute(home), defaultRoute(office)])
+        XCTAssertEqual(read, office)
+    }
+
+    func testAListOfNetworksThatCannotBeReadKeepsTheRouterToo() async {
+        services(ethernet: nil, listing: false)
+        let read = await routerRead(last: home, defaults: [defaultRoute(home)])
+        XCTAssertEqual(read, home)
+    }
+
+    // MARK: - Another network whose router has the same address
+
+    private func row(_ destination: String, through gateway: String, on index: UInt16, ours: Bool = true) -> RouteKernel.KernelRoute {
+        .init(destination: RouteKernel.ipv4ToUInt32(destination)!, prefix: nil, gatewayAddress: RouteKernel.ipv4ToUInt32(gateway),
+              gatewayInterfaceIndex: nil, flags: RTF_UP | RTF_GATEWAY | RTF_HOST | (ours ? RTF_PROTO1 : 0), interfaceIndex: index)
+    }
+
+    private func reconcile(rows: [RouteKernel.KernelRoute], live: Set<UInt16>, router: UInt16?) async -> (removed: [String], added: [String]) {
+        rm.isVPNConnected = true
+        rm.localGateway = home
+        rm.activeRoutes = [a, b].map { .init(destination: $0, gateway: home, source: "listed.example.com", timestamp: Date()) }
+        rm.config.routingMode = .bypass
+        var removed: [String] = []
+        rm.removeRoutesBatchOverrideForTests = { removed += $0; return ($0.count, 0, [], nil) }
+        rm.reconcileTableForTests = { rows }
+        rm.interfaceIsLiveOverrideForTests = { live.contains($0) }
+        rm.routerInterfaceOverrideForTests = { router }
+        batches = []
+        await rm.reconcileMissingRoutes()
+        return (removed, batches.flatMap { $0 })
+    }
+
+    func testRoutesOnAPortNoLongerInUseAreWrittenAgain() async {
+        let done = await reconcile(rows: [row(a, through: home, on: 7), row(b, through: home, on: 4)], live: [4], router: 4)
+        XCTAssertEqual(done.removed, [a])
+        XCTAssertEqual(done.added, [a])
+    }
+
+    func testRoutesAreLeftAloneWhenRewritingWouldNotHelp() async {
+        let rows = [row(a, through: home, on: 7), row(b, through: home, on: 7)]
+        // Both ports in use, the router not reached yet, or reached only through the dead one.
+        for (live, router) in [([4, 7], 4), ([4], nil), ([4], 7), ([], 4)] as [(Set<UInt16>, UInt16?)] {
+            let done = await reconcile(rows: rows, live: live, router: router)
+            XCTAssertEqual(done.removed + done.added, [], "live \(live), router \(String(describing: router))")
+        }
+        // Another program's route to the same address.
+        let done = await reconcile(rows: [row(a, through: home, on: 7, ours: false), row(b, through: home, on: 4)], live: [4], router: 4)
+        XCTAssertEqual(done.removed + done.added, [])
+    }
+
+    // MARK: - Drops that followed our own writes
+
+    func testAMoveWaitsLongerAfterThoseDrops() {
+        XCTAssertEqual(ReconnectSettle.delay(deferrals: 0, hasInstalledRoutes: true, killStrikes: 2, warm: 1), 4)
+        XCTAssertEqual(ReconnectSettle.delay(deferrals: 0, hasInstalledRoutes: true), 20)
+    }
+}
+
+/// Whose a 100.64/10 tunnel is while Tailscale does not answer.
+@MainActor
+final class SilentTailscaleOwnerTests: XCTestCase {
+
+    private var rm: RouteManager { RouteManager.shared }
+    private var saved: (interface: String?, connected: Bool, pin: String?, owners: [String: TunnelOwner])!
+
+    override func setUp() async throws {
+        saved = (rm.vpnInterface, rm.isVPNConnected, rm.config.pinnedVPNInterface, rm.tunnelOwnersByInterface)
+        rm.vpnInterface = nil
+        rm.isVPNConnected = false
+        rm.config.pinnedVPNInterface = nil
+        rm.setTunnelOwnersForTests([:])
+        rm.tailscaleStatusOverrideForTests = { nil }
+        rm.runProcessOverrideForTests = { path, _ in
+            switch path {
+            case "/sbin/ifconfig":
+                return ("utun6: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1500\n"
+                        + "\tinet 100.64.0.7 --> 100.64.0.7 netmask 0xffffffff\n", 0)
+            case "/bin/ps": return ("/sbin/launchd\ntailscaled\n", 0)
+            default: return nil
+            }
+        }
+    }
+
+    override func tearDown() async throws {
+        rm.runProcessOverrideForTests = nil
+        rm.tailscaleStatusOverrideForTests = nil
+        rm.tunnelOwnersOverrideForTests = nil
+        rm.vpnInterface = saved.interface
+        rm.isVPNConnected = saved.connected
+        rm.config.pinnedVPNInterface = saved.pin
+        rm.setTunnelOwnersForTests(saved.owners)
+    }
+
+    private func owner(_ name: String, _ path: String, on interface: String = "utun6", pid: Int32 = 543) -> TunnelOwner {
+        TunnelOwner(interface: interface, pid: pid, processName: name, executablePath: path)
+    }
+
+    private func chosen(_ owners: [TunnelOwner]?) async -> String? {
+        rm.tunnelOwnersOverrideForTests = { owners }
+        return await rm.detectVPNViaIfconfig(runningClients: []).interface
+    }
+
+    func testAKnownVPNKeepsItsTunnel() async {
+        for known in [owner("ZscalerTunnel", "/Applications/Zscaler/Zscaler.app/Contents/PlugIns/ZscalerTunnel"),
+                      owner("warp-svc", "/Applications/Cloudflare WARP.app/Contents/Resources/CloudflareWARP"),
+                      owner("netbird", "/usr/local/bin/netbird")] {
+            let found = await chosen([known])
+            XCTAssertEqual(found, "utun6", known.processName)
+        }
+    }
+
+    func testTailscaleAndAnyDoubtAreStillLeftOut() async {
+        let doubts: [[TunnelOwner]?] = [
+            [owner("tailscaled", "/usr/local/bin/tailscaled")],
+            [owner("io.tailscale.ipn.macsys.network-extension", "")],
+            [owner("nesessionmanager", "/usr/libexec/nesessionmanager")],
+            [owner("acme-tunneld", "/opt/acme/acme-tunneld")],
+            [owner("ZscalerTunnel", "/Applications/Zscaler/x", on: "utun9")],
+            [], nil,
+        ]
+        for owners in doubts {
+            let found = await chosen(owners)
+            XCTAssertNil(found, "\(String(describing: owners))")
+        }
+    }
+
+    /// A tunnel number is reused, so only a sweep made for the question answers it.
+    func testAnOldSweepDecidesNothing() async {
+        rm.setTunnelOwnersForTests(["utun6": owner("ZscalerTunnel", "/Applications/Zscaler/x", pid: getpid())])
+        let found = await chosen(nil)
+        XCTAssertNil(found)
+    }
+
+    // MARK: - Old labels
+
+    func testAFailedSweepForgetsOwnersThatEnded() {
+        let known = ["utun2": owner("a", "/a", on: "utun2", pid: 1), "utun3": owner("b", "/b", on: "utun3", pid: 2)]
+        let merged = RouteManager.mergedTunnelOwners(previous: known, fetched: nil) { $0.pid == 1 }
+        XCTAssertEqual(Set(merged.keys), ["utun2"])
+    }
+
+    func testWhetherAnOwnerRuns() {
+        var path = [CChar](repeating: 0, count: 4096)
+        XCTAssertGreaterThan(proc_pidpath(getpid(), &path, 4096), 0)
+        XCTAssertTrue(owner("me", String(cString: path), pid: getpid()).isRunning)
+        XCTAssertFalse(owner("other", "/usr/sbin/another", pid: getpid()).isRunning, "the pid was reused")
+        XCTAssertTrue(owner("launchd", "/sbin/launchd", pid: 1).isRunning, "root's processes count")
+        XCTAssertFalse(owner("gone", "/gone", pid: Int32.max - 1).isRunning)
+    }
+
+    func testAnOwnerWhoseTunnelIsGoneIsForgotten() async {
+        rm.setTunnelOwnersForTests(["utun6": owner("x", "/x"), "utun8": owner("y", "/y", on: "utun8")])
+        rm.tailscaleStatusOverrideForTests = { ["Self": ["TailscaleIPs": ["100.64.0.7"]]] }
+        _ = await rm.detectVPNViaIfconfig(runningClients: [])
+        XCTAssertEqual(Set(rm.tunnelOwnersByInterface.keys), ["utun6"])
+    }
+}
