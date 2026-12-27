@@ -54,6 +54,10 @@ choosing it would be actively harmful: in **VPN Only** mode the app installs cat
 traffic around the tunnel it selected. If it selected the wrong tunnel, the *other* tunnel's traffic
 goes straight out. Excluding Tailscale removes that failure entirely.
 
+When Tailscale is running but does not say which addresses are its own, the app chooses no tunnel in
+`100.64.0.0/10` during that check. This also leaves out another VPN in that range, such as Zscaler or
+Cloudflare WARP, until a later check gets an answer.
+
 If you want traffic to egress via a Tailscale peer, use a **Tailscale Peer** rule in Custom mode.
 That is a separate, explicit mechanism.
 
