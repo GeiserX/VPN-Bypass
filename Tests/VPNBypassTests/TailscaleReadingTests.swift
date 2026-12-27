@@ -114,6 +114,15 @@ final class TailscaleReadingTests: XCTestCase {
         XCTAssertNil(found.interface)
     }
 
+    /// One slow answer does not drop a VPN in the shared range that is up.
+    func testAnotherVPNInTheSharedRangeSurvivesOneFailedQuery() async {
+        arrange(ifconfig: tailscaleTunnel + zscalerTunnel + corporateTunnel, status: [nil, exitNode])
+        manager.vpnInterface = "utun6"
+        let found = await manager.detectVPNViaIfconfig(runningClients: [])
+        XCTAssertEqual(found.interface, "utun6")
+        XCTAssertEqual(queries, 2)
+    }
+
     /// An unread status says nothing about a tunnel outside the shared range.
     func testACorporateAddressNeedsNoTailscaleAnswer() async {
         arrange(ifconfig: corporateTunnel, status: [nil])

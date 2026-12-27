@@ -1740,15 +1740,17 @@ final class RouteManager: ObservableObject {
         // exit node made its address look like a VPN, and in VPN Only mode the catch-alls would
         // then be installed to escape the WRONG tunnel, sending corporate traffic direct.
         //
-        // Tailscale is asked ONCE per pass, and every address is judged from that one reading.
+        // Every address is judged from ONE Tailscale reading per pass.
         // With a query per question, a first one that failed and a second that answered left
         // Tailscale's exit node unmarked AND accepted as a VPN address, so it could be chosen.
-        let tailscaleIPs = await tailscaleSelfIPs()
-        // Only pay for the process scan when the status could not be read and an address needs
-        // it: on a machine with a working Tailscale CLI this costs nothing.
+        var tailscaleIPs = await tailscaleSelfIPs()
+        // Only pay for the process scan, and for a second query, when the status could not be read
+        // and an address needs it: on a machine with a working Tailscale CLI this costs nothing.
+        // Without the second query one slow answer would drop a Zscaler or WARP tunnel that is up.
         var tailscaleRunning = true
         if tailscaleIPs == nil, interfaces.contains(where: { $0.isVPN && Self.isSharedCGNAT($0.ip) }) {
             tailscaleRunning = await isTailscaleProcessRunning()
+            if tailscaleRunning { tailscaleIPs = await tailscaleSelfIPs() }
         }
         var candidates: [VPNCandidate] = []
         for interface in interfaces where interface.isVPN {
