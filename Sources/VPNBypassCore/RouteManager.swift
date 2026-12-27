@@ -34,6 +34,11 @@ final class RouteManager: ObservableObject {
     private var routersRead: Set<String> = []
     /// A new router, and since when it is read, while listed routes still go through an old one.
     private var newRouter: (address: String, since: Date)?
+    private var routerRecheck: Task<Void, Never>?
+    private var lastRouterMove: Date?
+    /// Routes through an old router that the last apply could not remove. Each pass tries those
+    /// again; they are no reason to write every route again.
+    private var oldRouterLeftovers: Set<String> = []
     /// The network the Mac is on, as its router identifies it (`NetworkProfiles.swift`); nil
     /// until the router's ARP entry has been read.
     @Published var currentNetwork: NetworkIdentity?
@@ -1323,7 +1328,11 @@ final class RouteManager: ObservableObject {
         // clears the latch on the transition).
         // Paused, nothing is installed to re-point: Resume applies on whatever is current.
         let routerChanged = routerChangeIsConfirmed()
-        if !isVPNConnected && !wasVPNConnected && routerChanged { await removeRoutesOnOldRouter() }
+        if !isVPNConnected && !wasVPNConnected && routerChanged {
+            await removeRoutesOnOldRouter(destinationsOnOldRouter)
+        } else if reconnectSettleTask == nil {
+            await removeRoutesOnOldRouter(oldRouterLeftovers)
+        }
         if isVPNConnected && !isPaused {
             let interfaceChanged = isVPNConnected && wasVPNConnected
                 && interface != oldInterface && oldInterface != nil && interface != nil
@@ -1384,7 +1393,10 @@ final class RouteManager: ObservableObject {
             case .reroute:
                 if let rerouteReason { pendingRerouteReason = rerouteReason }
                 log(.warning, pendingRerouteReason ?? "Re-routing through current gateway")
+                if routerChanged { lastRouterMove = Date() }
                 await performReroute()
+            case .latch where !(interfaceChanged || tailscaleChanged || gatewayChanged || pendingReroute):
+                break   // only the router: the routes still say so on the next pass
             case .latch:
                 if let rerouteReason { pendingRerouteReason = rerouteReason }
                 pendingReroute = true
@@ -1636,6 +1648,7 @@ final class RouteManager: ObservableObject {
     private func runSettledApply(requireAutoApply: Bool = true, onlyIfMissed: Bool = false) async {
         guard !Task.isCancelled else { return }
         reconnectSettleTask = nil
+        let clears = routeClears
         // A refresh an earlier connect (or the startup) started may still be resolving, holding
         // the route gate. It would make this apply skip, and its diff was taken against routes
         // a drop may have torn down since. Stop it and wait it out: this apply starts its own.
@@ -1645,6 +1658,8 @@ final class RouteManager: ObservableObject {
             await previous.value
             // A newer connect scheduled its own settle during the wait: that one applies.
             guard reconnectSettleTask == nil else { return }
+            // Nor once the user removed every route meanwhile.
+            guard routeClears == clears else { return }
         }
         guard !onlyIfMissed || missedApply != nil else { return }
         // What the user asked for while the router was unread is part of this apply.
@@ -1736,17 +1751,21 @@ final class RouteManager: ObservableObject {
     /// `networksetup` answer makes a single pass read another service's router.
     static let routerConfirmDelay: TimeInterval = 5
 
-    /// The listed addresses still routed through a router this Mac no longer uses. Judged by the
-    /// routes themselves, not by the moment the reading changes, so no pass that was busy, paused
-    /// or could not read the router loses the change. In VPN Only just the catch-alls go direct.
+    /// After a move, for `routerMoveWindow`, a new router must hold this long: two services whose
+    /// answers alternate must not rewrite every route each time.
+    static let routerReconfirmDelay: TimeInterval = 60
+    static let routerMoveWindow: TimeInterval = 600
+
+    /// The addresses still routed through a router this Mac no longer uses. Judged by the routes
+    /// themselves, not by the moment the reading changes, so no pass that was busy, paused or
+    /// could not read the router loses the change. With the VPN up, learned routes are left out:
+    /// their engines move them.
     private var destinationsOnOldRouter: Set<String> {
         guard let localGateway else { return [] }
-        let old = routersRead.subtracting(protectedVPNGateways + [localGateway])
+        let old = routersRead.subtracting([localGateway, vpnGateway ?? ""])
         guard !old.isEmpty else { return [] }
-        return Set(listedRoutes.filter {
-            old.contains($0.gateway)
-                && (config.routingMode != .vpnOnly || $0.source == ClassicRouteCompiler.catchAllSource)
-        }.map(\.destination))
+        let routes = isVPNConnected ? listedRoutes : activeRoutes.filter { !AppRouteSource.isAppRoute($0.source) }
+        return Set(routes.filter { old.contains($0.gateway) }.map(\.destination)).subtracting(oldRouterLeftovers)
     }
 
     /// Whether listed routes must move to the router now read. The first pass that sees it only
@@ -1754,17 +1773,20 @@ final class RouteManager: ObservableObject {
     /// routes through the current router itself), nor into a tunnel that has just come up: the
     /// routes still say it on the next pass.
     private func routerChangeIsConfirmed(now: Date = Date()) -> Bool {
+        // Remove All Routes is taking them out; VPN Only is refused under GlobalProtect.
+        guard removingAll == 0, !(config.routingMode == .vpnOnly && vpnType == .globalProtect) else { return false }
         guard let router = localGateway, !destinationsOnOldRouter.isEmpty else {
             newRouter = nil
             return false
         }
-        let delay = routerConfirmDelayOverrideForTests ?? Self.routerConfirmDelay
+        let movedLately = lastRouterMove.map { now.timeIntervalSince($0) < Self.routerMoveWindow } ?? false
+        let delay = movedLately ? Self.routerReconfirmDelay : routerConfirmDelayOverrideForTests ?? Self.routerConfirmDelay
         guard let seen = newRouter, seen.address == router else {
             newRouter = (router, now)
-            Task { [weak self] in
+            routerRecheck = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64((delay + 0.1) * 1_000_000_000))
                 // Another pass may have settled it meanwhile.
-                guard let self, !self.isShuttingDown, self.newRouter?.address == router else { return }
+                guard !Task.isCancelled, let self, !self.isShuttingDown, self.newRouter?.address == router else { return }
                 await self.checkVPNStatus()
             }
             return false
@@ -1774,16 +1796,19 @@ final class RouteManager: ObservableObject {
         return now.timeIntervalSince(connectedAt) >= (settleDelayOverrideForTests ?? ReconnectSettle.warmDelay)
     }
 
-    /// With the VPN down, Bypass keeps its routes for the next connect. On another network they
-    /// lead nowhere and the listed sites would not load, so they go, as at a drop there.
-    private func removeRoutesOnOldRouter() async {
-        let stale = destinationsOnOldRouter
-        guard !stale.isEmpty, acquireRouteOperation() else { return }
+    /// Takes out routes through an old router: with the VPN down all of them (Bypass kept them for
+    /// the next connect, but here they lead nowhere and the listed sites would not load), else
+    /// those the last apply could not remove.
+    private func removeRoutesOnOldRouter(_ stale: Set<String>) async {
+        guard !stale.isEmpty, removingAll == 0, acquireRouteOperation() else { return }
         defer { releaseRouteOperation() }
-        log(.info, "The local router changed with no VPN: removing \(stale.count) route(s) through the old one")
+        log(.info, "Removing \(stale.count) route(s) through a router this Mac no longer uses")
         let result = await removeRoutesBatchVia(stale.sorted())
         let removed = stale.subtracting(result.failedDestinations)
         activeRoutes.removeAll { removed.contains($0.destination) }
+        oldRouterLeftovers.subtract(removed)
+        // The next connect puts them back, however recent the last apply is.
+        if !isVPNConnected { configChangedAt = Date() }
     }
 
     private func detectVPNInterface() async -> (connected: Bool, interface: String?, type: VPNType?) {
@@ -2494,7 +2519,7 @@ final class RouteManager: ObservableObject {
             // Fast path: if we have DNS cache, apply instantly then refresh in background
             if !dnsDiskCache.isEmpty {
                 log(.info, "Using cached DNS for instant startup...")
-                let cacheApplied = await applyRoutesFromCache()
+                let cacheApplied = await applyRoutesFromCache(forceReassert: sendNotification)
                 isLoading = false
                 if cacheApplied {
                     log(.info, "Routes applied from cache. Refreshing DNS in background...")
@@ -3998,9 +4023,10 @@ final class RouteManager: ObservableObject {
         // orphanGrace=false, so an explicit removal still takes effect immediately.
         let graceAllowed = !listsSwitchedSinceCommit
         listsSwitchedSinceCommit = false
+        // One through a router of another network does not work meanwhile: no grace.
+        let onOldRouter = stalePartition.orphaned.intersection(destinationsOnOldRouter.union(oldRouterLeftovers))
+        var leftovers: Set<String> = []
         if orphanGrace && graceAllowed && config.routingMode == .bypass {
-            // One through a router of another network does not work meanwhile: no grace.
-            let onOldRouter = stalePartition.orphaned.intersection(destinationsOnOldRouter)
             let outcome = Self.orphanGraceDecision(orphaned: stalePartition.orphaned.subtracting(onOldRouter),
                                                    applied: newDestinations,
                                                    firstSeen: orphanFirstSeen,
@@ -4030,6 +4056,7 @@ final class RouteManager: ObservableObject {
                 if !graceAllowed { listsSwitchedSinceCommit = true }
                 log(.warning, "\(logLabel)Orphan cleanup: \(result.successCount) removed, \(result.failureCount) failed — retaining")
                 let failedSet = Set(result.failedDestinations)
+                leftovers = onOldRouter.intersection(failedSet)
                 for route in activeRoutes where failedSet.contains(route.destination) && !newDestinations.contains(route.destination) {
                     newRoutes.append(route)
                 }
@@ -4056,6 +4083,7 @@ final class RouteManager: ObservableObject {
         }
 
         activeRoutes = newRoutes + activeRoutes.filter(Self.isLearnedRoute)
+        oldRouterLeftovers = leftovers
         // Committed destinations are tracked in activeRoutes now — no longer pending.
         pendingKernelAdds.subtract(newRoutes.map { $0.destination })
         lastUpdate = Date()
@@ -5112,8 +5140,11 @@ final class RouteManager: ObservableObject {
         if let previous = backgroundRefreshTask {
             previous.cancel()
             if !(backgroundRefreshHoldsGate && backgroundRefreshIsCustomApply) {
+                let clears = routeClears
                 await previous.value
                 backgroundRefreshTask = nil
+                // The user removed every route meanwhile: nothing to re-point.
+                guard routeClears == clears else { return }
             }
         }
         lastInterfaceReroute = Date()
@@ -7481,12 +7512,18 @@ final class RouteManager: ObservableObject {
     func resetRerouteStateForTests() {
         lastInterfaceReroute = nil
         newRouter = nil
+        routerRecheck?.cancel()
+        lastRouterMove = nil
         routersRead = []
+        oldRouterLeftovers = []
         pendingReroute = false
         pendingRerouteReason = nil
         rerouteRetryTask?.cancel()
         rerouteRetryTask = nil
     }
+
+    /// Stands in for a background refresh that has not ended.
+    func setBackgroundRefreshForTests(_ task: Task<Void, Never>?) { backgroundRefreshTask = task }
 
     /// Sets the pause without touching any route, for renders of the paused dropdown.
     func setPauseStateForTests(_ state: PauseState?) {

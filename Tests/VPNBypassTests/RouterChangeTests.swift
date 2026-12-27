@@ -158,6 +158,38 @@ final class RouterChangeTests: XCTestCase {
         XCTAssertEqual(batches, 0, trail)
     }
 
+    /// Two connected services whose answers take turns: the second move waits longer.
+    func testAlternatingRoutersDoNotRewriteTheRoutesEachTime() async throws {
+        try await connectedAtHome()
+        router(office)
+        await rm.checkVPNStatus()
+        try await waitUntil { kernel.gateways[a] == office }
+        await rm.waitForBackgroundRefreshForTests()
+        batches = 0
+        router(home)
+        for _ in 0..<3 {
+            await rm.checkVPNStatus()
+            try await Task.sleep(nanoseconds: 400_000_000)
+        }
+        XCTAssertEqual(kernel.gateways[a], office, trail)
+        XCTAssertEqual(batches, 0, trail)
+    }
+
+    /// A tunnel that has just come up is left alone; the pass after that moves the routes.
+    func testAFreshTunnelIsLeftToSettle() async throws {
+        try await connectedAtHome()
+        rm.settleDelayOverrideForTests = 60
+        router(office)
+        await rm.checkVPNStatus()
+        try await Task.sleep(nanoseconds: 700_000_000)
+        await rm.checkVPNStatus()
+        XCTAssertEqual(batches, 0, trail)
+        rm.settleDelayOverrideForTests = 0.1
+        await rm.checkVPNStatus()
+        try await waitUntil { kernel.gateways[a] == office }
+        XCTAssertEqual(kernel.gateways[a], office, trail)
+    }
+
     /// Between networks no router is read; the change still counts afterwards.
     func testAnUnreadRouterInBetweenDoesNotHideTheChange() async throws {
         try await connectedAtHome()
@@ -184,16 +216,54 @@ final class RouterChangeTests: XCTestCase {
         XCTAssertEqual(kernel.gateways[a], office, trail)
     }
 
-    /// The same tunnel is named by its address on one pass and by its interface on the next. That
-    /// address was never a local router, so a Custom route through it stays.
-    func testAVPNGatewayIsNotAnOldRouter() async throws {
+    /// Both networks are connected, and the default route still goes through the old one.
+    func testTheOldRouterMayStillHoldTheDefaultRoute() async throws {
         try await connectedAtHome()
-        rm.activeRoutes.append(.init(destination: "198.51.100.77", gateway: "10.8.0.1", source: "rule", timestamp: Date()))
-        for _ in 0..<2 {
+        rm.defaultRouteGateway = home
+        XCTAssertEqual(rm.vpnGateway, "iface:utun99")
+        router(office)
+        await rm.checkVPNStatus()
+        rm.defaultRouteGateway = home
+        try await waitUntil { kernel.gateways[a] == office }
+        XCTAssertEqual(kernel.gateways[a], office, trail)
+    }
+
+    /// A Custom route through the VPN's address. The tunnel is named by that address on one pass
+    /// and by its interface on the next; neither is a router the Mac left.
+    func testACustomRouteThroughTheVPNStays() async throws {
+        try await connectedAtHome()
+        rm.config.schemaVersion = 2
+        rm.config.routingMode = .custom
+        rm.activeRoutes = [.init(destination: "198.51.100.77", gateway: "10.8.0.1", source: "rule", timestamp: Date())]
+        for gateway in ["10.8.0.1", "iface:utun99"] {
+            rm.vpnGateway = gateway
             await rm.checkVPNStatus()
             try await Task.sleep(nanoseconds: 400_000_000)
         }
         XCTAssertEqual(batches, 0, trail)
+    }
+
+    /// A route that left DNS and cannot be deleted is tried again alone, not with every route.
+    func testAFailedRemovalDoesNotMoveEverythingAgain() async throws {
+        try await connectedAtHome()
+        let rotated = "198.51.100.99"
+        _ = kernel.add(rotated, gateway: home)
+        rm.activeRoutes.append(.init(destination: rotated, gateway: home, source: "listed.example.com", timestamp: Date()))
+        rm.removeRoutesBatchOverrideForTests = { (0, $0.count, $0, nil) }
+        router(office)
+        await rm.checkVPNStatus()
+        try await waitUntil { kernel.gateways[a] == office && !rm.isApplyingRoutes }
+        await rm.waitForBackgroundRefreshForTests()
+        batches = 0
+        for _ in 0..<3 {
+            await rm.checkVPNStatus()
+            try await Task.sleep(nanoseconds: 400_000_000)
+        }
+        XCTAssertEqual(batches, 0, "every route was written again: " + trail)
+        rm.removeRoutesBatchOverrideForTests = { [unowned self] in self.kernel.remove($0) }
+        await rm.checkVPNStatus()
+        XCTAssertEqual(kernel.installed, [a], trail)
+        XCTAssertEqual(rm.activeRoutes.map(\.destination), [a])
     }
 
     /// A vanished route is not put back through a router that is gone.
@@ -227,17 +297,22 @@ final class RouterChangeTests: XCTestCase {
     /// With no VPN the listed sites would go to a router that is gone.
     func testKeptRoutesGoWhenTheNetworkChangesWithNoVPN() async throws {
         try await connectedAtHome()
+        // What a wildcard learned goes too.
+        let learned = "198.51.100.50"
+        _ = kernel.add(learned, gateway: home)
+        rm.activeRoutes.append(.init(destination: learned, gateway: home, source: "*.example.org", timestamp: Date()))
         vpn(nil)
         await rm.checkVPNStatus()
-        XCTAssertEqual(kernel.installed, [a])
+        XCTAssertEqual(kernel.installed, [a, learned])
         router(office)
         await rm.checkVPNStatus()
-        XCTAssertEqual(kernel.installed, [a], "removed on one reading")
+        XCTAssertEqual(kernel.installed, [a, learned], "removed on one reading")
         try await waitUntil { kernel.installed.isEmpty }
         XCTAssertTrue(kernel.installed.isEmpty, trail)
         XCTAssertTrue(rm.activeRoutes.isEmpty)
+        // One that is left must not make the next connect look warm.
+        rm.activeRoutes = [.init(destination: "198.51.100.51", gateway: office, source: "*.example.org", timestamp: Date())]
         // The next connect puts them back through the new one.
-        rm.lastUpdate = Date().addingTimeInterval(-60)
         vpn("utun99")
         await rm.checkVPNStatus()
         try await waitUntil { kernel.gateways[a] == office }
@@ -286,6 +361,20 @@ final class RouterChangeTests: XCTestCase {
         await rm.checkVPNStatus()
         try await Task.sleep(nanoseconds: 700_000_000)
         XCTAssertTrue(kernel.installed.isEmpty, "a waiting operation undid it: " + trail)
+    }
+
+    /// The user removes every route while an apply waits for a refresh to wind down.
+    func testRemoveAllRoutesStopsAnApplyThatWaitsForTheRefresh() async throws {
+        try await connectedAtHome()
+        var release: CheckedContinuation<Void, Never>?
+        rm.setBackgroundRefreshForTests(Task { await withCheckedContinuation { release = $0 } })
+        try await waitUntil { release != nil }
+        let reroute = Task { await rm.performReroute() }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        await rm.removeAllRoutes(releasingBlocklist: true)
+        release?.resume()
+        await reroute.value
+        XCTAssertTrue(kernel.installed.isEmpty, "the re-route undid it: " + trail)
     }
 
     /// A Refresh while another operation runs: what waits is then the user's request, and writes

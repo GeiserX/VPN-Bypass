@@ -290,10 +290,10 @@ final class WildcardEngine {
         }
         lastConfigured = served
         await dropLearnedRoutes(notIn: configured)
-        dropRoutesToVPNGateways()
         // Whatever the helper serves: the startup sweep kept these routes for a wildcard that
         // is still configured, and only a tracked route is taken out by teardown and expiry.
         if !suspended { adoptLedgerIfNeeded(suffixes: configured) }
+        dropRoutesToVPNGateways()
 
         guard HelperManager.shared.isHelperInstalled else {
             sentSpecs = nil
