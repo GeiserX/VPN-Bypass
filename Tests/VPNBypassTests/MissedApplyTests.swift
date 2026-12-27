@@ -286,7 +286,7 @@ final class MissedApplyTests: XCTestCase {
         try await connectWithNoRouter()
         routerReads([router])
         await rm.checkVPNStatus()
-        rm.setMissedApplyForTests(nil)
+        await rm.removeAllRoutes(releasingBlocklist: true)
         try await Task.sleep(nanoseconds: 700_000_000)
         XCTAssertTrue(kernel.installed.isEmpty, trail)
     }
