@@ -1306,13 +1306,18 @@ final class RouteManager: ObservableObject {
                 reconnectSettleTask = Task { [weak self] in
                     try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                     guard !Task.isCancelled, let self else { return }
+                    // The kept routes move only to a router that has been read long enough.
+                    while self.config.routingMode == .bypass, !self.destinationsOnOldRouter.isEmpty,
+                          !(self.newRouterHasHeld() && self.tunnelHasSettled()) {
+                        try? await Task.sleep(nanoseconds: 250_000_000)
+                        guard !Task.isCancelled else { return }
+                    }
+                    // One odd router reading at the connect: the kept routes were right all along.
                     if onlyForTheRouter, self.localGateway != nil, self.missedApply == nil,
-                       self.reconnectAction(onOldRouter: false) == .reconcileOnly {
-                        // One odd router reading at the connect: the kept routes were right all along.
-                        // Or the router read now is not the one read then: a later pass moves them.
+                       self.destinationsOnOldRouter.isEmpty, self.reconnectAction(onOldRouter: false) == .reconcileOnly {
                         self.reconnectSettleTask = nil
                         self.reconnectDeferrals = 0
-                        guard self.routerChangeIsConfirmed() else { return }
+                        return
                     }
                     await self.runSettledApply()
                 }
@@ -1399,7 +1404,6 @@ final class RouteManager: ObservableObject {
             case .reroute:
                 if let rerouteReason { pendingRerouteReason = rerouteReason }
                 log(.warning, pendingRerouteReason ?? "Re-routing through current gateway")
-                if routerChanged { routerMoves = routerMoves.suffix(1) + [Date()] }
                 await performReroute()
             case .latch where !(interfaceChanged || tailscaleChanged || gatewayChanged || pendingReroute):
                 break   // only the router: the routes still say so on the next pass
@@ -1817,9 +1821,8 @@ final class RouteManager: ObservableObject {
             newRouter = nil
             return false
         }
-        let alternating = routerMoves.count == 2 && now.timeIntervalSince(routerMoves[0]) < Self.routerMoveWindow
-        let delay = alternating ? Self.routerReconfirmDelay : routerConfirmDelayOverrideForTests ?? Self.routerConfirmDelay
-        guard let seen = newRouter, seen.address == router else {
+        let delay = routerHoldTime(now: now)
+        guard newRouter?.address == router else {
             newRouter = (router, now)
             routerRecheck = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64((delay + 0.1) * 1_000_000_000))
@@ -1829,8 +1832,17 @@ final class RouteManager: ObservableObject {
             }
             return false
         }
-        guard now.timeIntervalSince(seen.since) >= delay, reconnectSettleTask == nil else { return false }
-        return tunnelHasSettled(now: now)
+        return newRouterHasHeld(now: now) && reconnectSettleTask == nil && tunnelHasSettled(now: now)
+    }
+
+    private func routerHoldTime(now: Date) -> TimeInterval {
+        let alternating = routerMoves.count == 2 && now.timeIntervalSince(routerMoves[0]) < Self.routerMoveWindow
+        return alternating ? Self.routerReconfirmDelay : routerConfirmDelayOverrideForTests ?? Self.routerConfirmDelay
+    }
+
+    private func newRouterHasHeld(now: Date = Date()) -> Bool {
+        guard let seen = newRouter, seen.address == localGateway else { return false }
+        return now.timeIntervalSince(seen.since) >= routerHoldTime(now: now)
     }
 
     /// Whether the tunnel has been up long enough for a write that is not urgent. Yes with no VPN.
@@ -3459,7 +3471,7 @@ final class RouteManager: ObservableObject {
             activeRoutes.removeAll { !AppRouteSource.isAppRoute($0.source) }
         }
         // Remove All Routes: what could not go must not bring the others back on another network.
-        if releasingBlocklist { leftoverRouteIDs = Set(activeRoutes.map(\.id)) }
+        if releasingBlocklist { leftoverRouteIDs = Set(listedRoutes.map(\.id)) }
         clearRouteCheck()
         dnsCache.removeAll()
         lastUpdate = Date()
@@ -3962,6 +3974,7 @@ final class RouteManager: ObservableObject {
             let tracked = Set(activeRoutes.map { $0.destination })
             for dest in failed where !tracked.contains(dest) {
                 activeRoutes.append(ActiveRoute(destination: dest, gateway: localGateway ?? "", source: "#61 cleanup-retry", timestamp: Date()))
+                leftoverRouteIDs.insert(activeRoutes[activeRoutes.count - 1].id)
             }
             log(.warning, "🔧 \(failed.count) route(s) failed kernel removal during unstrand — retained in activeRoutes so the next teardown removes them")
         }
@@ -4133,6 +4146,7 @@ final class RouteManager: ObservableObject {
             return false
         }
 
+        if !destinationsOnOldRouter.isEmpty { routerMoves = routerMoves.suffix(1) + [Date()] }
         activeRoutes = newRoutes + activeRoutes.filter(Self.isLearnedRoute)
         leftoverRouteIDs = Set(newRoutes.filter { leftovers.contains($0.destination) }.map(\.id))
         // Committed destinations are tracked in activeRoutes now — no longer pending.
