@@ -1069,8 +1069,9 @@ final class RouteManager: ObservableObject {
         arguments: [String] = [],
         timeout: TimeInterval = 5.0
     ) async -> (output: String, exitCode: Int32)? {
+        if let override = runProcessOverrideForTests { return await override(executablePath, arguments) }
         // Use dedicated queue to avoid GCD thread pool exhaustion
-        await withCheckedContinuation { continuation in
+        return await withCheckedContinuation { continuation in
             vpnBypassProcessQueue.async {
                 let result = DNSResolver.runProcessSyncSafe(executablePath, arguments: arguments, timeout: timeout)
                 continuation.resume(returning: result)
@@ -1682,7 +1683,7 @@ final class RouteManager: ObservableObject {
         return VPNClientAttribution.runningClients(psOutput: result.output)
     }
     
-    private func detectVPNViaIfconfig(runningClients: [VPNType]) async -> (connected: Bool, interface: String?, type: VPNType?) {
+    func detectVPNViaIfconfig(runningClients: [VPNType]) async -> (connected: Bool, interface: String?, type: VPNType?) {
         guard let result = await runProcessAsync("/sbin/ifconfig", timeout: 5.0) else {
             // Command failed/timed out - don't change VPN status (return current state)
             await MainActor.run { log(.warning, "ifconfig command failed/timed out") }
@@ -1698,7 +1699,6 @@ final class RouteManager: ObservableObject {
             let ip: String
             let hasUpFlag: Bool
             let isVPN: Bool
-            var isValidCorporateIP: Bool = false
         }
         
         var interfaces: [InterfaceInfo] = []
@@ -1739,18 +1739,35 @@ final class RouteManager: ObservableObject {
         // Tailscale's utun usually sorts before a corporate client's, it won that race whenever an
         // exit node made its address look like a VPN, and in VPN Only mode the catch-alls would
         // then be installed to escape the WRONG tunnel, sending corporate traffic direct.
-        let tsIPs = await tailscaleSelfIPs()
+        //
+        // Every address is judged from ONE Tailscale reading per pass.
+        // With a query per question, a first one that failed and a second that answered left
+        // Tailscale's exit node unmarked AND accepted as a VPN address, so it could be chosen.
+        var tailscaleIPs = await tailscaleSelfIPs()
+        // Only pay for the process scan, and for a second query, when the status could not be read
+        // and an address needs it: on a machine with a working Tailscale CLI this costs nothing.
+        // Without the second query one slow answer would drop a Zscaler or WARP tunnel that is up.
+        var tailscaleRunning = true
+        if tailscaleIPs == nil, interfaces.contains(where: { $0.isVPN && Self.isSharedCGNAT($0.ip) }) {
+            tailscaleRunning = await isTailscaleProcessRunning()
+            if tailscaleRunning { tailscaleIPs = await tailscaleSelfIPs() }
+        }
         var candidates: [VPNCandidate] = []
-        for i in interfaces.indices {
-            let isValid = await isCorporateVPNIP(interfaces[i].ip)
-            interfaces[i].isValidCorporateIP = isValid
-            guard interfaces[i].isVPN else { continue }
+        for interface in interfaces where interface.isVPN {
+            let identity = Self.classifyCGNAT(
+                tailscaleRunning: tailscaleRunning,
+                statusAnswered: tailscaleIPs != nil,
+                statusClaimsAddress: tailscaleIPs?.contains(interface.ip) ?? false
+            )
+            if identity == .undetermined, Self.isSharedCGNAT(interface.ip) {
+                log(.warning, "Could not determine whether \(interface.ip) belongs to Tailscale — not treating it as the VPN")
+            }
             candidates.append(VPNCandidate(
-                interface: interfaces[i].name,
-                isUp: interfaces[i].hasUpFlag,
+                interface: interface.name,
+                isUp: interface.hasUpFlag,
                 isTunnel: true,
-                isCorporateAddress: isValid,
-                isTailscale: tsIPs.contains(interfaces[i].ip)
+                isCorporateAddress: Self.isCorporateVPNIP(interface.ip, cgnat: identity),
+                isTailscale: identity == .tailscale
             ))
         }
 
@@ -1978,9 +1995,10 @@ final class RouteManager: ObservableObject {
         // Pure parse of the ifconfig text (order + UP flag + inet addresses + Tailscale
         // marking) is delegated to IfconfigParser; only the labelling below needs live
         // actor state (vpnInterface/vpnType), and only UP interfaces with an address are
-        // offered as egresses.
-        let tsIPs = await tailscaleSelfIPs()
-        let parsed = IfconfigParser.parse(result.output, tailscaleIPs: tsIPs, isVPNInterface: { self.isVPNInterface($0) })
+        // offered as egresses. With the status unread no tunnel is marked: a route or a pin names
+        // one by the user's own choice, and refusing it on a doubt would send its traffic elsewhere.
+        let tailscaleIPs = await tailscaleSelfIPs()
+        let parsed = IfconfigParser.parse(result.output, tailscaleIPs: tailscaleIPs ?? [], isVPNInterface: { self.isVPNInterface($0) })
 
         var links: [VPNLink] = []
         for p in parsed {
@@ -2003,14 +2021,12 @@ final class RouteManager: ObservableObject {
         return links
     }
 
-    /// The current node's Tailscale IPs (so we can spot which utun is Tailscale's).
-    private func tailscaleSelfIPs() async -> Set<String> {
-        guard let json = await readTailscaleStatusJSON() else { return [] }
-        if let selfNode = json["Self"] as? [String: Any], let ips = selfNode["TailscaleIPs"] as? [String] {
-            return Set(ips)
-        }
-        if let ips = json["TailscaleIPs"] as? [String] { return Set(ips) }
-        return []
+    /// The current node's Tailscale IPs, so we can spot which utun is Tailscale's. nil when the
+    /// status could not be read, which is not the same as an answer without addresses.
+    private func tailscaleSelfIPs() async -> Set<String>? {
+        guard let json = await readTailscaleStatusJSON() else { return nil }
+        let own = (json["Self"] as? [String: Any])?["TailscaleIPs"] as? [String] ?? []
+        return Set(own + (json["TailscaleIPs"] as? [String] ?? []))
     }
 
     /// Resolve a route's VPN selector to a helper gateway token for RouteCompiler:
@@ -2053,10 +2069,18 @@ final class RouteManager: ObservableObject {
         return "iface:\(link.interface)"
     }
 
-    /// Check if IP is likely a corporate VPN (not Tailscale mesh, not localhost, etc.)
-    /// (CGNAT disambiguation — Tailscale vs Zscaler/WARP — is done by classifyCGNATAddress,
-    /// not by the process hint: a machine-wide process match cannot attribute an ADDRESS.)
-    private func isCorporateVPNIP(_ ip: String) async -> Bool {
+    /// Whether an address is in the CGNAT range (100.64.0.0/10), which Tailscale, NetBird,
+    /// Zscaler and Cloudflare WARP all use, so the address alone does not say whose it is.
+    nonisolated static func isSharedCGNAT(_ ip: String) -> Bool {
+        let parts = ip.components(separatedBy: ".")
+        guard parts.count == 4, parts[0] == "100", let second = Int(parts[1]) else { return false }
+        return (64...127).contains(second)
+    }
+
+    /// Check if IP is likely a corporate VPN (not Tailscale, not localhost, etc.)
+    /// (`cgnat`, whose a shared CGNAT address is, comes from the caller's one Tailscale reading,
+    /// not from the process hint: a machine-wide process match cannot attribute an ADDRESS.)
+    nonisolated static func isCorporateVPNIP(_ ip: String, cgnat: CGNATIdentity) -> Bool {
         let parts = ip.components(separatedBy: ".")
         guard parts.count == 4,
               let first = Int(parts[0]),
@@ -2070,43 +2094,15 @@ final class RouteManager: ObservableObject {
         // Skip link-local
         if first == 169 && second == 254 { return false }
         
-        // CGNAT range (100.64.0.0/10 = 100.64-127.x.x)
-        // Shared by Tailscale, Zscaler, Cloudflare WARP, and other VPNs.
-        // Always check if this specific IP belongs to Tailscale first —
-        // Tailscale mesh-only (no exit node) should NOT be treated as corporate VPN.
-        // Any non-Tailscale CGNAT IP on a utun interface is virtually always a VPN
-        // (Zscaler, WARP, etc.) so we accept it without requiring a process hint.
-        // This fixes detection when VPN process names don't match known patterns (#18).
-        if first == 100 && second >= 64 && second <= 127 {
-            // CGNAT (100.64/10) is shared ground: Tailscale, Zscaler and Cloudflare WARP all live
-            // here, so an address alone proves nothing and we have to ask Tailscale directly.
-            //
-            // FAIL CLOSED when that question cannot be answered. This used to collapse two very
-            // different outcomes into one: `isTailscaleIP` returns false both when the address is
-            // confirmed NOT Tailscale's and when the status query could not run at all (CLI absent,
-            // or the 3s subprocess timeout hit — and it is queried on every status pass with no
-            // memoisation, so load is exactly when it fails). Both fell through to "accept as
-            // corporate VPN", meaning a failed lookup silently promoted Tailscale's own tunnel to
-            // being treated as the corporate VPN — after which this app would re-route around a
-            // mesh network it has no business touching, and flip-flop between the two tunnels as
-            // the answer changed from poll to poll.
-            //
-            // Claiming another tool's tunnel is never the safe default. If we cannot prove a CGNAT
-            // address is not Tailscale's, we decline it.
-            switch await classifyCGNATAddress(ip) {
-            case .tailscale:
-                // Tailscale is only "the VPN" when it is actually carrying traffic as an exit node;
-                // in ordinary mesh mode it must be left entirely alone.
-                return await isTailscaleExitNodeActive()
-            case .notTailscale:
-                // Confirmed a different CGNAT VPN (Zscaler, WARP) — that one really is the tunnel.
-                return true
-            case .undetermined:
-                log(.warning, "Could not determine whether \(ip) belongs to Tailscale — not treating it as the VPN")
-                return false
-            }
-        }
-        
+        // CGNAT (100.64/10) is shared ground: only a confirmed "not Tailscale's" makes it a VPN,
+        // and then without a process hint, because client names do not always match (#18).
+        //
+        // Tailscale's own is never one, with or without an exit node (VPNInterfaceSelector).
+        // Undetermined FAILS CLOSED: a lookup that failed once promoted Tailscale's own tunnel to
+        // the corporate VPN, and the app rerouted around a mesh network it has no business
+        // touching (#61). Claiming another tool's tunnel is never the safe default.
+        if isSharedCGNAT(ip) { return cgnat == .notTailscale }
+
         // Corporate VPNs typically use private ranges
         if first == 10 { return true }
         if first == 172 && second >= 16 && second <= 31 { return true }
@@ -2137,7 +2133,6 @@ final class RouteManager: ObservableObject {
         return fingerprint == "|||" ? nil : fingerprint
     }
     
-    /// Check if this IP is the local Tailscale node's address
     /// True only when the VPN's next-hop ADDRESS genuinely changed — never when its NOTATION did.
     ///
     /// Callers must already have established that the interface is unchanged.
@@ -2188,29 +2183,6 @@ final class RouteManager: ObservableObject {
         return tailscaleRunning ? .undetermined : .notTailscale
     }
 
-    private func classifyCGNATAddress(_ ip: String) async -> CGNATIdentity {
-        let json = await readTailscaleStatusJSON()
-        let claims: Bool = {
-            guard let json else { return false }
-            if let selfStatus = json["Self"] as? [String: Any],
-               let selfIPs = selfStatus["TailscaleIPs"] as? [String],
-               selfIPs.contains(ip) {
-                return true
-            }
-            if let topLevelIPs = json["TailscaleIPs"] as? [String],
-               topLevelIPs.contains(ip) {
-                return true
-            }
-            return false
-        }()
-        // Only pay for the process scan when the status query came back empty — on a machine
-        // with a working Tailscale CLI this costs nothing.
-        let running = json != nil ? true : await isTailscaleProcessRunning()
-        return Self.classifyCGNAT(
-            tailscaleRunning: running, statusAnswered: json != nil, statusClaimsAddress: claims
-        )
-    }
-
     /// Whether any Tailscale process is live, across all three macOS distributions:
     /// `tailscaled` (open source / Homebrew), `io.tailscale.ipn.macsys.*` (standalone app)
     /// and `io.tailscale.ipn.macos.*` (App Store). Deliberately a process check rather than a
@@ -2235,40 +2207,6 @@ final class RouteManager: ObservableObject {
         return psOutput.lowercased().contains("tailscale")
     }
 
-    private func isTailscaleIP(_ ip: String) async -> Bool {
-        guard let json = await readTailscaleStatusJSON() else {
-            return false
-        }
-        
-        if let selfStatus = json["Self"] as? [String: Any],
-           let selfIPs = selfStatus["TailscaleIPs"] as? [String],
-           selfIPs.contains(ip) {
-            return true
-        }
-        
-        if let topLevelIPs = json["TailscaleIPs"] as? [String],
-           topLevelIPs.contains(ip) {
-            return true
-        }
-        
-        return false
-    }
-    
-    /// Check if Tailscale is using an exit node (routing all traffic through Tailscale)
-    private func isTailscaleExitNodeActive() async -> Bool {
-        guard let json = await readTailscaleStatusJSON() else {
-            return false
-        }
-        
-        // Check ExitNodeStatus - if present and online, we're using exit node
-        if let exitNodeStatus = json["ExitNodeStatus"] as? [String: Any],
-           exitNodeStatus["Online"] as? Bool == true {
-            return true
-        }
-        
-        return false
-    }
-    
     /// Known Tailscale CLI locations (Homebrew, standalone, and the App bundle).
     nonisolated static let tailscaleCLIPaths = [
         "/usr/local/bin/tailscale",
@@ -2278,6 +2216,7 @@ final class RouteManager: ObservableObject {
 
     /// Read tailscale status JSON (self only, no peers) from any known CLI path.
     private func readTailscaleStatusJSON() async -> [String: Any]? {
+        if let override = tailscaleStatusOverrideForTests { return await override() }
         for path in Self.tailscaleCLIPaths where FileManager.default.fileExists(atPath: path) {
             guard let result = await runProcessAsync(path, arguments: ["status", "--json", "--self", "--peers=false"], timeout: 3.0) else {
                 continue
@@ -7057,6 +6996,13 @@ final class RouteManager: ObservableObject {
     var resolveIPsOverrideForTests: ((_ domain: String) async -> [String]?)?
     /// The helper's block batch, for the VPN Only block tests.
     var addBlockRoutesBatchOverrideForTests: (([String]) async -> (successCount: Int, failureCount: Int, failedDestinations: [String], error: String?))?
+    /// What a subprocess and one Tailscale status query answer, so a test can run the real
+    /// detection against a written `ifconfig` and a query that fails once.
+    var runProcessOverrideForTests: ((_ path: String, _ arguments: [String]) async -> (output: String, exitCode: Int32)?)?
+    var tailscaleStatusOverrideForTests: (() async -> [String: Any]?)?
+    func setTunnelOwnersForTests(_ owners: [String: TunnelOwner]) {
+        tunnelOwnersByInterface = owners
+    }
     /// What `detectVPNInterface` answers, so a test can drive `checkVPNStatus` through a drop
     /// or a flap with no real tunnel.
     var detectVPNInterfaceOverrideForTests: (() async -> (connected: Bool, interface: String?, type: VPNType?))?
