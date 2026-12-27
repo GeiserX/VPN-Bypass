@@ -98,7 +98,7 @@ final class TunnelSwitchFromCacheTests: XCTestCase {
     }
 
     private static let connectFromCache = "Routes put back from the DNS cache; refreshing DNS in the background"
-    private static let switchFromCache = "Routes put back from the DNS cache after the tunnel switch; refreshing DNS in the background"
+    private static let switchFromCache = "Routes put back from the DNS cache after the switch; refreshing DNS in the background"
 
     /// The VPN comes up on `iface`, the connect apply puts the routes in from the cache and its
     /// background refresh ends. Lookups answer at once here; each test then sets its own DNS.

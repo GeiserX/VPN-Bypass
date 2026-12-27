@@ -54,6 +54,8 @@ enum RerouteDecider {
     ///   already-installed route is never revisited. The route then stays pinned to a gateway that
     ///   no longer exists — in VPN Only the listed destinations blackhole (ARP to a dead next-hop)
     ///   rather than leak, so it fails safe, but it fails silently and does not self-heal.
+    ///   The caller also passes true when the Mac's own router changed, as on another Wi-Fi: the
+    ///   direct routes then name a router that is gone.
     ///   Defaulted so existing callers and the decision-table tests keep their meaning.
     static func decide(
         interfaceChanged: Bool,
@@ -169,7 +171,10 @@ enum ReconnectSettle {
     /// routes are fresh but no longer what the user asked for.
     static func reconnectAction(routingMode: RoutingMode, hasInstalledRoutes: Bool,
                                 lastApplyAt: Date?, configChangedAt: Date? = nil,
-                                refreshInterval: TimeInterval, now: Date) -> ReconnectAction {
+                                refreshInterval: TimeInterval, onOldRouter: Bool = false,
+                                now: Date) -> ReconnectAction {
+        // Kept across the drop, but written on another network: they lead nowhere now.
+        if onOldRouter { return .fullApply }
         guard routingMode == .bypass, hasInstalledRoutes, let last = lastApplyAt,
               now.timeIntervalSince(last) >= 0,
               now.timeIntervalSince(last) < refreshInterval else { return .fullApply }

@@ -293,6 +293,7 @@ final class WildcardEngine {
         // Whatever the helper serves: the startup sweep kept these routes for a wildcard that
         // is still configured, and only a tracked route is taken out by teardown and expiry.
         if !suspended { adoptLedgerIfNeeded(suffixes: configured) }
+        dropRoutesToVPNGateways()
 
         guard HelperManager.shared.isHelperInstalled else {
             sentSpecs = nil
@@ -1006,6 +1007,22 @@ final class WildcardEngine {
         if ledger.keep(only: configured) { ledgerDirty = true }
         let sources = Set(configured.map(WildcardDomain.entry(for:)))
         await removeLearned { !sources.contains($0.source) }
+    }
+
+    /// Takes out a learned route whose address is now a VPN's own gateway: it would send the
+    /// tunnel's traffic past the tunnel. As a stray, so only a route that is still ours goes.
+    private func dropRoutesToVPNGateways() {
+        let gateways = Set(manager.protectedVPNGateways)
+        let covered = manager.activeRoutes.filter { RouteManager.isLearnedWildcardRoute($0) && gateways.contains($0.destination) }
+        guard !covered.isEmpty else { return }
+        let ids = Set(covered.map(\.id))
+        manager.activeRoutes.removeAll { ids.contains($0.id) }
+        let strays = covered.compactMap { route in
+            WildcardDomain.suffix(of: route.source).map { LearnedWildcardRoute(ip: route.destination, suffix: $0, gateway: route.gateway) }
+        }
+        for stray in strays { ledger.remove(stray.ip, suffix: stray.suffix) }
+        ledgerDirty = true
+        removeStrays(strays)
     }
 
     /// Takes out a day-old learned route nobody is connected to.

@@ -323,6 +323,8 @@ final class NetworkProfileSwitchTests: XCTestCase {
         rm.vpnInterface = "utun4"
         rm.localGateway = "192.168.1.1"
         rm.isLoading = false
+        rm.resetRerouteStateForTests()
+        rm.detectLocalGatewayOverrideForTests = { "192.168.1.1" }
         kernel = FakeKernel(installed: ["203.0.113.0/24"])
         kernel.attach(to: rm)
         rm.activeRoutes = [.init(destination: "203.0.113.0/24", gateway: "192.168.1.1", source: "Lab", timestamp: Date())]
@@ -347,6 +349,8 @@ final class NetworkProfileSwitchTests: XCTestCase {
         if rm.pendingReconnectApply != nil { _ = await rm.pause(for: .untilResume) }
         rm.endPause(reason: "test over", apply: false)
         await waitForApply()
+        rm.detectLocalGatewayOverrideForTests = nil
+        rm.resetRerouteStateForTests()
         FakeKernel.detach(from: rm)
         rm.detectVPNInterfaceOverrideForTests = nil
         rm.cancelARPRecheckForTests()
