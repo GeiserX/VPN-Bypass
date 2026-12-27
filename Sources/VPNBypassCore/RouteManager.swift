@@ -32,10 +32,12 @@ final class RouteManager: ObservableObject {
     @Published var currentNetwork: NetworkIdentity?
     @Published var vpnGateway: String?
     /// The default route's own gateway when it is not the local one. It can belong to a tunnel
-    /// the app did not choose, so it never carries VPN Only's sites, but no route or block of
-    /// ours may cover it either.
+    /// the app did not choose, so it never carries VPN Only's sites, but it gets no route or
+    /// block of its own from us either.
     var defaultRouteGateway: String?
-    /// The gateway addresses, as far as they are known, that no route or block may cover.
+    /// The gateway addresses, as far as they are known, that get no host route from us. A listed
+    /// range that holds one still goes in: it is often the corporate 10.0.0.0/8 with the VPN's own
+    /// gateway inside, and the tunnel's more specific route to its gateway wins over it.
     var protectedVPNGateways: [String] {
         guard let vpnGateway else { return [] }
         return Array(Set([vpnGateway, defaultRouteGateway].compactMap { $0 })).filter { !$0.hasPrefix("iface:") }.sorted()
@@ -439,6 +441,9 @@ final class RouteManager: ObservableObject {
         var reported = false
     }
     private(set) var missedApply: MissedApply?
+    /// Counts Remove All Routes. A rebuild takes the routes out before it applies, so
+    /// `routeEpoch` moves by its own hand; this tells it that the user cleared them meanwhile.
+    private var routeClears: UInt64 = 0
     /// How long a missed apply stays quiet: a router that answers on the next pass is no news.
     static let missedApplyReportDelay: TimeInterval = 25
     /// Whether the missed apply still has to run: turning auto-apply off cancels a connect's.
@@ -1015,10 +1020,10 @@ final class RouteManager: ObservableObject {
 
             // Reconcile live routes if VPN is connected
             if isVPNConnected && acquireRouteOperation() {
+                let clears = routeClears
                 Task {
                     defer { releaseRouteOperation() }
-                    await removeAllRoutes()
-                    await applyAllRoutesInternal(sendNotification: false)
+                    await rebuildAllRoutes(unlessClearedSince: clears)
                 }
             } else if !isVPNConnected {
                 Task { await releaseBlocksIfUnwanted() }
@@ -2468,7 +2473,7 @@ final class RouteManager: ObservableObject {
         requestBlockedHostsSync()
 
         // Apply routes if VPN is connected
-        if !isVPNConnected || localGateway != nil { missedApply = nil }
+        if !isVPNConnected { missedApply = nil }
         if isVPNConnected && localGateway != nil {
             log(.success, "VPN detected via \(interface ?? "unknown") (\(detectedType?.rawValue ?? "unknown")), applying routes...")
             
@@ -2693,6 +2698,7 @@ final class RouteManager: ObservableObject {
             noteMissedApply(automatic: false, reported: true)
             return
         }
+        missedApply = nil   // this is it, and it holds the gate
 
         // Refuse VPN Only under GlobalProtect on every apply path (see method).
         if refuseVPNOnlyUnderGlobalProtect() { return }
@@ -3246,7 +3252,10 @@ final class RouteManager: ObservableObject {
     func removeAllRoutes(keepingBlocked: Bool = false, releasingBlocklist: Bool = false) async {
         routeEpoch &+= 1
         // Remove All Routes: an apply still waiting for the router would put them back.
-        if releasingBlocklist { missedApply = nil }
+        if releasingBlocklist {
+            missedApply = nil
+            routeClears &+= 1
+        }
         // A restore must not start while this runs: it would capture the new epoch, put back a
         // route this has already deleted, and this would then forget it (`reconcileMissingRoutes`).
         removingAll += 1
@@ -3639,6 +3648,7 @@ final class RouteManager: ObservableObject {
             log(.error, "Cannot apply cached routes: no local gateway")
             return false
         }
+        missedApply = nil   // this is it, and it holds the gate
 
         let isInverse = config.routingMode == .vpnOnly
 
@@ -5632,10 +5642,10 @@ final class RouteManager: ObservableObject {
             : "\(enabled ? "Enabled" : "Disabled") \(changed.count) VPN Only domain(s)")
 
         if isVPNConnected && config.routingMode == .vpnOnly && acquireRouteOperation() {
+            let clears = routeClears
             Task {
                 defer { releaseRouteOperation() }
-                await removeAllRoutes()
-                await applyAllRoutesInternal(sendNotification: false)
+                await rebuildAllRoutes(unlessClearedSince: clears)
                 if config.manageHostsFile { await updateHostsFile() }
             }
         } else if !isVPNConnected {
@@ -5689,6 +5699,7 @@ final class RouteManager: ObservableObject {
         }
         pendingModeApply = false
         let mode = config.routingMode
+        let clears = routeClears
         Task {
             defer { releaseRouteOperation() }
             // Re-detect VPN gateway when switching to VPN Only
@@ -5696,12 +5707,22 @@ final class RouteManager: ObservableObject {
             if mode == .vpnOnly {
                 vpnGateway = await detectVPNGateway()
             }
-            await removeAllRoutes()
-            await applyAllRoutesInternal(sendNotification: false)
+            await rebuildAllRoutes(unlessClearedSince: clears)
             if activeRoutes.isEmpty {
                 log(.warning, "No routes applied after mode switch — DNS refresh will retry")
             }
         }
+    }
+
+    /// Takes every route out and applies the lists again, for a caller that holds the gate. Not
+    /// the second half when the user chose Remove All Routes after `clears` was read.
+    private func rebuildAllRoutes(unlessClearedSince clears: UInt64) async {
+        await removeAllRoutes()
+        guard routeClears == clears else {
+            log(.info, "Routes not applied again: Remove All Routes came first")
+            return
+        }
+        await applyAllRoutesInternal(sendNotification: false)
     }
 
     // MARK: - Custom Service Management
@@ -7231,6 +7252,11 @@ final class RouteManager: ObservableObject {
     private func addRoute(_ destination: String, gateway: String, isNetwork: Bool = false) async -> Bool {
         // Paused: nothing installs a route, whichever path asks (see Pause.swift).
         guard !isPaused else { return false }
+        // The VPN's gateways, as in the batch add (addRoutesBatchTracked).
+        if protectedVPNGateways.contains(where: { destination == $0 || destination == $0 + "/32" }) {
+            log(.warning, "Refusing a route targeting the VPN gateway \(destination) — protected")
+            return false
+        }
         if let override = addRouteOverrideForTests { return await override(destination, gateway, isNetwork) }
         guard HelperManager.shared.isHelperInstalled else {
             log(.error, "Cannot add route: helper not ready")
@@ -7939,7 +7965,7 @@ extension RouteManager {
         }
         guard !isConfigLoadFailed, !isShuttingDown,
               let target = NetworkProfiles.switchTarget(for: network, in: config) else { return }
-        commitProfileChange(NetworkProfiles.switching(config, to: target), justConnected: justConnected)
+        commitProfileChange(NetworkProfiles.switching(config, to: target), justConnected: justConnected, requested: false)
     }
 
     /// The path monitor saw the network change: the next profile pass reads the router with
@@ -8047,7 +8073,8 @@ extension RouteManager {
 
     /// Saves `next` and, when the settings in use changed, applies them the way a mode switch
     /// does: through the gate, never into a settle wait, never while paused or with no VPN.
-    private func commitProfileChange(_ next: Config, justConnected: Bool = false) {
+    /// `requested`: by the user, not by a network change.
+    private func commitProfileChange(_ next: Config, justConnected: Bool = false, requested: Bool = true) {
         let before = ProfileSettings(capturing: config)
         let fromName = profileName(config.activeProfileId)
         config = next
@@ -8064,6 +8091,8 @@ extension RouteManager {
             await releaseBlocksIfUnwanted()
             await reconcileProxyListeners()
         }
+        // Left to an apply that waits for the router: turning auto-apply off no longer cancels it.
+        if requested { missedApply?.automatic = false }
         if NetworkProfiles.applyAction(vpnConnected: isVPNConnected, justConnected: justConnected,
                                        paused: isPaused, settlePending: reconnectSettleTask != nil || missedApplyStands) == .now {
             applyRoutingModeChange()

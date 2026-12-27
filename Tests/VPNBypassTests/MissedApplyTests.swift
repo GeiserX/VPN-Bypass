@@ -145,6 +145,16 @@ final class MissedApplyTests: XCTestCase {
         let result = await rm.addRoutesBatchTracked(routes: [("10.8.0.1", router, false), (a, router, false)])
         XCTAssertEqual(result.failedDestinations, ["10.8.0.1"])
         XCTAssertEqual(kernel.installed, [a])
+
+        // One entry at a time goes through another add.
+        rm.isVPNConnected = true
+        rm.localGateway = router
+        routerReads([router])
+        kernel.dns["one.example.com"] = ["10.8.0.1", "198.51.100.30"]
+        rm.addDomain("one.example.com")
+        try? await waitUntil(5) { kernel.installed.contains("198.51.100.30") && !rm.isApplyingRoutes }
+        XCTAssertEqual(kernel.installed, [a, "198.51.100.30"], trail)
+        XCTAssertFalse(rm.activeRoutes.contains { $0.destination == "10.8.0.1" })
         rm.vpnGateway = nil
         XCTAssertEqual(rm.protectedVPNGateways, [], "a gone VPN's gateway is still protected")
     }
@@ -306,7 +316,54 @@ final class MissedApplyTests: XCTestCase {
         try await routesAreIn()
     }
 
+    /// A Refresh that finds another operation at work applies nothing, so it settles nothing.
+    func testARefreshThatFindsTheGateTakenKeepsTheMissedApply() async throws {
+        try await connectWithNoRouter()
+        XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
+        routerReads([router])
+        await rm.detectAndApplyRoutesAsync()
+        await rm.waitForBackgroundRefreshForTests()
+        XCTAssertTrue(kernel.installed.isEmpty, trail)
+        XCTAssertNotNil(rm.missedApply, "the apply was lost: " + trail)
+        rm.releaseRouteOperationForTests()
+        await rm.checkVPNStatus()
+        try await routesAreIn()
+    }
+
+    /// Deleting the profile in use is the user's request, whatever auto-apply says later.
+    func testAProfileDeletedWhileWaitingIsAppliedWithAutoApplyOff() async throws {
+        let home = NetworkIdentity(gateway: "192.0.2.254", routerMAC: "3c:84:6a:01:02:03", kind: .wifi)
+        var c = NetworkProfiles.creatingProfile(named: "Home", for: home, in: rm.config)
+        c.domains = [DomainEntry(domain: "home.example.com")]
+        rm.config = c
+        rm.detectNetworkIdentityOverrideForTests = { nil }
+        try await connectWithNoRouter()
+        rm.deleteProfile(try XCTUnwrap(c.activeProfileId))
+        XCTAssertEqual(rm.missedApply?.automatic, false)
+        rm.config.autoApplyOnVPN = false
+        try await passThatReadsTheRouter()
+        try await routesAreIn()
+    }
+
     // The ways out: each leaves nothing to apply.
+
+    /// The mode switch is already on its way when the user removes every route.
+    func testRemoveAllRoutesStopsAModeSwitchOnItsWay() async throws {
+        for reading in [nil, router] {
+            rm.config.routingMode = .vpnOnly
+            rm.isVPNConnected = true
+            rm.vpnInterface = "utun99"
+            rm.localGateway = reading
+            routerReads([reading])
+            vpn("utun99")
+            rm.setRoutingMode(.bypass)
+            await rm.removeAllRoutes(releasingBlocklist: true)
+            try await waitUntil(5) { !rm.isApplyingRoutes }
+            XCTAssertFalse(rm.isApplyingRoutes)
+            XCTAssertNil(rm.missedApply, "Remove All Routes was undone later: " + trail)
+            XCTAssertTrue(kernel.installed.isEmpty, "Remove All Routes was undone: " + trail)
+        }
+    }
 
     func testADropForgetsTheMissedApply() async throws {
         try await connectWithNoRouter()
