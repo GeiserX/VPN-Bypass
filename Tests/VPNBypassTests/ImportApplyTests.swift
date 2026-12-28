@@ -327,6 +327,7 @@ final class ImportApplyTests: XCTestCase {
             await rm.removeAllRoutes(releasingBlocklist: true)
             vpn(up: false)
             await rm.checkVPNStatus()
+            rm.resetSettleStateForTests()   // the last round's drop must not count as a strike
             vpn(up: true)
             try await connectWithTheOldRoutes()
             XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
@@ -340,7 +341,8 @@ final class ImportApplyTests: XCTestCase {
             await rm.checkVPNStatus()
             rm.releaseRouteOperationForTests()
             if turnedOff { rm.config.autoApplyOnVPN = false }
-            try await Task.sleep(nanoseconds: 1_400_000_000)
+            // Longer than the settle wait, which the drop so soon after a write doubles.
+            try await Task.sleep(nanoseconds: turnedOff ? 4_000_000_000 : 1_400_000_000)
             try await settled()
             XCTAssertEqual(kernel.installed, [auto && !turnedOff ? new : old],
                            "auto-apply \(auto), turned off \(turnedOff): " + trail)
