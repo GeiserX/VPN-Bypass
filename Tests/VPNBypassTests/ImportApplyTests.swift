@@ -115,9 +115,10 @@ final class ImportApplyTests: XCTestCase {
         rm.recentLogs.filter { $0.timestamp >= startedAt }.map(\.message).joined(separator: " | ")
     }
 
-    private func waitUntil(_ timeout: TimeInterval = 8, _ condition: () -> Bool) async throws {
+    private func waitUntil(_ timeout: TimeInterval = 15, line: UInt = #line, _ condition: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition() && Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertTrue(condition(), "timed out: " + trail, line: line)
     }
 
     /// Waits until every apply and refresh has ended and stayed ended.
@@ -276,8 +277,9 @@ final class ImportApplyTests: XCTestCase {
         XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
         rm.config.autoApplyOnVPN = auto
         var adds = 0
+        var wroteAt: Date?
         rm.addRoutesBatchOverrideForTests = { [unowned self] routes in
-            if routes.contains(where: { $0.destination == self.new }) { adds += 1 }
+            if routes.contains(where: { $0.destination == self.new }) { adds += 1; wroteAt = wroteAt ?? Date() }
             return self.kernel.add(routes)
         }
         try change()
@@ -285,6 +287,7 @@ final class ImportApplyTests: XCTestCase {
         await rm.checkVPNStatus()
         XCTAssertFalse(rm.isVPNConnected, "precondition: the VPN is down")
         rm.settleDelayOverrideForTests = 1.5
+        let back = Date()
         vpn(up: true)
         if duringThePass {
             var held = true
@@ -297,11 +300,11 @@ final class ImportApplyTests: XCTestCase {
         if !duringThePass { rm.releaseRouteOperationForTests() }
         try await Task.sleep(nanoseconds: 300_000_000)
         await rm.checkVPNStatus()   // another network change right after the connect
-        try await Task.sleep(nanoseconds: 400_000_000)
-        XCTAssertEqual(kernel.installed, [old], "written into a tunnel that had just come up: " + trail)
         try await waitUntil { kernel.installed.contains(new) }
         try await settled()
         try await Task.sleep(nanoseconds: 600_000_000)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(wroteAt).timeIntervalSince(back), 1.5,
+                                    "written into a tunnel that had just come up: " + trail)
         XCTAssertEqual(adds, 1, "the change must be applied once: " + trail)
     }
 
@@ -472,7 +475,9 @@ final class ImportApplyTests: XCTestCase {
         XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
         var file = settings("new.example.com", mode: .vpnOnly)
         file.blockListedWhenVPNDown = true
+        file.autoApplyOnVPN = false   // no connect applies: only the waiting change will
         try importSettings(file)
+        rm.settleDelayOverrideForTests = 1
         vpn(up: false)
         await rm.checkVPNStatus()
         rm.blockedRoutes = [.init(destination: new, gateway: "", source: "new.example.com", timestamp: Date())]
@@ -482,6 +487,8 @@ final class ImportApplyTests: XCTestCase {
         lookupsHeld = true
         lookupsWaiting = 0
         rm.releaseRouteOperationForTests()
+        await rm.checkVPNStatus()   // a status pass while the change waits
+        XCTAssertEqual(rm.blockedRoutes.map(\.destination), [new], "unblocked while the change waited: " + trail)
         try await waitUntil { lookupsWaiting > 0 }
         XCTAssertGreaterThan(lookupsWaiting, 0, "precondition: " + trail)
         XCTAssertEqual(rm.blockedRoutes.map(\.destination), [new], "unblocked before the route was in: " + trail)
@@ -490,6 +497,56 @@ final class ImportApplyTests: XCTestCase {
         try await settled()
         XCTAssertEqual(kernel.installed, catchAlls.union([new]), trail)
         XCTAssertEqual(rm.blockedRoutes.map(\.destination), [], trail)
+    }
+
+    /// Custom mode before and after, with the same Block rule: its address is never unblocked.
+    func testABlockRuleKeptByTheWaitingImportStaysInForce() async throws {
+        let blocked = "203.0.113.9"
+        var file = settings("new.example.com")
+        file.schemaVersion = 2
+        file.routingMode = .custom
+        let block = Route(name: "Block", egress: .block)
+        file.routes = [block]
+        file.rules = [Rule(matchType: .ip, pattern: blocked, routeId: block.id, order: 0)]
+        rm.addBlockRoutesBatchOverrideForTests = { ($0.count, 0, [], nil) }
+        defer { rm.addBlockRoutesBatchOverrideForTests = nil }
+        rm.config = file
+        await rm.checkVPNStatus()
+        try await waitUntil { !rm.ruleBlocks.isEmpty }
+        try await settled()
+        XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
+        try importSettings(file)
+        vpn(up: false)
+        await rm.checkVPNStatus()
+        var removed: [String] = []
+        rm.removeRoutesBatchOverrideForTests = { [unowned self] in removed += $0; return self.kernel.remove($0) }
+        let before = rm.lastUpdate
+        vpn(up: true)
+        await rm.checkVPNStatus()
+        rm.releaseRouteOperationForTests()
+        try await waitUntil { rm.lastUpdate != before }
+        try await settled()
+        XCTAssertEqual(rm.ruleBlocks.map(\.destination), [blocked], trail)
+        XCTAssertFalse(removed.contains(blocked), "unblocked for a while: " + trail)
+    }
+
+    /// The newest request decides: a switch asked for with the VPN up, then an import with it down
+    /// and auto-apply off.
+    func testALaterImportWithTheVPNDownDecides() async throws {
+        try await connectWithTheOldRoutes()
+        XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
+        try importSettings(settings("new.example.com"))
+        vpn(up: false)
+        await rm.checkVPNStatus()
+        var file = settings("new.example.com")
+        file.autoApplyOnVPN = false
+        try importSettings(file)
+        vpn(up: true)
+        await rm.checkVPNStatus()
+        rm.releaseRouteOperationForTests()
+        try await Task.sleep(nanoseconds: 1_400_000_000)
+        try await settled()
+        XCTAssertEqual(kernel.installed, [old], trail)
     }
 
     /// GlobalProtect, where VPN Only is refused, and a flap too short to count as a drop, so
@@ -522,7 +579,9 @@ final class ImportApplyTests: XCTestCase {
             rm.isVPNConnected = false
             rm.vpnInterface = nil
             rm.blockedRoutes = [.init(destination: new, gateway: "", source: "new.example.com", timestamp: Date())]
+            rm.ruleBlocks = [.init(destination: "203.0.113.9", gateway: "", source: "rule", timestamp: Date())]
             try await settled()
+            XCTAssertEqual(rm.ruleBlocks.map(\.destination), [], "Custom mode's block stayed: " + trail)
             XCTAssertEqual(rm.blockedRoutes.map(\.destination), wanted ? [new] : [], "wanted \(wanted): " + trail)
             rm.blockedRoutes = []
         }

@@ -1530,7 +1530,7 @@ final class RouteManager: ObservableObject {
         // holding them back only keeps the sites unreachable.
         runMissedApply()
         await retryUnroutedAddresses()
-        await releaseBlocksIfNoApplyComing(applyPending: reconnectSettleTask != nil || (missedApplyStands && missedApply?.reported == false))
+        await releaseBlocksIfNoApplyComing(applyPending: reconnectSettleTask != nil || pendingModeApply != nil || (missedApplyStands && missedApply?.reported == false))
     }
 
     /// The release above, apart so a test can say whether a settle-gated apply is pending.
@@ -6166,18 +6166,17 @@ final class RouteManager: ObservableObject {
         let requestedAt: Date
         /// Asked for with the VPN up: applied whatever auto-apply says. With the VPN down it is
         /// the next connect's to apply, which auto-apply decides.
-        var withVPN: Bool
+        let withVPN: Bool
     }
 
     /// Rebuilds the routes for the current mode and lists. When another route operation holds the
     /// gate, waits for it instead of dropping the change. `waiting`: the change that waited.
     private func applyRoutingModeChange(_ waiting: SettingsChange? = nil) {
-        var change = waiting ?? SettingsChange(requestedAt: Date(), withVPN: isVPNConnected)
+        let change = waiting ?? SettingsChange(requestedAt: Date(), withVPN: isVPNConnected)
         if isApplyingRoutes || isShuttingDown {
             if isVPNConnected && pendingModeApply == nil && !isShuttingDown {
                 log(.info, "The new settings wait for the current route operation to finish")
             }
-            if pendingModeApply?.withVPN == true { change.withVPN = true }
             pendingModeApply = isShuttingDown ? nil : change
             return
         }
@@ -6221,6 +6220,15 @@ final class RouteManager: ObservableObject {
         }
     }
 
+    /// The blocks the settings in use do not want: VPN Only's, and Custom mode's once another mode
+    /// is on. In Custom mode its own apply sorts out which of its blocks go.
+    private func releaseBlocksOfOldSettings() async {
+        if !Self.usesCustomEngine(schemaVersion: config.schemaVersion, routingMode: config.routingMode) {
+            await releaseRuleBlocks(reason: "Custom mode is off")
+        }
+        await releaseBlocksIfUnwanted()
+    }
+
     private var waitingChangeTask: Task<Void, Never>?
 
     /// Runs the change that still waits (`pendingModeApply`) once the tunnel has settled. The
@@ -6252,14 +6260,11 @@ final class RouteManager: ObservableObject {
         guard isVPNConnected else {
             configChangedAt = Date()
             listsSwitchedSinceCommit = true
-            await releaseBlocksIfUnwanted()
+            await releaseBlocksOfOldSettings()
             return
         }
         await removeAllRoutes(keepingBlocked: keepingBlocked)
-        if keepingBlocked {
-            await releaseRuleBlocks(reason: "the settings changed")
-            await releaseBlocksIfUnwanted()
-        }
+        if keepingBlocked { await releaseBlocksOfOldSettings() }
         guard routeClears == clears else {
             log(.info, "Routes not applied again: Remove All Routes came first")
             return
