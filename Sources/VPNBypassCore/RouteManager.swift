@@ -3308,9 +3308,9 @@ final class RouteManager: ObservableObject {
         // matches what is active (same destination+gateway pairs), re-running
         // delete-before-add for every route is pure churn that pressures the VPN's
         // route monitor — the GlobalProtect teardown trigger — for no benefit. Skip
-        // it on automatic applies. The Refresh button forces a re-assert; the
-        // interface-change and import paths clear activeRoutes first, so this never
-        // blocks a genuine change.
+        // it on automatic applies. The Refresh button, an interface change and a
+        // rebuild (an import, say) force a re-assert, so this never blocks a genuine
+        // change.
         let desiredPairs = Set(routesToAdd.map { "\($0.destination)|\($0.gateway)" })
         let activePairs = Set(listedRoutes.map { "\($0.destination)|\($0.gateway)" })
         if Self.shouldSkipReapply(desiredPairs: desiredPairs, activePairs: activePairs, forceReassert: forceReassert) {
@@ -6257,7 +6257,7 @@ final class RouteManager: ObservableObject {
         }
     }
 
-    /// Takes every route out and applies the lists again, for a caller that holds the gate. Not
+    /// Replaces the routes with those of the current lists, for a caller that holds the gate. Not
     /// the second half when the user chose Remove All Routes after `clears` was read.
     /// `keepingBlocked`: for a change that waited, the blocks the settings still want stay until the
     /// new routes replace them.
@@ -6270,13 +6270,33 @@ final class RouteManager: ObservableObject {
             await releaseBlocksOfOldSettings()
             return
         }
-        await removeAllRoutes(keepingBlocked: keepingBlocked)
-        if keepingBlocked { await releaseBlocksOfOldSettings() }
+        if canSwapInPlace {
+            // The lookups take most of a minute: the routes stay until the new ones are in, and the
+            // commit then takes out what the new lists do not want.
+            cancelAllRetries()
+            await releaseBlocksOfOldSettings()
+        } else {
+            await removeAllRoutes(keepingBlocked: keepingBlocked)
+            if keepingBlocked { await releaseBlocksOfOldSettings() }
+        }
         guard routeClears == clears else {
             log(.info, "Routes not applied again: Remove All Routes came first")
             return
         }
-        await applyAllRoutesInternal(sendNotification: false)
+        // Always written and committed, also when only the names or the hosts entries differ.
+        await applyAllRoutesInternal(sendNotification: false, forceReassert: true)
+    }
+
+    /// Whether the new lists can replace the routes in place. Not after a mode switch (VPN Only's
+    /// catch-alls must go at once), and not when the old routes lead nowhere or the apply would
+    /// stop before its commit: then they are taken out first.
+    private var canSwapInPlace: Bool {
+        guard appliedMode == config.routingMode, lastUpdate != nil, lastUpdate != lastTeardownAt,
+              let localGateway, HelperManager.shared.isHelperInstalled,
+              destinationsOnOldRouter.isEmpty, leftoversOnOldRouter.isEmpty else { return false }
+        guard config.routingMode == .vpnOnly else { return true }
+        guard let vpnGateway, vpnType != .globalProtect else { return false }
+        return listedRoutes.allSatisfy { $0.gateway == localGateway || $0.gateway == vpnGateway }
     }
 
     // MARK: - Custom Service Management
@@ -7433,6 +7453,7 @@ final class RouteManager: ObservableObject {
             joinedOwnerRestorePending = false
             checkJoinedOwners()
         }
+        wildcards.routeLockReleased()
         if let change = pendingModeApply { applyRoutingModeChange(change) }
     }
     
