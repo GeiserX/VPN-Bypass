@@ -516,8 +516,8 @@ final class RouteManager: ObservableObject {
     /// First-seen timestamps for routes that dropped out of the desired set during an
     /// auto-triggered apply (DNS rotation, mostly). See `orphanGraceDecision`.
     private var orphanFirstSeen: [String: Date] = [:]
-    /// Set by a profile switch (`NetworkProfiles.swift`) and cleared by the next commit: the
-    /// old profile's routes did not rotate out of DNS, the switch took them off the list, so
+    /// Set by a profile switch (`NetworkProfiles.swift`) or an import and cleared by the next
+    /// commit: the old routes did not rotate out of DNS, the switch took them off the list, so
     /// that commit deletes them at once instead of keeping them under orphan grace.
     var listsSwitchedSinceCommit = false
     
@@ -1060,16 +1060,11 @@ final class RouteManager: ObservableObject {
 
             log(.success, "Config imported: \(exportData.config.domains.count) domains, \(exportData.config.services.filter { $0.enabled }.count) services enabled")
 
-            // Reconcile live routes if VPN is connected
-            if isVPNConnected && acquireRouteOperation() {
-                let clears = routeClears
-                Task {
-                    defer { releaseRouteOperation() }
-                    await rebuildAllRoutes(unlessClearedSince: clears)
-                }
-            } else if !isVPNConnected {
-                Task { await releaseBlocksIfUnwanted() }
-            }
+            // The imported lists replace the old ones, so the next commit deletes the old routes
+            // at once. A rebuild that must wait for the running operation is not dropped.
+            listsSwitchedSinceCommit = true
+            if !isVPNConnected { Task { await releaseBlocksIfUnwanted() } }
+            applyRoutingModeChange()
             DNSLookupsMonitor.shared.followConfig()
 
             return true
@@ -6149,21 +6144,28 @@ final class RouteManager: ObservableObject {
         applyRoutingModeChange()
     }
 
-    /// A mode switch the gate could not take yet. The operation holding the gate (a DNS refresh,
-    /// say) may still be installing routes for the old mode, so the switch must run after it,
-    /// never be dropped. Drained by releaseRouteOperation.
+    /// A mode switch or an import the gate could not take yet. The operation holding the gate (a
+    /// DNS refresh, say) may still be installing routes for the old settings, so the rebuild must
+    /// run after it, never be dropped. Drained by releaseRouteOperation.
     private var pendingModeApply = false
 
-    /// Rebuilds the routes for the current mode. When another route operation holds the gate,
-    /// waits for it instead of dropping the switch.
+    /// Rebuilds the routes for the current mode and lists. When another route operation holds the
+    /// gate, waits for it instead of dropping the change.
     private func applyRoutingModeChange() {
         guard isVPNConnected else {
+            // The VPN dropped while the change waited: the next connect must apply, however fresh
+            // the old settings' routes look, and delete them at once, though the operation that
+            // held the gate may have committed them since.
+            if pendingModeApply {
+                configChangedAt = Date()
+                listsSwitchedSinceCommit = true
+            }
             pendingModeApply = false
             return
         }
         guard acquireRouteOperation() else {
             if !pendingModeApply && !isShuttingDown {
-                log(.info, "Mode switch waits for the current route operation to finish")
+                log(.info, "The new settings wait for the current route operation to finish")
             }
             pendingModeApply = !isShuttingDown
             return
@@ -6180,7 +6182,7 @@ final class RouteManager: ObservableObject {
             }
             await rebuildAllRoutes(unlessClearedSince: clears)
             if activeRoutes.isEmpty {
-                log(.warning, "No routes applied after mode switch — DNS refresh will retry")
+                log(.warning, "No routes applied after the settings changed — DNS refresh will retry")
             }
         }
     }

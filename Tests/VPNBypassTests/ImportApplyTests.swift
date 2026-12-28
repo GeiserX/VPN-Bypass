@@ -1,0 +1,271 @@
+// ImportApplyTests.swift
+// An imported configuration reaches the routes, also when another route operation is running, the
+// app is paused, or the VPN drops before the import's turn comes.
+
+import XCTest
+@testable import VPNBypassCore
+
+@MainActor
+final class ImportApplyTests: XCTestCase {
+
+    private var rm: RouteManager { RouteManager.shared }
+    private var saved: (config: RouteManager.Config, connected: Bool, iface: String?, gateway: String?, vpnGateway: String?,
+                        type: VPNType?, loading: Bool, helper: HelperState, update: Date?, refresh: Date?)!
+    private var kernel: FakeKernel!
+    private var startedAt = Date()
+    /// While true, a lookup waits: the apply that asked for it keeps the route gate.
+    private var lookupsHeld = false
+    private var lookupsWaiting = 0
+    private let old = "198.51.100.20"
+    private let new = "198.51.100.21"
+    private let router = "192.0.2.1"
+    private let catchAlls: Set<String> = ["0.0.0.0/2", "64.0.0.0/2", "128.0.0.0/2", "192.0.0.0/2"]
+
+    override func setUp() async throws {
+        saved = (rm.config, rm.isVPNConnected, rm.vpnInterface, rm.localGateway, rm.vpnGateway, rm.vpnType,
+                 rm.isLoading, HelperManager.shared.helperState, rm.lastUpdate, rm.lastDNSRefresh)
+        rm.config = settings("old.example.com")
+        rm.resetShutdownStateForTests()
+        rm.resetSettleStateForTests()
+        rm.resetRerouteStateForTests()
+        rm.setMissedApplyForTests(nil)
+        rm.pendingKernelAdds = []
+        rm.activeRoutes = []
+        rm.listsSwitchedSinceCommit = false
+        rm.isVPNConnected = false
+        rm.vpnInterface = nil
+        rm.vpnGateway = nil
+        rm.localGateway = nil
+        rm.isLoading = false
+        rm.lastUpdate = nil
+        rm.lastDNSRefresh = nil
+        HelperManager.shared.helperState = .ready
+        rm.settleDelayOverrideForTests = 0.05
+        kernel = FakeKernel(installed: [])
+        kernel.attach(to: rm)
+        let answers = ["old.example.com": [old], "new.example.com": [new]]
+        kernel.dns = answers
+        lookupsHeld = false
+        lookupsWaiting = 0
+        DNSResolver.resolveOverrideForTests = { [weak self] name in
+            await self?.lookupTurn()
+            return answers[name]
+        }
+        rm.setDNSDiskCacheForTests(answers)
+        rm.detectLocalGatewayOverrideForTests = { [router] in router }
+        vpn(up: true)
+        startedAt = Date()
+    }
+
+    override func tearDown() async throws {
+        lookupsHeld = false
+        try await waitUntil { !rm.isApplyingRoutes && !rm.isLoading }
+        await rm.waitForBackgroundRefreshForTests()
+        await rm.cancelConfigFollowUps()
+        if rm.isPaused { rm.endPause(reason: "test over", apply: false) }
+        DNSResolver.resolveOverrideForTests = nil
+        rm.settleDelayOverrideForTests = nil
+        rm.detectVPNInterfaceOverrideForTests = nil
+        rm.detectLocalGatewayOverrideForTests = nil
+        rm.setMissedApplyForTests(nil)
+        rm.setDNSDiskCacheForTests([:])
+        FakeKernel.detach(from: rm)
+        rm.activeRoutes = []
+        rm.pendingKernelAdds = []
+        rm.listsSwitchedSinceCommit = false
+        rm.config = saved.config
+        rm.isVPNConnected = saved.connected
+        rm.vpnInterface = saved.iface
+        rm.localGateway = saved.gateway
+        rm.vpnGateway = saved.vpnGateway
+        rm.vpnType = saved.type
+        rm.isLoading = saved.loading
+        rm.lastUpdate = saved.update
+        rm.lastDNSRefresh = saved.refresh
+        HelperManager.shared.helperState = saved.helper
+        rm.resetRerouteStateForTests()
+        rm.resetSettleStateForTests()
+        rm.resetShutdownStateForTests()
+    }
+
+    private func settings(_ name: String, mode: RouteManager.RoutingMode = .bypass) -> RouteManager.Config {
+        var c = RouteManager.Config()
+        c.routingMode = mode
+        c.manageHostsFile = false
+        c.autoApplyOnVPN = true
+        c.services = []
+        c.domains = mode == .bypass ? [DomainEntry(domain: name)] : []
+        c.inverseDomains = mode == .vpnOnly ? [DomainEntry(domain: name)] : []
+        return c
+    }
+
+    private func lookupTurn() async {
+        guard lookupsHeld else { return }
+        lookupsWaiting += 1
+        while lookupsHeld { try? await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    private func vpn(up: Bool) {
+        rm.detectVPNInterfaceOverrideForTests = { (up, up ? "utun99" : nil, up ? .wireGuard : nil) }
+    }
+
+    private var trail: String {
+        rm.recentLogs.filter { $0.timestamp >= startedAt }.map(\.message).joined(separator: " | ")
+    }
+
+    private func waitUntil(_ timeout: TimeInterval = 8, _ condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() && Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
+    }
+
+    /// Waits until every apply and refresh has ended and stayed ended.
+    private func settled() async throws {
+        for _ in 0..<3 {
+            try await Task.sleep(nanoseconds: 150_000_000)
+            try await waitUntil { !rm.isApplyingRoutes && !rm.isLoading && rm.pendingReconnectApply == nil }
+            await rm.waitForBackgroundRefreshForTests()
+        }
+    }
+
+    private func connectWithTheOldRoutes() async throws {
+        await rm.checkVPNStatus()
+        try await waitUntil { rm.lastUpdate != nil }
+        try await settled()
+        XCTAssertEqual(kernel.installed, [old], "precondition: " + trail)
+    }
+
+    private func importSettings(_ c: RouteManager.Config) throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("import-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try JSONEncoder().encode(RouteManager.ExportData(version: "test", exportDate: Date(), config: c)).write(to: file)
+        XCTAssertTrue(rm.importConfig(from: file), trail)
+    }
+
+    /// Control: nothing else runs.
+    func testAnImportReplacesTheRoutes() async throws {
+        try await connectWithTheOldRoutes()
+        try importSettings(settings("new.example.com"))
+        try await settled()
+        XCTAssertEqual(kernel.installed, [new], trail)
+    }
+
+    /// An apply for the old lists is looking names up when the file is imported.
+    func testAnImportDuringAnApplyReplacesTheRoutes() async throws {
+        try await connectWithTheOldRoutes()
+        lookupsHeld = true
+        let running = Task { await rm.applyAllRoutes() }
+        try await waitUntil { lookupsWaiting > 0 }
+        XCTAssertTrue(rm.isApplyingRoutes, "precondition: the apply is running")
+        try importSettings(settings("new.example.com"))
+        XCTAssertEqual(kernel.installed, [old], "the import did not wait for its turn")
+        lookupsHeld = false
+        await running.value
+        try await settled()
+        XCTAssertEqual(kernel.installed, [new], "the import was saved, not applied: " + trail)
+        XCTAssertEqual(Set(rm.activeRoutes.map(\.destination)), [new])
+    }
+
+    /// The file also changes the mode.
+    func testAnImportOfVPNOnlyDuringAnOperationIsApplied() async throws {
+        try await connectWithTheOldRoutes()
+        XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
+        try importSettings(settings("new.example.com", mode: .vpnOnly))
+        rm.releaseRouteOperationForTests()
+        try await settled()
+        XCTAssertEqual(kernel.installed, catchAlls.union([new]), trail)
+        XCTAssertEqual(kernel.gateways["0.0.0.0/2"], router)
+        XCTAssertNotEqual(kernel.gateways[new], router, "the listed site goes through the VPN")
+    }
+
+    /// The import ends the pause, so its own apply is what puts routes back.
+    func testAnImportWhilePausedAndBusyPutsRoutesBack() async throws {
+        try await connectWithTheOldRoutes()
+        await rm.pause(for: .untilResume)
+        XCTAssertTrue(rm.isPaused)
+        XCTAssertEqual(kernel.installed, [], "precondition: paused")
+        XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
+        try importSettings(settings("new.example.com"))
+        XCTAssertFalse(rm.isPaused)
+        rm.releaseRouteOperationForTests()
+        try await settled()
+        XCTAssertEqual(kernel.installed, [new], "the pause ended with no routes: " + trail)
+    }
+
+    /// The VPN drops while the import waits, and the apply for the old lists ends after it. The
+    /// routes then look fresh, and a reconnect in Bypass writes nothing when they are.
+    func testAnImportThatWaitedThroughADropIsAppliedOnTheReconnect() async throws {
+        try await connectWithTheOldRoutes()
+        lookupsHeld = true
+        let running = Task { await rm.applyAllRoutes() }
+        try await waitUntil { lookupsWaiting > 0 }
+        try importSettings(settings("new.example.com"))
+        vpn(up: false)
+        await rm.checkVPNStatus()
+        XCTAssertFalse(rm.isVPNConnected, "precondition: the VPN is down")
+        lookupsHeld = false
+        await running.value
+        XCTAssertEqual(kernel.installed, [old], "precondition: the old apply kept its route: " + trail)
+        vpn(up: true)
+        await rm.checkVPNStatus()
+        try await settled()
+        XCTAssertEqual(kernel.installed, [new], "the old routes stayed after the reconnect: " + trail)
+    }
+
+    /// The same, when the operation committed the old lists after the import and before the drop:
+    /// that commit used up the mark that keeps the old routes from being kept as rotated ones.
+    func testAnImportWhoseMarkWasUsedUpBeforeTheDropStillTakesTheOldRoutesOut() async throws {
+        try await connectWithTheOldRoutes()
+        XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
+        try importSettings(settings("new.example.com"))
+        XCTAssertTrue(rm.listsSwitchedSinceCommit, "precondition: the import sets the mark")
+        rm.listsSwitchedSinceCommit = false   // the running operation's commit
+        vpn(up: false)
+        await rm.checkVPNStatus()
+        rm.releaseRouteOperationForTests()
+        vpn(up: true)
+        await rm.checkVPNStatus()
+        try await settled()
+        XCTAssertEqual(kernel.installed, [new], trail)
+    }
+
+    /// With the VPN down the import has nothing to apply yet. The next connect takes the old
+    /// routes out at once instead of keeping them as addresses that DNS rotated.
+    func testAnImportWithTheVPNDownTakesTheOldRoutesOutOnConnect() async throws {
+        try await connectWithTheOldRoutes()
+        vpn(up: false)
+        await rm.checkVPNStatus()
+        XCTAssertEqual(kernel.installed, [old], "precondition: Bypass keeps its routes: " + trail)
+        try importSettings(settings("new.example.com"))
+        vpn(up: true)
+        await rm.checkVPNStatus()
+        try await settled()
+        XCTAssertEqual(kernel.installed, [new], trail)
+    }
+
+    /// Remove All Routes while the import waits: the import must not put routes back.
+    func testRemoveAllRoutesStopsAnImportThatWaits() async throws {
+        try await connectWithTheOldRoutes()
+        XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
+        try importSettings(settings("new.example.com"))
+        await rm.removeAllRoutes(releasingBlocklist: true)
+        rm.releaseRouteOperationForTests()
+        try await settled()
+        XCTAssertEqual(kernel.installed, [], "Remove All Routes was undone: " + trail)
+    }
+
+    /// A pause taken while the import waits holds: nothing is written until Resume.
+    func testAPauseWhileAnImportWaitsHolds() async throws {
+        try await connectWithTheOldRoutes()
+        XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
+        try importSettings(settings("new.example.com"))
+        await rm.pause(for: .untilResume)
+        XCTAssertTrue(rm.isPaused)
+        rm.releaseRouteOperationForTests()
+        try await settled()
+        XCTAssertEqual(kernel.installed, [], "routes were written while paused: " + trail)
+        XCTAssertTrue(rm.resume())
+        try await waitUntil { !kernel.installed.isEmpty }
+        try await settled()
+        XCTAssertEqual(kernel.installed, [new], trail)
+    }
+}
