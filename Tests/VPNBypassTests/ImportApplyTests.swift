@@ -157,6 +157,7 @@ final class ImportApplyTests: XCTestCase {
         try await waitUntil { lookupsWaiting > 0 }
         XCTAssertTrue(rm.isApplyingRoutes, "precondition: the apply is running")
         try importSettings(settings("new.example.com"))
+        try await Task.sleep(nanoseconds: 200_000_000)
         XCTAssertEqual(kernel.installed, [old], "the import did not wait for its turn")
         lookupsHeld = false
         await running.value
@@ -198,6 +199,7 @@ final class ImportApplyTests: XCTestCase {
         lookupsHeld = true
         let running = Task { await rm.applyAllRoutes() }
         try await waitUntil { lookupsWaiting > 0 }
+        XCTAssertTrue(rm.isApplyingRoutes, "precondition: the apply is running")
         try importSettings(settings("new.example.com"))
         vpn(up: false)
         await rm.checkVPNStatus()
@@ -240,6 +242,58 @@ final class ImportApplyTests: XCTestCase {
         await rm.checkVPNStatus()
         try await settled()
         XCTAssertEqual(kernel.installed, [new], trail)
+    }
+
+    /// The VPN drops first, then the file is imported, then the apply for the old lists ends: its
+    /// routes are newer than the import.
+    func testAnImportAfterADropButBeforeTheOldApplyEndsIsApplied() async throws {
+        try await connectWithTheOldRoutes()
+        lookupsHeld = true
+        let running = Task { await rm.applyAllRoutes() }
+        try await waitUntil { lookupsWaiting > 0 }
+        XCTAssertTrue(rm.isApplyingRoutes, "precondition: the apply is running")
+        vpn(up: false)
+        await rm.checkVPNStatus()
+        try importSettings(settings("new.example.com"))
+        let imported = Date()
+        lookupsHeld = false
+        await running.value
+        XCTAssertGreaterThan(try XCTUnwrap(rm.lastUpdate), imported, "precondition: the old apply ended last")
+        XCTAssertEqual(kernel.installed, [old], "precondition: " + trail)
+        vpn(up: true)
+        await rm.checkVPNStatus()
+        try await settled()
+        XCTAssertEqual(kernel.installed, [new], trail)
+    }
+
+    /// The VPN dropped and came back while the import waited behind a refresh: nothing is written
+    /// until the tunnel has settled, with auto-apply off in the file too, for the user asked.
+    func testAnImportThatWaitedThroughAReconnectWaitsForTheTunnelToSettle() async throws {
+        for auto in [true, false] {
+            rm.config = settings("old.example.com")
+            rm.settleDelayOverrideForTests = 0.05
+            await rm.removeAllRoutes(releasingBlocklist: true)
+            vpn(up: false)
+            await rm.checkVPNStatus()
+            vpn(up: true)
+            try await connectWithTheOldRoutes()
+            XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
+            var file = settings("new.example.com")
+            file.autoApplyOnVPN = auto
+            try importSettings(file)
+            vpn(up: false)
+            await rm.checkVPNStatus()
+            rm.settleDelayOverrideForTests = 1
+            vpn(up: true)
+            await rm.checkVPNStatus()
+            rm.releaseRouteOperationForTests()
+            try await Task.sleep(nanoseconds: 400_000_000)
+            XCTAssertEqual(kernel.installed, [old], "written into a tunnel that had just come up: " + trail)
+            try await Task.sleep(nanoseconds: 800_000_000)
+            await rm.checkVPNStatus()   // the 30 s pass
+            try await settled()
+            XCTAssertEqual(kernel.installed, [new], "auto-apply \(auto): " + trail)
+        }
     }
 
     /// Remove All Routes while the import waits: the import must not put routes back.

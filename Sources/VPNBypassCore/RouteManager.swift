@@ -3694,7 +3694,7 @@ final class RouteManager: ObservableObject {
         // Remove All Routes: an apply still waiting for its turn would put them back.
         if releasingBlocklist {
             cancelQueuedApplies()
-            pendingModeApply = false
+            pendingModeApply = nil
             routeClears &+= 1
         }
         // A restore must not start while this runs: it would capture the new epoch, put back a
@@ -6144,33 +6144,40 @@ final class RouteManager: ObservableObject {
         applyRoutingModeChange()
     }
 
-    /// A mode switch or an import the gate could not take yet. The operation holding the gate (a
-    /// DNS refresh, say) may still be installing routes for the old settings, so the rebuild must
+    /// Since when a mode switch or an import waits for the gate. The operation holding it (a DNS
+    /// refresh, say) may still be installing routes for the old settings, so the rebuild must
     /// run after it, never be dropped. Drained by releaseRouteOperation.
-    private var pendingModeApply = false
+    private var pendingModeApply: Date?
 
     /// Rebuilds the routes for the current mode and lists. When another route operation holds the
-    /// gate, waits for it instead of dropping the change.
-    private func applyRoutingModeChange() {
-        guard isVPNConnected else {
-            // The VPN dropped while the change waited: the next connect must apply, however fresh
-            // the old settings' routes look, and delete them at once, though the operation that
-            // held the gate may have committed them since.
-            if pendingModeApply {
-                configChangedAt = Date()
-                listsSwitchedSinceCommit = true
-            }
-            pendingModeApply = false
-            return
-        }
-        guard acquireRouteOperation() else {
-            if !pendingModeApply && !isShuttingDown {
+    /// gate, waits for it instead of dropping the change. `requestedAt`: when a change that waited
+    /// was asked for.
+    private func applyRoutingModeChange(requestedAt: Date = Date()) {
+        if isApplyingRoutes || isShuttingDown {
+            if isVPNConnected && pendingModeApply == nil && !isShuttingDown {
                 log(.info, "The new settings wait for the current route operation to finish")
             }
-            pendingModeApply = !isShuttingDown
+            pendingModeApply = isShuttingDown ? nil : requestedAt
             return
         }
-        pendingModeApply = false
+        let waited = pendingModeApply != nil
+        pendingModeApply = nil
+        if waited {
+            // Should the VPN be down now, or drop again: the next connect must apply, however fresh
+            // the old settings' routes look, and delete them at once. The operation that held the
+            // gate may have committed them since.
+            configChangedAt = Date()
+            listsSwitchedSinceCommit = true
+        }
+        guard isVPNConnected else { return }
+        // The VPN reconnected while the change waited: into a tunnel that has just come up only
+        // the post-connect apply writes, once it has settled.
+        if waited, let connected = lastVPNConnectAt, connected > requestedAt,
+           reconnectSettleTask != nil || !tunnelHasSettled() {
+            noteMissedApply(automatic: false)
+            return
+        }
+        guard acquireRouteOperation() else { return }
         let mode = config.routingMode
         let clears = routeClears
         Task {
@@ -7352,7 +7359,7 @@ final class RouteManager: ObservableObject {
             joinedOwnerRestorePending = false
             checkJoinedOwners()
         }
-        if pendingModeApply { applyRoutingModeChange() }
+        if let requestedAt = pendingModeApply { applyRoutingModeChange(requestedAt: requestedAt) }
     }
     
     private func ensureGateway() async -> String? {
