@@ -52,6 +52,8 @@ final class RouteManager: ObservableObject {
     private var customAddFailures: [ClassicRouteCompiler.Route] = []
     /// The local router those were written for.
     private var customFailuresGateway: String?
+    /// The rules and routes those failures come from: after an edit they may no longer be wanted.
+    private var customFailuresLists: (rules: [Rule], routes: [Route]) = ([], [])
     /// The mode the routes in place were applied in. With the VPN down or auto-apply off a switch
     /// applies nothing, and the new mode's routes are then not failures.
     private var appliedMode: RoutingMode?
@@ -1877,7 +1879,7 @@ final class RouteManager: ObservableObject {
 
     /// Whether the tunnel has been up long enough for a write that is not urgent: longer after
     /// drops that followed our own writes, as for the post-connect apply. Yes with no VPN.
-    private func tunnelHasSettled(now: Date = Date()) -> Bool {
+    func tunnelHasSettled(now: Date = Date()) -> Bool {
         guard isVPNConnected, let upSince = [lastVPNConnectAt, tunnelReturnedAt].compactMap({ $0 }).max() else { return true }
         let strikes = ReconnectSettle.effectiveStrikes(applyKillStrikes, lastStrikeAt: lastApplyKillAt, now: now)
         return now.timeIntervalSince(upSince) >= ReconnectSettle.delay(deferrals: 0, hasInstalledRoutes: true, killStrikes: strikes,
@@ -1977,7 +1979,8 @@ final class RouteManager: ObservableObject {
         switch config.routingMode {
         case .bypass: wanted = .init(routesToAdd: [], allSourceEntries: [])
         case .custom:
-            let routes = customAddFailures.map { route in
+            let lists = customFailuresLists
+            let routes = (config.rules == lists.rules && config.routes == lists.routes ? customAddFailures : []).map { route in
                 ClassicRouteCompiler.Route(destination: route.destination,
                                            gateway: route.gateway == customFailuresGateway ? localGateway ?? route.gateway : route.gateway,
                                            isNetwork: route.isNetwork, source: route.source)
@@ -2052,13 +2055,16 @@ final class RouteManager: ObservableObject {
             await unstrandRoutes(attempted: attempted, addFailed: failed)
             return
         }
-        let added = attempted.subtracting(failed)
+        // An entry or a rule removed during the write: its route comes out again.
+        let unwanted = attempted.subtracting(unrouted.routesToAdd.map(\.destination)).subtracting(activeRoutes.map(\.destination))
+        let added = attempted.subtracting(failed).subtracting(unwanted)
         activeRoutes += all.allSourceEntries.filter { added.contains($0.destination) }
             .map { ActiveRoute(destination: $0.destination, gateway: $0.gateway, source: $0.source, timestamp: Date()) }
         customAddFailures.removeAll { added.contains($0.destination) }
         pendingKernelAdds.subtract(added)
         // An install over a block replaces it.
-        blockedRoutes.removeAll { added.contains($0.destination) }
+        blockedRoutes.removeAll { attempted.contains($0.destination) && !failed.contains($0.destination) }
+        if !unwanted.isEmpty { await unstrandRoutes(attempted: unwanted, addFailed: failed) }
         if !added.isEmpty { log(.success, "Added \(added.count) route(s) that had failed before") }
         if !failed.isEmpty {
             unroutedTried.formUnion(failed)
@@ -3381,6 +3387,7 @@ final class RouteManager: ObservableObject {
     @discardableResult
     private func applyCustomRoutesInternal(useCacheOnly: Bool, sendNotification: Bool, forceReassert: Bool = false) async -> Bool {
         let epoch = routeEpoch
+        let lists = (rules: config.rules, routes: config.routes)
         guard !isPaused else { return false }
 
         guard let gateway = localGateway else {
@@ -3405,12 +3412,17 @@ final class RouteManager: ObservableObject {
         // stays on the OS default, unchanged.
         let pinned = pinnedRoutes
         let links = pinned.isEmpty ? [] : await listVPNLinks()
-        let pinsNow = pins(pinned, links: links), inDoubt = gatewaysInDoubt(links)
+        // The VPN is up, so no tunnel at all is a reading that failed: the pins stay as they were.
+        let unread = links.isEmpty && isVPNConnected
+        let pinsNow = unread ? appliedPins ?? [:] : pins(pinned, links: links), inDoubt = gatewaysInDoubt(links)
         let compiledAll = RouteCompiler.compileAll(
             resolvedRules: resolved,
             routes: config.routes,
             localGateway: gateway,
-            ifaceGatewayForRoute: { route in self.ifaceGateway(for: route, links: links).flatMap { _ in pinsNow[route.id] } }
+            ifaceGatewayForRoute: { route in
+                if !unread { _ = self.ifaceGateway(for: route, links: links) }   // logs a pin that is not up
+                return pinsNow[route.id]
+            }
         )
         var compiled = compiledAll.routes
 
@@ -3496,6 +3508,7 @@ final class RouteManager: ObservableObject {
         customAddFailures = routesToAdd.filter { batchFailedDests.contains($0.destination) }
             .map { .init(destination: $0.destination, gateway: $0.gateway, isNetwork: $0.isNetwork, source: $0.source) }
         customFailuresGateway = gateway
+        customFailuresLists = lists
         // The blocks go in after the routes are committed: the stale-route cleanup above removes by
         // destination, and would take a block just put on an address a rule used to route.
         await applyRuleBlocks(compiledAll.blocks, epoch: epoch)

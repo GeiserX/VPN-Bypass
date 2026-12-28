@@ -371,6 +371,34 @@ final class LeftoverRouteTests: XCTestCase {
         XCTAssertEqual(kernel.gateways[a], office, trail)
     }
 
+    /// The rule goes while the retry of its address is being written, or before it.
+    func testARemovedRulesRouteIsNotPutInByTheRetry() async throws {
+        for during in [true, false] {
+            custom { [] }
+            rm.resetRerouteStateForTests()
+            rm.config.rules[0].routeId = rm.config.routes[0].id
+            refused = [a, b]
+            rm.addRouteOverrideForTests = { _, _, _ in false }
+            await rm.applyAllRoutes()
+            try await connect()
+            XCTAssertEqual(tracked, [], trail)
+            refused = []
+            rm.resetUnroutedRetryForTests()
+            batches = []
+            let write = rm.addRoutesBatchOverrideForTests!
+            rm.addRoutesBatchOverrideForTests = { [rm] routes in
+                rm.config.rules = []
+                return await write(routes)
+            }
+            if !during { rm.config.rules = [] }
+            await rm.checkVPNStatus()
+            rm.addRoutesBatchOverrideForTests = write
+            XCTAssertEqual(batches.isEmpty, !during, trail)
+            XCTAssertEqual(tracked, [], trail)
+            XCTAssertTrue(kernel.installed.isDisjoint(with: [a, b]), "left in the kernel: " + trail)
+        }
+    }
+
     // MARK: - Custom: a route pinned to a second VPN
 
     private func custom(_ links: @escaping () -> [RouteManager.VPNLink]) {
@@ -448,6 +476,17 @@ final class LeftoverRouteTests: XCTestCase {
         XCTAssertEqual(kernel.gateways[a], "iface:utun11")
     }
 
+    /// The tunnels could be read for the check but not for the apply that follows it.
+    func testAnApplyThatCannotReadTheTunnelsKeepsThePinnedRoutes() async throws {
+        var links = [link("utun99", "NetBird"), link("utun11", "WireGuard")]
+        custom { links }
+        try await connect()
+        links = []
+        await rm.applyAllRoutes()
+        XCTAssertEqual(kernel.gateways[a], "iface:utun11", trail)
+        XCTAssertTrue(tracked.isSuperset(of: [a, b]), trail)
+    }
+
     func testARouteThatIsOffFollowsNothing() async throws {
         let main = link("utun99", "NetBird")
         var links = [main, link("utun11", "WireGuard")]
@@ -456,10 +495,12 @@ final class LeftoverRouteTests: XCTestCase {
         try await connect()
         links = [main]
         batches = []
+        let applied = rm.lastUpdate
         await rm.checkVPNStatus()
         try await Task.sleep(nanoseconds: 350_000_000)
         await rm.checkVPNStatus()
-        XCTAssertFalse(trail.contains("Re-routing"), trail)
+        try await waitUntil { !rm.vpnStatusCheckInFlight }
+        XCTAssertEqual(rm.lastUpdate, applied, "applied for a route that is off: " + trail)
         XCTAssertEqual(batches, [])
     }
 
@@ -472,7 +513,7 @@ final class LeftoverRouteTests: XCTestCase {
         links = [up[0]]
         await rm.checkVPNStatus()
         links = up
-        await rm.detectAndApplyRoutesAsync()
+        await rm.applyAllRoutes()
         await rm.waitForBackgroundRefreshForTests()
         try await Task.sleep(nanoseconds: 350_000_000)
         links = [up[0]]
@@ -481,6 +522,17 @@ final class LeftoverRouteTests: XCTestCase {
         try await Task.sleep(nanoseconds: 350_000_000)
         XCTAssertTrue(tracked.contains(a), trail)
         XCTAssertEqual(kernel.gateways[a], "iface:utun11", "moved on one reading: " + trail)
+    }
+
+    /// After one or two such drops, a write that can wait gives the tunnel longer to settle.
+    func testAfterDropsThatFollowedOurWritesTheTunnelSettlesLonger() async throws {
+        try await connect()
+        rm.settleDelayOverrideForTests = 100
+        let soon = Date().addingTimeInterval(150), later = Date().addingTimeInterval(500)
+        XCTAssertTrue(rm.tunnelHasSettled(now: soon))
+        rm.setApplyKillsForTests(1)
+        XCTAssertFalse(rm.tunnelHasSettled(now: soon))
+        XCTAssertTrue(rm.tunnelHasSettled(now: later))
     }
 
     /// After three drops that followed our writes, what can wait waits, for both kinds.
@@ -528,11 +580,14 @@ final class LeftoverRouteTests: XCTestCase {
         try await waitUntil { !rm.isLoading && !rm.isApplyingRoutes }
         await rm.waitForBackgroundRefreshForTests()
         batches = []
+        let applied = rm.lastUpdate
         links = [main, link("utun11", "Tailscale")]
         for _ in 0..<2 {
             await rm.checkVPNStatus()
             try await Task.sleep(nanoseconds: 300_000_000)
         }
+        try await waitUntil { !rm.vpnStatusCheckInFlight }
+        XCTAssertEqual(rm.lastUpdate, applied, "wrote the other routes again for nothing: " + trail)
         XCTAssertEqual(batches, [], trail)
         links = [main, link("utun11", "WireGuard")]
         await rm.checkVPNStatus()
