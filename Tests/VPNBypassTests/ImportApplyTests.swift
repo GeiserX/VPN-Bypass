@@ -585,6 +585,27 @@ final class ImportApplyTests: XCTestCase {
         XCTAssertFalse(removed.contains(blocked), "unblocked for a while: " + trail)
     }
 
+    /// Three drops right after our own writes: what waits for a connect stays held back, as the
+    /// post-connect apply does, though the tunnel has settled.
+    func testAnImportWithTheVPNDownIsHeldBackAfterRepeatedDrops() async throws {
+        try await connectWithTheOldRoutes()
+        XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
+        vpn(up: false)
+        await rm.checkVPNStatus()
+        try importSettings(settings("new.example.com"))
+        rm.setApplyKillsForTests(3)
+        vpn(up: true)
+        await rm.checkVPNStatus()
+        rm.releaseRouteOperationForTests()
+        try await waitUntil { rm.tunnelHasSettled() }
+        try await Task.sleep(nanoseconds: 800_000_000)
+        XCTAssertEqual(kernel.installed, [old], "written during the hold: " + trail)
+        rm.setApplyKillsForTests(0)
+        try await waitUntil { kernel.installed.contains(new) }
+        try await settled()
+        XCTAssertEqual(kernel.installed, [new], trail)
+    }
+
     /// The newest request decides: a switch asked for with the VPN up, then an import with it down
     /// and auto-apply off.
     func testALaterImportWithTheVPNDownDecides() async throws {
