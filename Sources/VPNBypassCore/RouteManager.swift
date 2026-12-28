@@ -6230,8 +6230,8 @@ final class RouteManager: ObservableObject {
         log(.info, "The VPN reconnected meanwhile: the new settings are applied once the tunnel has settled")
         waitingChangeTask = Task { [weak self] in
             while let self, let change = self.pendingModeApply, !self.isShuttingDown {
-                if !self.isVPNConnected || self.isPaused {
-                    self.applyRoutingModeChange(change)
+                if !self.isVPNConnected || self.isPaused || !(change.withVPN || self.config.autoApplyOnVPN) {
+                    self.applyRoutingModeChange(change)   // no longer its turn: this drops it
                 } else if self.reconnectSettleTask == nil, self.tunnelHasSettled(), !self.isApplyingRoutes,
                           !self.isLoading, HelperManager.shared.isHelperInstalled {
                     await self.runSettledApply(requireAutoApply: false)
