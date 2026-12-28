@@ -116,8 +116,9 @@ enum ReconnectSettle {
     /// bound how long a VPN-Only reconnect runs without its forced-via-VPN routes.
     static let maxBackoffDelay: TimeInterval = 240
 
-    static func delay(deferrals: Int, hasInstalledRoutes: Bool, killStrikes: Int = 0) -> TimeInterval {
-        let base = hasInstalledRoutes ? warmDelay : coldDelay
+    static func delay(deferrals: Int, hasInstalledRoutes: Bool, killStrikes: Int = 0,
+                      warm: TimeInterval = warmDelay) -> TimeInterval {
+        let base = hasInstalledRoutes ? warm : coldDelay
         if killStrikes > 0 {
             // We are the suspected killer — the anti-starvation collapse must not apply.
             // min() guards pow against absurd strike counts; the cap lands first anyway.
