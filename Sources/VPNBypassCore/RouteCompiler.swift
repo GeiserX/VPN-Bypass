@@ -224,6 +224,27 @@ enum RouteCompiler {
         return split(network, prefix + 1, around: inside) + split(upper, prefix + 1, around: inside)
     }
 
+    /// Those of `installed` that share an address with one of `wanted`, however each is written: a
+    /// block a rule widens or narrows is still that block.
+    static func overlapping(_ installed: [String], with wanted: [String]) -> Set<String> {
+        func span(_ dest: String) -> (first: UInt32, last: UInt32)? {
+            parseIPv4(dest).map { ($0.network, $0.network | ($0.prefix >= 32 ? 0 : ~UInt32(0) >> $0.prefix)) }
+        }
+        let same = Set(wanted)
+        // By first address, each with the furthest last address so far, for a binary search.
+        var spans = wanted.compactMap(span).sorted { $0.first < $1.first }
+        for i in spans.indices.dropFirst() { spans[i].last = max(spans[i].last, spans[i - 1].last) }
+        return Set(installed.filter { dest in
+            guard !same.contains(dest), let own = span(dest) else { return same.contains(dest) }
+            var low = 0, high = spans.count
+            while low < high {
+                let mid = (low + high) / 2
+                if spans[mid].first <= own.last { low = mid + 1 } else { high = mid }
+            }
+            return low > 0 && spans[low - 1].last >= own.first
+        })
+    }
+
     private static func render(_ network: UInt32, _ prefix: Int) -> String {
         let dotted = [24, 16, 8, 0].map { String((network >> UInt32($0)) & 0xFF) }.joined(separator: ".")
         return prefix == 32 ? dotted : "\(dotted)/\(prefix)"

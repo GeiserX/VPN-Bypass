@@ -459,6 +459,22 @@ final class RebuildLookupTests: XCTestCase {
         XCTAssertFalse(rm.ruleBlocks.contains { $0.destination == blocked }, trail)
     }
 
+    /// VPN Only: the VPN's own DNS server answers only without the catch-alls. A new name that no
+    /// other server knows must still get its route.
+    func testANameOnlyTheVPNsDNSKnowsIsRoutedInVPNOnly() async throws {
+        try await connect(with: settings(before, mode: .vpnOnly), expecting: catchAlls.union([kept, gone]))
+        rm.setDNSDiskCacheForTests(["kept.example.com": [kept]])
+        DNSResolver.resolveOverrideForTests = { [weak self] name in
+            guard let self else { return nil }
+            if name == "kept.example.com" { return [self.kept] }
+            return await MainActor.run { self.kernel.installed.isDisjoint(with: self.catchAlls) } ? [self.added] : nil
+        }
+        try importSettings(settings(after, mode: .vpnOnly))
+        try await waitUntil { kernel.installed == catchAlls.union([kept, added]) }
+        try await settled()
+        XCTAssertEqual(kernel.installed, catchAlls.union([kept, added]), trail)
+    }
+
     /// A Block rule that the new rules keep stays in force through a drop.
     func testADropDuringTheLookupsKeepsABlockTheNewRulesWant() async throws {
         let blocked = "203.0.113.9"
@@ -472,6 +488,30 @@ final class RebuildLookupTests: XCTestCase {
         XCTAssertFalse(removed.contains(blocked), trail)
         XCTAssertEqual(rm.ruleBlocks.map(\.destination), [blocked], trail)
         XCTAssertFalse(kernel.installed.contains(gone), trail)
+    }
+
+    /// The new rules write the block wider: its address stays blocked through the drop.
+    func testADropDuringTheLookupsKeepsABlockTheNewRulesWiden() async throws {
+        let blocked = "203.0.113.9"
+        try await connect(with: customSettings(before, blocking: blocked), expecting: [kept, gone])
+        var file = customSettings(after, blocking: "203.0.113.0/24")
+        file.rules[0].matchType = .cidr
+        file.autoApplyOnVPN = false
+        try await holdTheLookupsOf(file)
+        await vpn(up: false)
+        lookupsHeld = false
+        try await settled()
+        XCTAssertFalse(removed.contains(blocked), trail)
+        XCTAssertEqual(rm.ruleBlocks.map(\.destination), [blocked], trail)
+    }
+
+    func testBlocksOverlapByAddressNotBySpelling() {
+        let wanted = ["10.0.0.0/8", "10.1.0.0/16", "203.0.113.9", "192.0.2.128/25", "2001:db8::1"]
+        let installed = ["10.200.0.1", "203.0.113.0/24", "203.0.113.9", "192.0.2.127", "192.0.2.128", "192.0.2.0/24",
+                         "9.255.255.255", "11.0.0.0/8", "2001:db8::1", "2001:db8::2"]
+        XCTAssertEqual(RouteCompiler.overlapping(installed, with: wanted),
+                       ["10.200.0.1", "203.0.113.0/24", "203.0.113.9", "192.0.2.128", "192.0.2.0/24", "2001:db8::1"])
+        XCTAssertEqual(RouteCompiler.overlapping(installed, with: []), [])
     }
 
     /// The VPN comes back while the old routes are being taken out after a drop: the reconnect finds

@@ -6279,6 +6279,9 @@ final class RouteManager: ObservableObject {
                 rebuildAnswers.merge(answers) { _, new in new }
                 names = namesToRoute().filter { rebuildAnswers[$0] == nil }   // the lists may have changed
             }
+            // VPN Only's old catch-alls can keep the VPN's own DNS server out of reach: a name only
+            // that one knows is asked again once they are out.
+            if config.routingMode == .vpnOnly { rebuildAnswers = rebuildAnswers.filter { !$0.value.isEmpty } }
         }
         guard !isShuttingDown else { return }
         guard routeClears == clears else {
@@ -6323,12 +6326,12 @@ final class RouteManager: ObservableObject {
         let pins = appliedPins ?? [:]
         let wanted = RouteCompiler.compileAll(resolvedRules: await resolveRuleDestinations(useCacheOnly: true), routes: config.routes,
                                               localGateway: localGateway ?? "", ifaceGatewayForRoute: { pins[$0.id] }).blocks
-        let installed = Set(ruleBlocks.map(\.destination))
-        await applyRuleBlocks(wanted.filter { installed.contains($0.destination) })
+        let keep = RouteCompiler.overlapping(ruleBlocks.map(\.destination), with: wanted.map(\.destination))
+        await applyRuleBlocks(ruleBlocks.filter { keep.contains($0.destination) }.map { .init(destination: $0.destination, source: $0.source) })
     }
 
     /// The answers a rebuild looked up before it took the old routes out, for its apply. A name that
-    /// did not answer has an empty list, and is not asked again.
+    /// did not answer has an empty list, and is not asked again (but in VPN Only it is).
     private var rebuildAnswers: [String: [String]] = [:]
     /// The running rebuild's `withVPN`. A network change that brings other lists takes it away.
     private var rebuildIsRequested = false
