@@ -31,6 +31,8 @@ final class ImportApplyTests: XCTestCase {
         rm.setMissedApplyForTests(nil)
         rm.pendingKernelAdds = []
         rm.activeRoutes = []
+        rm.blockedRoutes = []
+        rm.ruleBlocks = []
         rm.listsSwitchedSinceCommit = false
         rm.isVPNConnected = false
         rm.vpnInterface = nil
@@ -266,33 +268,83 @@ final class ImportApplyTests: XCTestCase {
         XCTAssertEqual(kernel.installed, [new], trail)
     }
 
-    /// The VPN dropped and came back while the import waited behind a refresh: nothing is written
-    /// until the tunnel has settled, with auto-apply off in the file too, for the user asked.
+    /// The VPN dropped and came back while a change waited behind an operation. With `auto` off no
+    /// connect applies by itself. `duringThePass`: the operation ends while the status pass that
+    /// finds the VPN back is still reading the router.
+    private func changeThroughAReconnect(auto: Bool, duringThePass: Bool, _ change: () throws -> Void) async throws {
+        try await connectWithTheOldRoutes()
+        XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
+        rm.config.autoApplyOnVPN = auto
+        try change()
+        vpn(up: false)
+        await rm.checkVPNStatus()
+        XCTAssertFalse(rm.isVPNConnected, "precondition: the VPN is down")
+        rm.settleDelayOverrideForTests = 1.5
+        vpn(up: true)
+        if duringThePass {
+            var held = true
+            rm.detectLocalGatewayOverrideForTests = { [rm, router] in
+                if held { held = false; rm.releaseRouteOperationForTests() }
+                return router
+            }
+        }
+        await rm.checkVPNStatus()
+        if !duringThePass { rm.releaseRouteOperationForTests() }
+        let before = kernel.installed
+        try await Task.sleep(nanoseconds: 300_000_000)
+        await rm.checkVPNStatus()   // another network change right after the connect
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertEqual(kernel.installed, before, "written into a tunnel that had just come up: " + trail)
+        try await waitUntil { kernel.installed.contains(new) }
+        try await settled()
+    }
+
     func testAnImportThatWaitedThroughAReconnectWaitsForTheTunnelToSettle() async throws {
-        for auto in [true, false] {
-            rm.config = settings("old.example.com")
-            rm.settleDelayOverrideForTests = 0.05
-            await rm.removeAllRoutes(releasingBlocklist: true)
-            vpn(up: false)
-            await rm.checkVPNStatus()
+        try await changeThroughAReconnect(auto: true, duringThePass: false) { try importSettings(settings("new.example.com")) }
+        XCTAssertEqual(kernel.installed, [new], trail)
+    }
+
+    func testAnImportThatTurnsAutoApplyOffIsAppliedAfterAReconnect() async throws {
+        var file = settings("new.example.com")
+        file.autoApplyOnVPN = false
+        try await changeThroughAReconnect(auto: false, duringThePass: false) { try importSettings(file) }
+        XCTAssertEqual(kernel.installed, [new], trail)
+    }
+
+    func testAnImportReleasedWhileTheReconnectIsReadWaitsToo() async throws {
+        var file = settings("new.example.com")
+        file.autoApplyOnVPN = false
+        try await changeThroughAReconnect(auto: false, duringThePass: true) { try importSettings(file) }
+        XCTAssertEqual(kernel.installed, [new], trail)
+    }
+
+    /// Leaving Custom mode the same way takes its block rules' reject routes out.
+    func testALeftCustomModesBlocksGoAfterAReconnect() async throws {
+        rm.ruleBlocks = [.init(destination: "203.0.113.9", gateway: "", source: "rule", timestamp: Date())]
+        try await changeThroughAReconnect(auto: true, duringThePass: false) { try importSettings(settings("new.example.com")) }
+        XCTAssertEqual(rm.ruleBlocks.map(\.destination), [], trail)
+        XCTAssertEqual(kernel.installed, [new], trail)
+    }
+
+    /// The VPN drops between the import and its rebuild: the blocks that VPN Only put in for the
+    /// drop stay, and go when the imported settings do not want them.
+    func testADropRightAfterAnImportKeepsTheBlocksTheSettingsWant() async throws {
+        for wanted in [true, false] {
             vpn(up: true)
-            try await connectWithTheOldRoutes()
-            XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
-            var file = settings("new.example.com")
-            file.autoApplyOnVPN = auto
+            rm.isVPNConnected = true
+            rm.vpnInterface = "utun99"
+            rm.localGateway = router
+            var file = settings("new.example.com", mode: .vpnOnly)
+            file.blockListedWhenVPNDown = wanted
             try importSettings(file)
+            // The drop, before the rebuild's first step.
             vpn(up: false)
-            await rm.checkVPNStatus()
-            rm.settleDelayOverrideForTests = 1
-            vpn(up: true)
-            await rm.checkVPNStatus()
-            rm.releaseRouteOperationForTests()
-            try await Task.sleep(nanoseconds: 400_000_000)
-            XCTAssertEqual(kernel.installed, [old], "written into a tunnel that had just come up: " + trail)
-            try await Task.sleep(nanoseconds: 800_000_000)
-            await rm.checkVPNStatus()   // the 30 s pass
+            rm.isVPNConnected = false
+            rm.vpnInterface = nil
+            rm.blockedRoutes = [.init(destination: new, gateway: "", source: "new.example.com", timestamp: Date())]
             try await settled()
-            XCTAssertEqual(kernel.installed, [new], "auto-apply \(auto): " + trail)
+            XCTAssertEqual(rm.blockedRoutes.map(\.destination), wanted ? [new] : [], "wanted \(wanted): " + trail)
+            rm.blockedRoutes = []
         }
     }
 
