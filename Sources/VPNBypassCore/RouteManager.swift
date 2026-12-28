@@ -1711,31 +1711,22 @@ final class RouteManager: ObservableObject {
             log(.info, "Settle-gated apply skipped — preconditions changed during the wait")
             return
         }
-        let refusedFromCache = config.routingMode == .vpnOnly && vpnType == .globalProtect
-        // A mode switch or an import that waited is part of this apply too. An apply takes out the
-        // routes the new settings do not want, but not Custom mode's blocks, and one that is
-        // refused takes out nothing.
-        let changeWaited = pendingModeApply != nil
-        if changeWaited {
-            isLoading = true
-            if refusedFromCache {
-                await removeAllRoutes()
-            } else if !Self.usesCustomEngine(schemaVersion: config.schemaVersion, routingMode: config.routingMode) {
-                await releaseRuleBlocks(reason: "the settings changed")
-            }
-            isLoading = false
-            // Remove All Routes or a newer switch took it over meanwhile, or it goes on waiting.
-            guard pendingModeApply != nil, isVPNConnected, !isPaused, !isApplyingRoutes,
-                  reconnectSettleTask == nil else { return }
+        // A mode switch or an import that waited: the whole rebuild, not the apply from the cache,
+        // which would leave out what the new lists have and the cache does not.
+        if pendingModeApply != nil {
             pendingModeApply = nil
+            reconnectDeferrals = 0
+            startRebuild(keepingBlocked: true)
+            return
         }
         guard localGateway != nil else {
-            noteMissedApply(automatic: requireAutoApply && !changeWaited)
+            noteMissedApply(automatic: requireAutoApply)
             return
         }
         missedApply = nil
         reconnectDeferrals = 0
         isLoading = true
+        let refusedFromCache = config.routingMode == .vpnOnly && vpnType == .globalProtect
         let startEpoch = routeEpoch
         if !dnsDiskCache.isEmpty && !refusedFromCache,
            await applyRoutesFromCache(orphanGrace: automatic, forceReassert: forceReassert) {
@@ -6200,6 +6191,11 @@ final class RouteManager: ObservableObject {
             applyWaitingChangeOnceSettled()
             return
         }
+        startRebuild()
+    }
+
+    /// `keepingBlocked`: as in `rebuildAllRoutes`.
+    private func startRebuild(keepingBlocked: Bool = false) {
         guard acquireRouteOperation() else { return }
         let mode = config.routingMode
         let clears = routeClears
@@ -6210,7 +6206,7 @@ final class RouteManager: ObservableObject {
             if mode == .vpnOnly {
                 vpnGateway = await detectVPNGateway()
             }
-            await rebuildAllRoutes(unlessClearedSince: clears)
+            await rebuildAllRoutes(unlessClearedSince: clears, keepingBlocked: keepingBlocked)
             if activeRoutes.isEmpty {
                 log(.warning, "No routes applied after the settings changed — DNS refresh will retry")
             }
@@ -6240,16 +6236,22 @@ final class RouteManager: ObservableObject {
 
     /// Takes every route out and applies the lists again, for a caller that holds the gate. Not
     /// the second half when the user chose Remove All Routes after `clears` was read.
-    private func rebuildAllRoutes(unlessClearedSince clears: UInt64) async {
-        // The VPN dropped before this began: VPN Only's blocks stay while
-        // the settings want them, and the next connect applies.
+    /// `keepingBlocked`: after a reconnect, the blocks VPN Only put in for the drop stay until the
+    /// new routes replace them, while the settings want them.
+    private func rebuildAllRoutes(unlessClearedSince clears: UInt64, keepingBlocked: Bool = false) async {
+        // The VPN dropped before this began: VPN Only's blocks stay while the settings want them,
+        // and the next connect applies.
         guard isVPNConnected else {
             configChangedAt = Date()
             listsSwitchedSinceCommit = true
             await releaseBlocksIfUnwanted()
             return
         }
-        await removeAllRoutes()
+        await removeAllRoutes(keepingBlocked: keepingBlocked)
+        if keepingBlocked {
+            await releaseRuleBlocks(reason: "the settings changed")
+            await releaseBlocksIfUnwanted()
+        }
         guard routeClears == clears else {
             log(.info, "Routes not applied again: Remove All Routes came first")
             return
