@@ -516,8 +516,8 @@ final class RouteManager: ObservableObject {
     /// First-seen timestamps for routes that dropped out of the desired set during an
     /// auto-triggered apply (DNS rotation, mostly). See `orphanGraceDecision`.
     private var orphanFirstSeen: [String: Date] = [:]
-    /// Set by a profile switch (`NetworkProfiles.swift`) and cleared by the next commit: the
-    /// old profile's routes did not rotate out of DNS, the switch took them off the list, so
+    /// Set by a profile switch (`NetworkProfiles.swift`) or an import and cleared by the next
+    /// commit: the old routes did not rotate out of DNS, the switch took them off the list, so
     /// that commit deletes them at once instead of keeping them under orphan grace.
     var listsSwitchedSinceCommit = false
     
@@ -1060,16 +1060,11 @@ final class RouteManager: ObservableObject {
 
             log(.success, "Config imported: \(exportData.config.domains.count) domains, \(exportData.config.services.filter { $0.enabled }.count) services enabled")
 
-            // Reconcile live routes if VPN is connected
-            if isVPNConnected && acquireRouteOperation() {
-                let clears = routeClears
-                Task {
-                    defer { releaseRouteOperation() }
-                    await rebuildAllRoutes(unlessClearedSince: clears)
-                }
-            } else if !isVPNConnected {
-                Task { await releaseBlocksIfUnwanted() }
-            }
+            // The imported lists replace the old ones, so the next commit deletes the old routes
+            // at once. A rebuild that must wait for the running operation is not dropped.
+            listsSwitchedSinceCommit = true
+            if !isVPNConnected { Task { await releaseBlocksIfUnwanted() } }
+            applyRoutingModeChange()
             DNSLookupsMonitor.shared.followConfig()
 
             return true
@@ -1216,6 +1211,8 @@ final class RouteManager: ObservableObject {
         }
 
         isVPNConnected = connected
+        // Before the first await: a change released meanwhile must see that the tunnel is new.
+        if connected && !wasVPNConnected { lastVPNConnectAt = Date() }
         vpnInterface = connected ? interface : nil
         vpnType = connected ? detectedType : nil
         let fetchedTailscaleFingerprint = isVPNConnected ? await currentTailscaleSelfFingerprintIfExitNode() : nil
@@ -1533,7 +1530,7 @@ final class RouteManager: ObservableObject {
         // holding them back only keeps the sites unreachable.
         runMissedApply()
         await retryUnroutedAddresses()
-        await releaseBlocksIfNoApplyComing(applyPending: reconnectSettleTask != nil || (missedApplyStands && missedApply?.reported == false))
+        await releaseBlocksIfNoApplyComing(applyPending: reconnectSettleTask != nil || pendingModeApply != nil || (missedApplyStands && missedApply?.reported == false))
     }
 
     /// The release above, apart so a test can say whether a settle-gated apply is pending.
@@ -1714,6 +1711,20 @@ final class RouteManager: ObservableObject {
             log(.info, "Settle-gated apply skipped — preconditions changed during the wait")
             return
         }
+        // A mode switch or an import that waited: the whole rebuild, not the apply from the cache,
+        // which would leave out what the new lists have and the cache does not.
+        if let change = pendingModeApply {
+            // The tunnel may have been away since this was scheduled, or a newer change may be the
+            // next connect's to apply: the wait goes on, or drops it.
+            guard tunnelHasSettled(), change.withVPN || config.autoApplyOnVPN else {
+                applyWaitingChangeOnceSettled()
+                return
+            }
+            pendingModeApply = nil
+            reconnectDeferrals = 0
+            startRebuild(keepingBlocked: true)
+            return
+        }
         guard localGateway != nil else {
             noteMissedApply(automatic: requireAutoApply)
             return
@@ -1880,10 +1891,13 @@ final class RouteManager: ObservableObject {
         return seen.lastRead.timeIntervalSince(seen.since) >= routerHoldTime(now: now)
     }
 
+    /// When the tunnel last came up, or came back within a suppressed flap.
+    private var tunnelUpSince: Date? { [lastVPNConnectAt, tunnelReturnedAt].compactMap { $0 }.max() }
+
     /// Whether the tunnel has been up long enough for a write that is not urgent: longer after
     /// drops that followed our own writes, as for the post-connect apply. Yes with no VPN.
     func tunnelHasSettled(now: Date = Date()) -> Bool {
-        guard isVPNConnected, let upSince = [lastVPNConnectAt, tunnelReturnedAt].compactMap({ $0 }).max() else { return true }
+        guard isVPNConnected, let upSince = tunnelUpSince else { return true }
         let strikes = ReconnectSettle.effectiveStrikes(applyKillStrikes, lastStrikeAt: lastApplyKillAt, now: now)
         return now.timeIntervalSince(upSince) >= ReconnectSettle.delay(deferrals: 0, hasInstalledRoutes: true, killStrikes: strikes,
                                                                        warm: settleDelayOverrideForTests ?? ReconnectSettle.warmDelay)
@@ -3699,7 +3713,7 @@ final class RouteManager: ObservableObject {
         // Remove All Routes: an apply still waiting for its turn would put them back.
         if releasingBlocklist {
             cancelQueuedApplies()
-            pendingModeApply = false
+            pendingModeApply = nil
             routeClears &+= 1
         }
         // A restore must not start while this runs: it would capture the new epoch, put back a
@@ -6149,26 +6163,53 @@ final class RouteManager: ObservableObject {
         applyRoutingModeChange()
     }
 
-    /// A mode switch the gate could not take yet. The operation holding the gate (a DNS refresh,
-    /// say) may still be installing routes for the old mode, so the switch must run after it,
-    /// never be dropped. Drained by releaseRouteOperation.
-    private var pendingModeApply = false
+    /// A mode switch or an import that waits for the gate. The operation holding it (a DNS
+    /// refresh, say) may still be installing routes for the old settings, so the rebuild must
+    /// run after it, never be dropped. Drained by releaseRouteOperation.
+    private var pendingModeApply: SettingsChange?
 
-    /// Rebuilds the routes for the current mode. When another route operation holds the gate,
-    /// waits for it instead of dropping the switch.
-    private func applyRoutingModeChange() {
-        guard isVPNConnected else {
-            pendingModeApply = false
-            return
-        }
-        guard acquireRouteOperation() else {
-            if !pendingModeApply && !isShuttingDown {
-                log(.info, "Mode switch waits for the current route operation to finish")
+    private struct SettingsChange {
+        let requestedAt: Date
+        /// Asked for with the VPN up: applied whatever auto-apply says. With the VPN down it is
+        /// the next connect's to apply, which auto-apply decides.
+        let withVPN: Bool
+    }
+
+    /// Rebuilds the routes for the current mode and lists. When another route operation holds the
+    /// gate, waits for it instead of dropping the change. `waiting`: the change that waited.
+    private func applyRoutingModeChange(_ waiting: SettingsChange? = nil) {
+        let change = waiting ?? SettingsChange(requestedAt: Date(), withVPN: isVPNConnected)
+        if isApplyingRoutes || isShuttingDown {
+            if isVPNConnected && pendingModeApply == nil && !isShuttingDown {
+                log(.info, "The new settings wait for the current route operation to finish")
             }
-            pendingModeApply = !isShuttingDown
+            pendingModeApply = isShuttingDown ? nil : change
             return
         }
-        pendingModeApply = false
+        let waited = pendingModeApply != nil
+        pendingModeApply = nil
+        if waited {
+            // Should the VPN be down now, or drop again: the next connect must apply, however fresh
+            // the old settings' routes look, and delete them at once. The operation that held the
+            // gate may have committed them since.
+            configChangedAt = Date()
+            listsSwitchedSinceCommit = true
+        }
+        // With no VPN the next connect applies; paused, Resume does.
+        guard isVPNConnected, !(waited && isPaused), change.withVPN || config.autoApplyOnVPN else { return }
+        // The VPN came back while the change waited: nothing is written into a tunnel that has
+        // just come up.
+        if waited, let upSince = tunnelUpSince, upSince > change.requestedAt {
+            pendingModeApply = change
+            applyWaitingChangeOnceSettled()
+            return
+        }
+        startRebuild(keepingBlocked: waited)
+    }
+
+    /// `keepingBlocked`: as in `rebuildAllRoutes`.
+    private func startRebuild(keepingBlocked: Bool = false) {
+        guard acquireRouteOperation() else { return }
         let mode = config.routingMode
         let clears = routeClears
         Task {
@@ -6178,17 +6219,59 @@ final class RouteManager: ObservableObject {
             if mode == .vpnOnly {
                 vpnGateway = await detectVPNGateway()
             }
-            await rebuildAllRoutes(unlessClearedSince: clears)
+            await rebuildAllRoutes(unlessClearedSince: clears, keepingBlocked: keepingBlocked)
             if activeRoutes.isEmpty {
-                log(.warning, "No routes applied after mode switch — DNS refresh will retry")
+                log(.warning, "No routes applied after the settings changed — DNS refresh will retry")
             }
+        }
+    }
+
+    /// The blocks the settings in use do not want: VPN Only's, and Custom mode's once another mode
+    /// is on. In Custom mode its own apply sorts out which of its blocks go.
+    private func releaseBlocksOfOldSettings() async {
+        if !Self.usesCustomEngine(schemaVersion: config.schemaVersion, routingMode: config.routingMode) {
+            await releaseRuleBlocks(reason: "Custom mode is off")
+        }
+        await releaseBlocksIfUnwanted()
+    }
+
+    private var waitingChangeTask: Task<Void, Never>?
+
+    /// Runs the change that still waits (`pendingModeApply`) once the tunnel has settled. The
+    /// post-connect apply takes it over when one is scheduled; with auto-apply off none is.
+    private func applyWaitingChangeOnceSettled() {
+        guard waitingChangeTask == nil else { return }
+        log(.info, "The VPN reconnected meanwhile: the new settings are applied once the tunnel has settled")
+        waitingChangeTask = Task { [weak self] in
+            while let self, let change = self.pendingModeApply, !self.isShuttingDown {
+                if !self.isVPNConnected || self.isPaused || !(change.withVPN || self.config.autoApplyOnVPN) {
+                    self.applyRoutingModeChange(change)   // no longer its turn: this drops it
+                } else if self.reconnectSettleTask == nil, self.tunnelHasSettled(),
+                          change.withVPN || !self.heldBackByStrikes, !self.isApplyingRoutes,
+                          !self.isLoading, HelperManager.shared.isHelperInstalled {
+                    await self.runSettledApply(requireAutoApply: false)
+                }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+            self?.waitingChangeTask = nil
         }
     }
 
     /// Takes every route out and applies the lists again, for a caller that holds the gate. Not
     /// the second half when the user chose Remove All Routes after `clears` was read.
-    private func rebuildAllRoutes(unlessClearedSince clears: UInt64) async {
-        await removeAllRoutes()
+    /// `keepingBlocked`: for a change that waited, the blocks the settings still want stay until the
+    /// new routes replace them.
+    private func rebuildAllRoutes(unlessClearedSince clears: UInt64, keepingBlocked: Bool = false) async {
+        // The VPN dropped before this began: VPN Only's blocks stay while the settings want them,
+        // and the next connect applies.
+        guard isVPNConnected else {
+            configChangedAt = Date()
+            listsSwitchedSinceCommit = true
+            await releaseBlocksOfOldSettings()
+            return
+        }
+        await removeAllRoutes(keepingBlocked: keepingBlocked)
+        if keepingBlocked { await releaseBlocksOfOldSettings() }
         guard routeClears == clears else {
             log(.info, "Routes not applied again: Remove All Routes came first")
             return
@@ -7350,7 +7433,7 @@ final class RouteManager: ObservableObject {
             joinedOwnerRestorePending = false
             checkJoinedOwners()
         }
-        if pendingModeApply { applyRoutingModeChange() }
+        if let change = pendingModeApply { applyRoutingModeChange(change) }
     }
     
     private func ensureGateway() async -> String? {
@@ -7999,6 +8082,8 @@ final class RouteManager: ObservableObject {
     /// or drop leaves behind: a Resume would otherwise wait out its cold delay or back-off.
     func resetSettleStateForTests() {
         lastVPNConnectAt = nil
+        tunnelReturnedAt = nil
+        pendingModeApply = nil
         applyKillStrikes = 0
         lastApplyKillAt = nil
     }
@@ -8679,6 +8764,11 @@ extension RouteManager {
         Task {
             await releaseBlocksIfUnwanted()
             await reconcileProxyListeners()
+        }
+        // A change the user asked for does not carry the lists another network brings: those are
+        // auto-apply's to put in.
+        if !requested, let change = pendingModeApply {
+            pendingModeApply = SettingsChange(requestedAt: change.requestedAt, withVPN: false)
         }
         // Left to an apply that waits for the router: turning auto-apply off no longer cancels it.
         if requested { missedApply?.automatic = false }
