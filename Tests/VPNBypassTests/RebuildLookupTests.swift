@@ -460,10 +460,10 @@ final class RebuildLookupTests: XCTestCase {
     }
 
     /// VPN Only: the VPN's own DNS server answers only without the catch-alls. A new name that no
-    /// other server knows must still get its route.
+    /// other server knows must still get its route, and to its address of now, not a saved one.
     func testANameOnlyTheVPNsDNSKnowsIsRoutedInVPNOnly() async throws {
         try await connect(with: settings(before, mode: .vpnOnly), expecting: catchAlls.union([kept, gone]))
-        rm.setDNSDiskCacheForTests(["kept.example.com": [kept]])
+        rm.setDNSDiskCacheForTests(["kept.example.com": [kept], "added.example.com": ["198.51.100.77"]])
         DNSResolver.resolveOverrideForTests = { [weak self] name in
             guard let self else { return nil }
             if name == "kept.example.com" { return [self.kept] }

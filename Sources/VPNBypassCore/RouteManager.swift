@@ -3650,8 +3650,9 @@ final class RouteManager: ObservableObject {
     /// changed. Cache-update semantics match the custom path's former serial resolver: a
     /// live hit refreshes dnsDiskCache + dnsCache; a miss falls back to the disk cache
     /// for the value without touching dnsCache. `stopIf`: asked between lookups; once true, the
-    /// hosts not asked yet are left out of the map.
-    private func resolveHostsParallel(_ hosts: [String], stopIf: () -> Bool = { false }) async -> (resolved: [String: [String]], failed: [String], cacheDirty: Bool) {
+    /// hosts not asked yet are left out of the map. `cacheAnswers`: whether the disk cache stands in
+    /// for a host that did not answer.
+    private func resolveHostsParallel(_ hosts: [String], cacheAnswers: Bool = true, stopIf: () -> Bool = { false }) async -> (resolved: [String: [String]], failed: [String], cacheDirty: Bool) {
         guard !hosts.isEmpty else { return ([:], [], false) }
         let userDNS = detectedDNSServer
         let fallbackDNS = config.fallbackDNS
@@ -3690,7 +3691,7 @@ final class RouteManager: ObservableObject {
                     dnsDiskCache[r.host] = ips
                     if let first = ips.first { dnsCache[r.host] = first }
                     cacheDirty = true
-                } else if let cached = dnsDiskCache[r.host], !cached.isEmpty {
+                } else if cacheAnswers, let cached = dnsDiskCache[r.host], !cached.isEmpty {
                     resolved[r.host] = cached
                 } else {
                     resolved[r.host] = []
@@ -6275,12 +6276,12 @@ final class RouteManager: ObservableObject {
         if lookedUp {
             var names = namesToRoute()
             while !names.isEmpty, !superseded {
-                let answers = await resolveHostsParallel(names, stopIf: { superseded }).resolved
+                let answers = await resolveHostsParallel(names, cacheAnswers: config.routingMode != .vpnOnly, stopIf: { superseded }).resolved
                 rebuildAnswers.merge(answers) { _, new in new }
                 names = namesToRoute().filter { rebuildAnswers[$0] == nil }   // the lists may have changed
             }
             // VPN Only's old catch-alls can keep the VPN's own DNS server out of reach: a name only
-            // that one knows is asked again once they are out.
+            // that one knows is asked again once they are out, before its saved address is used.
             if config.routingMode == .vpnOnly { rebuildAnswers = rebuildAnswers.filter { !$0.value.isEmpty } }
         }
         guard !isShuttingDown else { return }
