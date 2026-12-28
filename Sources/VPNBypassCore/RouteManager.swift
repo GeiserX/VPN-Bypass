@@ -1722,7 +1722,7 @@ final class RouteManager: ObservableObject {
             }
             pendingModeApply = nil
             reconnectDeferrals = 0
-            startRebuild(keepingBlocked: true)
+            startRebuild(withVPN: change.withVPN, keepingBlocked: true)
             return
         }
         guard localGateway != nil else {
@@ -3207,6 +3207,7 @@ final class RouteManager: ObservableObject {
         // Capture values for nonisolated access
         let userDNS = detectedDNSServer
         let fallbackDNS = config.fallbackDNS
+        let known = rebuildAnswers
 
         // In VPN Only mode, domain-specific routes go through VPN gateway
         let routeGateway = isInverse ? (vpnGateway ?? gateway) : gateway
@@ -3230,7 +3231,7 @@ final class RouteManager: ObservableObject {
                 var next = 0
                 while next < batch.count && next < maxConcurrentResolves {
                     let i = next, item = batch[i]
-                    group.addTask { (i, await DNSResolver.resolveIPsParallel(for: item.domain, userDNS: userDNS, fallbackDNS: fallbackDNS)) }
+                    group.addTask { (i, await Self.lookUp(item.domain, known: known, userDNS: userDNS, fallbackDNS: fallbackDNS)) }
                     next += 1
                 }
                 var results: [(idx: Int, ips: [String]?)] = []
@@ -3238,7 +3239,7 @@ final class RouteManager: ObservableObject {
                     results.append(result)
                     if next < batch.count {
                         let i = next, item = batch[i]
-                        group.addTask { (i, await DNSResolver.resolveIPsParallel(for: item.domain, userDNS: userDNS, fallbackDNS: fallbackDNS)) }
+                        group.addTask { (i, await Self.lookUp(item.domain, known: known, userDNS: userDNS, fallbackDNS: fallbackDNS)) }
                         next += 1
                     }
                 }
@@ -3648,11 +3649,14 @@ final class RouteManager: ObservableObject {
     /// live nor cache — the caller logs + retries them), and whether the disk cache
     /// changed. Cache-update semantics match the custom path's former serial resolver: a
     /// live hit refreshes dnsDiskCache + dnsCache; a miss falls back to the disk cache
-    /// for the value without touching dnsCache.
-    private func resolveHostsParallel(_ hosts: [String]) async -> (resolved: [String: [String]], failed: [String], cacheDirty: Bool) {
+    /// for the value without touching dnsCache. `stopIf`: asked between lookups; once true, the
+    /// hosts not asked yet are left out of the map. `cacheAnswers`: whether the disk cache stands in
+    /// for a host that did not answer.
+    private func resolveHostsParallel(_ hosts: [String], cacheAnswers: Bool = true, stopIf: () -> Bool = { false }) async -> (resolved: [String: [String]], failed: [String], cacheDirty: Bool) {
         guard !hosts.isEmpty else { return ([:], [], false) }
         let userDNS = detectedDNSServer
         let fallbackDNS = config.fallbackDNS
+        let known = rebuildAnswers
         let batchSize = 100  // DNS resolution is truly parallel via GCD (nonisolated)
 
         var resolved: [String: [String]] = [:]
@@ -3660,7 +3664,7 @@ final class RouteManager: ObservableObject {
         var cacheDirty = false
 
         var index = 0
-        while index < hosts.count {
+        while index < hosts.count, !stopIf() {
             let endIndex = min(index + batchSize, hosts.count)
             let batch = Array(hosts[index..<endIndex])
             // A sliding window, as the classic path uses: each host fans out to about five dig/curl
@@ -3671,13 +3675,13 @@ final class RouteManager: ObservableObject {
                 func add() {
                     let host = batch[next]
                     next += 1
-                    group.addTask { (host, await DNSResolver.resolveIPsParallel(for: host, userDNS: userDNS, fallbackDNS: fallbackDNS)) }
+                    group.addTask { (host, await Self.lookUp(host, known: known, userDNS: userDNS, fallbackDNS: fallbackDNS)) }
                 }
                 while next < batch.count && next < maxConcurrentResolves { add() }
                 var results: [(host: String, ips: [String]?)] = []
                 while let r = await group.next() {
                     results.append(r)
-                    if next < batch.count { add() }
+                    if next < batch.count, !stopIf() { add() }
                 }
                 return results
             }
@@ -3687,7 +3691,7 @@ final class RouteManager: ObservableObject {
                     dnsDiskCache[r.host] = ips
                     if let first = ips.first { dnsCache[r.host] = first }
                     cacheDirty = true
-                } else if let cached = dnsDiskCache[r.host], !cached.isEmpty {
+                } else if cacheAnswers, let cached = dnsDiskCache[r.host], !cached.isEmpty {
                     resolved[r.host] = cached
                 } else {
                     resolved[r.host] = []
@@ -6204,11 +6208,11 @@ final class RouteManager: ObservableObject {
             applyWaitingChangeOnceSettled()
             return
         }
-        startRebuild(keepingBlocked: waited)
+        startRebuild(withVPN: change.withVPN, keepingBlocked: waited)
     }
 
-    /// `keepingBlocked`: as in `rebuildAllRoutes`.
-    private func startRebuild(keepingBlocked: Bool = false) {
+    /// `withVPN`, `keepingBlocked`: as in `rebuildAllRoutes`.
+    private func startRebuild(withVPN: Bool, keepingBlocked: Bool) {
         guard acquireRouteOperation() else { return }
         let mode = config.routingMode
         let clears = routeClears
@@ -6219,7 +6223,7 @@ final class RouteManager: ObservableObject {
             if mode == .vpnOnly {
                 vpnGateway = await detectVPNGateway()
             }
-            await rebuildAllRoutes(unlessClearedSince: clears, keepingBlocked: keepingBlocked)
+            await rebuildAllRoutes(unlessClearedSince: clears, withVPN: withVPN, keepingBlocked: keepingBlocked)
             if activeRoutes.isEmpty {
                 log(.warning, "No routes applied after the settings changed — DNS refresh will retry")
             }
@@ -6260,16 +6264,53 @@ final class RouteManager: ObservableObject {
     /// Takes every route out and applies the lists again, for a caller that holds the gate. Not
     /// the second half when the user chose Remove All Routes after `clears` was read.
     /// `keepingBlocked`: for a change that waited, the blocks the settings still want stay until the
-    /// new routes replace them.
-    private func rebuildAllRoutes(unlessClearedSince clears: UInt64, keepingBlocked: Bool = false) async {
-        // The VPN dropped before this began: VPN Only's blocks stay while the settings want them,
-        // and the next connect applies.
-        guard isVPNConnected else {
-            configChangedAt = Date()
-            listsSwitchedSinceCommit = true
-            await releaseBlocksOfOldSettings()
+    /// new routes replace them. `withVPN`: as in `SettingsChange`, should the change have to wait.
+    private func rebuildAllRoutes(unlessClearedSince clears: UInt64, withVPN: Bool = true, keepingBlocked: Bool = false) async {
+        // The lookups can take most of a minute, so they come before the old routes go.
+        let startedAt = Date()
+        let lookedUp = oldRoutesMayStayForTheLookups
+        rebuildIsRequested = withVPN
+        defer { rebuildAnswers = [:] }
+        // A newer change that waits for the gate makes this rebuild pointless.
+        var superseded: Bool { pendingModeApply.map { $0.requestedAt > startedAt } ?? false }
+        if lookedUp {
+            var names = namesToRoute()
+            while !names.isEmpty, !superseded {
+                let answers = await resolveHostsParallel(names, cacheAnswers: config.routingMode != .vpnOnly, stopIf: { superseded }).resolved
+                rebuildAnswers.merge(answers) { _, new in new }
+                names = namesToRoute().filter { rebuildAnswers[$0] == nil }   // the lists may have changed
+            }
+            // VPN Only's old catch-alls can keep the VPN's own DNS server out of reach: a name only
+            // that one knows is asked again once they are out, before its saved address is used.
+            if config.routingMode == .vpnOnly { rebuildAnswers = rebuildAnswers.filter { !$0.value.isEmpty } }
+        }
+        guard !isShuttingDown else { return }
+        guard routeClears == clears else {
+            log(.info, "Routes not applied again: Remove All Routes came first")
             return
         }
+        let reconnected = tunnelUpSince.map { $0 > startedAt } ?? false
+        guard isVPNConnected, !reconnected else {
+            configChangedAt = Date()
+            listsSwitchedSinceCommit = true
+            // The VPN dropped before the old routes went. The next connect applies, or the change
+            // that waits below; with auto-apply off there may be neither, so what the old lists put
+            // in goes now. VPN Only's blocks stay while the settings want them.
+            let asked = superseded ? pendingModeApply?.withVPN == true : rebuildIsRequested
+            if !(isVPNConnected && (asked || config.autoApplyOnVPN)) {
+                if lookedUp {
+                    await releaseUnwantedRuleBlocks()
+                    await removeAllRoutes(keepingBlocked: true)
+                }
+                await releaseBlocksOfOldSettings()
+            }
+            // Back up, maybe while the routes went: nothing is written until the tunnel has settled.
+            if isVPNConnected, !isShuttingDown, routeClears == clears, !superseded {
+                pendingModeApply = SettingsChange(requestedAt: startedAt, withVPN: rebuildIsRequested)
+            }
+            return
+        }
+        guard !superseded else { return }
         await removeAllRoutes(keepingBlocked: keepingBlocked)
         if keepingBlocked { await releaseBlocksOfOldSettings() }
         guard routeClears == clears else {
@@ -6277,6 +6318,50 @@ final class RouteManager: ObservableObject {
             return
         }
         await applyAllRoutesInternal(sendNotification: false)
+    }
+
+    /// Takes out the Block rules' addresses that the rules in use do not want, and puts none in.
+    private func releaseUnwantedRuleBlocks() async {
+        guard !ruleBlocks.isEmpty,
+              Self.usesCustomEngine(schemaVersion: config.schemaVersion, routingMode: config.routingMode) else { return }
+        let pins = appliedPins ?? [:]
+        let wanted = RouteCompiler.compileAll(resolvedRules: await resolveRuleDestinations(useCacheOnly: true), routes: config.routes,
+                                              localGateway: localGateway ?? "", ifaceGatewayForRoute: { pins[$0.id] }).blocks
+        let keep = RouteCompiler.overlapping(ruleBlocks.map(\.destination), with: wanted.map(\.destination))
+        await applyRuleBlocks(ruleBlocks.filter { keep.contains($0.destination) }.map { .init(destination: $0.destination, source: $0.source) })
+    }
+
+    /// The answers a rebuild looked up before it took the old routes out, for its apply. A name that
+    /// did not answer has an empty list, and is not asked again (but in VPN Only it is).
+    private var rebuildAnswers: [String: [String]] = [:]
+    /// The running rebuild's `withVPN`. A network change that brings other lists takes it away.
+    private var rebuildIsRequested = false
+
+    nonisolated private static func lookUp(_ name: String, known: [String: [String]], userDNS: String?, fallbackDNS: [String]) async -> [String]? {
+        if let answer = known[name] { return answer }
+        return await DNSResolver.resolveIPsParallel(for: name, userDNS: userDNS, fallbackDNS: fallbackDNS)
+    }
+
+    /// Whether the old routes do no harm while the new names are looked up. They do when they lead to
+    /// a router or tunnel address no longer in use, and VPN Only's catch-alls do in another mode.
+    private var oldRoutesMayStayForTheLookups: Bool {
+        guard isVPNConnected, !isPaused, let localGateway, !(activeRoutes.isEmpty && ruleBlocks.isEmpty),
+              destinationsOnOldRouter.isEmpty, leftoversOnOldRouter.isEmpty else { return false }
+        guard config.routingMode == .vpnOnly else { return installedCatchAllDestinations.isEmpty }
+        return vpnType != .globalProtect && listedRoutes.allSatisfy { $0.gateway == localGateway || $0.gateway == vpnGateway }
+    }
+
+    /// The names an apply of the current lists looks up.
+    private func namesToRoute() -> [String] {
+        if Self.usesCustomEngine(schemaVersion: config.schemaVersion, routingMode: config.routingMode) {
+            return Array(RuleDestinationBuilder.hostsToResolve(rules: config.rules, services: config.services,
+                                                               geosite: geositeExpansions(), routes: config.routes))
+        }
+        if config.routingMode == .vpnOnly {
+            return Array(Set(config.inverseDomains.filter { $0.enabled && !$0.isWildcard && !$0.isCIDR }.map(\.domain)))
+        }
+        return Array(Set(config.domains.filter { $0.enabled && !$0.isWildcard }.map(\.domain)
+                         + config.services.filter(\.enabled).flatMap(\.resolvableDomains)))
     }
 
     // MARK: - Custom Service Management
@@ -8767,6 +8852,7 @@ extension RouteManager {
         }
         // A change the user asked for does not carry the lists another network brings: those are
         // auto-apply's to put in.
+        if !requested { rebuildIsRequested = false }
         if !requested, let change = pendingModeApply {
             pendingModeApply = SettingsChange(requestedAt: change.requestedAt, withVPN: false)
         }
