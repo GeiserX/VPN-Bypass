@@ -6285,25 +6285,28 @@ final class RouteManager: ObservableObject {
             log(.info, "Routes not applied again: Remove All Routes came first")
             return
         }
-        // The VPN came back meanwhile: nothing is written until the tunnel has settled.
-        if isVPNConnected, let upSince = tunnelUpSince, upSince > startedAt {
-            if !superseded { pendingModeApply = SettingsChange(requestedAt: startedAt, withVPN: rebuildIsRequested) }
-            return
-        }
-        if isVPNConnected, superseded { return }
-        // The VPN dropped before the old routes went: VPN Only's blocks stay while the settings
-        // want them, and the next connect applies. With auto-apply off none does, so what the old
-        // lists put in goes now.
-        guard isVPNConnected else {
+        let reconnected = tunnelUpSince.map { $0 > startedAt } ?? false
+        guard isVPNConnected, !reconnected else {
             configChangedAt = Date()
             listsSwitchedSinceCommit = true
-            if lookedUp {
-                await removeAllRoutes(keepingBlocked: true)
-                await releaseRuleBlocks(reason: "the settings changed")
+            // The VPN dropped before the old routes went. The next connect applies, or the change
+            // that waits below; with auto-apply off there may be neither, so what the old lists put
+            // in goes now. VPN Only's blocks stay while the settings want them.
+            let asked = superseded ? pendingModeApply?.withVPN == true : rebuildIsRequested
+            if !(isVPNConnected && (asked || config.autoApplyOnVPN)) {
+                if lookedUp {
+                    await releaseUnwantedRuleBlocks()
+                    await removeAllRoutes(keepingBlocked: true)
+                }
+                await releaseBlocksOfOldSettings()
             }
-            await releaseBlocksOfOldSettings()
+            // Back up, maybe while the routes went: nothing is written until the tunnel has settled.
+            if isVPNConnected, !isShuttingDown, routeClears == clears, !superseded {
+                pendingModeApply = SettingsChange(requestedAt: startedAt, withVPN: rebuildIsRequested)
+            }
             return
         }
+        guard !superseded else { return }
         await removeAllRoutes(keepingBlocked: keepingBlocked)
         if keepingBlocked { await releaseBlocksOfOldSettings() }
         guard routeClears == clears else {
@@ -6311,6 +6314,17 @@ final class RouteManager: ObservableObject {
             return
         }
         await applyAllRoutesInternal(sendNotification: false)
+    }
+
+    /// Takes out the Block rules' addresses that the rules in use do not want, and puts none in.
+    private func releaseUnwantedRuleBlocks() async {
+        guard !ruleBlocks.isEmpty,
+              Self.usesCustomEngine(schemaVersion: config.schemaVersion, routingMode: config.routingMode) else { return }
+        let pins = appliedPins ?? [:]
+        let wanted = RouteCompiler.compileAll(resolvedRules: await resolveRuleDestinations(useCacheOnly: true), routes: config.routes,
+                                              localGateway: localGateway ?? "", ifaceGatewayForRoute: { pins[$0.id] }).blocks
+        let installed = Set(ruleBlocks.map(\.destination))
+        await applyRuleBlocks(wanted.filter { installed.contains($0.destination) })
     }
 
     /// The answers a rebuild looked up before it took the old routes out, for its apply. A name that

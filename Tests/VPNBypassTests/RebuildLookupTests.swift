@@ -459,6 +459,39 @@ final class RebuildLookupTests: XCTestCase {
         XCTAssertFalse(rm.ruleBlocks.contains { $0.destination == blocked }, trail)
     }
 
+    /// A Block rule that the new rules keep stays in force through a drop.
+    func testADropDuringTheLookupsKeepsABlockTheNewRulesWant() async throws {
+        let blocked = "203.0.113.9"
+        try await connect(with: customSettings(before, blocking: blocked), expecting: [kept, gone])
+        var file = customSettings(after, blocking: blocked)
+        file.autoApplyOnVPN = false
+        try await holdTheLookupsOf(file)
+        await vpn(up: false)
+        lookupsHeld = false
+        try await settled()
+        XCTAssertFalse(removed.contains(blocked), trail)
+        XCTAssertEqual(rm.ruleBlocks.map(\.destination), [blocked], trail)
+        XCTAssertFalse(kernel.installed.contains(gone), trail)
+    }
+
+    /// The VPN comes back while the old routes are being taken out after a drop: the reconnect finds
+    /// the gate held, so the rebuild itself has to leave the new lists to the settled tunnel.
+    func testAReconnectWhileTheOldRoutesGoStillAppliesTheNewLists() async throws {
+        try await connect(with: settings(before), expecting: [kept, gone])
+        try await holdTheLookupsOf(settings(after))
+        await vpn(up: false)
+        var cameBack = false
+        rm.removeRoutesBatchOverrideForTests = { [unowned self] in
+            if !cameBack { cameBack = true; await self.vpn(up: true) }
+            return self.kernel.remove($0)
+        }
+        lookupsHeld = false
+        try await waitUntil { kernel.installed == [kept, added] }
+        XCTAssertTrue(cameBack)
+        try await settled()
+        XCTAssertEqual(kernel.installed, [kept, added], trail)
+    }
+
     /// Only a Block rule is in, no route: it stays in force during the lookups.
     func testABlockAloneStaysDuringTheLookups() async throws {
         let blocked = "203.0.113.9"
@@ -497,5 +530,6 @@ final class RebuildLookupTests: XCTestCase {
         try await Task.sleep(nanoseconds: 1_400_000_000)
         try await settled()
         XCTAssertFalse(kernel.installed.contains(added), trail)
+        XCTAssertFalse(kernel.installed.contains(gone), "a site neither list has: " + trail)
     }
 }
