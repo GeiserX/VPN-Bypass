@@ -356,4 +356,146 @@ final class RebuildLookupTests: XCTestCase {
         try await settled()
         XCTAssertEqual(kernel.installed, [kept, added], trail)
     }
+
+    private func holdTheLookupsOf(_ c: RouteManager.Config) async throws {
+        lookupsHeld = true
+        try importSettings(c)
+        try await waitUntil { lookupsWaiting > 0 }
+    }
+
+    private func vpn(up: Bool) async {
+        rm.detectVPNInterfaceOverrideForTests = { (up, up ? "utun99" : nil, up ? .wireGuard : nil) }
+        await rm.checkVPNStatus()
+    }
+
+    /// Drop, reconnect, Remove All Routes: the import must not come back after it.
+    func testRemoveAllRoutesAfterAReconnectDuringTheLookupsWins() async throws {
+        try await connect(with: settings(before), expecting: [kept, gone])
+        var file = settings(after)
+        file.autoApplyOnVPN = false
+        try await holdTheLookupsOf(file)
+        await vpn(up: false)
+        await vpn(up: true)
+        await rm.removeAllRoutes(releasingBlocklist: true)
+        lookupsHeld = false
+        try await Task.sleep(nanoseconds: 700_000_000)
+        try await settled()
+        XCTAssertEqual(kernel.installed, [], trail)
+    }
+
+    /// VPN Only is left during its own import's lookups: the names not asked yet no longer matter,
+    /// and the catch-alls go before the next lookups.
+    func testLeavingVPNOnlyDuringTheLookupsEndsThem() async throws {
+        try await connect(with: settings(before, mode: .vpnOnly), expecting: catchAlls.union([kept, gone]))
+        let many = (0..<60).map { "n\($0).example.com" }
+        try await holdTheLookupsOf(settings(many, mode: .vpnOnly))
+        try importSettings(settings(after))
+        let askedBefore = lookupsWaiting
+        var asked: Set<String> = []
+        var duringTheNextLookups: Set<String>?
+        DNSResolver.resolveOverrideForTests = { [weak self] name in
+            await MainActor.run {
+                asked.insert(name)
+                if name == "added.example.com" { duringTheNextLookups = self?.kernel.installed }
+            }
+            return self.map { s in ["kept.example.com": [s.kept], "added.example.com": [s.added]] }?[name]
+        }
+        lookupsHeld = false
+        try await settled()
+        XCTAssertLessThan(askedBefore, many.count, "precondition: not all were asked at once")
+        XCTAssertTrue(asked.isDisjoint(with: many), "went on with the old lookups: \(asked.count)")
+        XCTAssertEqual(duringTheNextLookups, [], trail)
+        XCTAssertEqual(kernel.installed, [kept, added], trail)
+    }
+
+    /// Another import during the lookups: its names are looked up before the old routes go, too.
+    func testASecondImportDuringTheLookupsLeavesNoLookupForTheGap() async throws {
+        try await connect(with: settings(before), expecting: [kept, gone])
+        try await holdTheLookupsOf(settings(["gone.example.com"]))
+        try importSettings(settings(after))
+        lookupsHeld = false
+        try await settled()
+        XCTAssertEqual(lookupsInTheGap, 0, trail)
+        XCTAssertEqual(kernel.installed, [kept, added], trail)
+    }
+
+    /// An entry added during the lookups is looked up before the old routes go.
+    func testANameAddedDuringTheLookupsIsLookedUpBeforeTheOldRoutesGo() async throws {
+        try await connect(with: settings(before), expecting: [kept, gone])
+        try await holdTheLookupsOf(settings(["kept.example.com"]))
+        rm.config.domains.append(DomainEntry(domain: "added.example.com"))
+        lookupsHeld = false
+        try await settled()
+        XCTAssertEqual(lookupsInTheGap, 0, trail)
+        XCTAssertEqual(kernel.installed, [kept, added], trail)
+    }
+
+    /// With auto-apply off no connect cleans up: a drop during the lookups must not keep a site that
+    /// the new lists do not have.
+    func testADropDuringTheLookupsWithAutoApplyOffTakesTheOldRoutesOut() async throws {
+        try await connect(with: settings(before), expecting: [kept, gone])
+        var file = settings(after)
+        file.autoApplyOnVPN = false
+        try await holdTheLookupsOf(file)
+        await vpn(up: false)
+        lookupsHeld = false
+        try await settled()
+        await vpn(up: true)
+        try await settled()
+        XCTAssertFalse(kernel.installed.contains(gone), trail)
+        XCTAssertFalse(rm.activeRoutes.contains { $0.destination == gone })
+    }
+
+    /// The same for a Block rule the new rules do not have.
+    func testADropDuringTheLookupsTakesARemovedBlockOut() async throws {
+        let blocked = "203.0.113.9"
+        try await connect(with: customSettings(before, blocking: blocked), expecting: [kept, gone])
+        var file = customSettings(after, blocking: "203.0.113.10")
+        file.autoApplyOnVPN = false
+        try await holdTheLookupsOf(file)
+        await vpn(up: false)
+        lookupsHeld = false
+        try await settled()
+        XCTAssertFalse(rm.ruleBlocks.contains { $0.destination == blocked }, trail)
+    }
+
+    /// Only a Block rule is in, no route: it stays in force during the lookups.
+    func testABlockAloneStaysDuringTheLookups() async throws {
+        let blocked = "203.0.113.9"
+        rm.config = customSettings([], blocking: blocked)
+        await rm.checkVPNStatus()
+        try await waitUntil { !rm.ruleBlocks.isEmpty }
+        try await settled()
+        removed = []
+        try await holdTheLookupsOf(customSettings(after, blocking: blocked))
+        XCTAssertFalse(removed.contains(blocked), trail)
+        lookupsHeld = false
+        try await settled()
+        XCTAssertEqual(rm.ruleBlocks.map(\.destination), [blocked], trail)
+        XCTAssertEqual(kernel.installed, [kept, added], trail)
+    }
+
+    /// A reconnect on another network during the lookups brings that network's lists. With auto-apply
+    /// off they are not applied, though the change that was running had been asked for.
+    func testAnotherNetworksListsAreNotAppliedForTheRunningChange() async throws {
+        let home = NetworkIdentity(gateway: "192.0.2.254", routerMAC: "3c:84:6a:01:02:03", kind: .wifi)
+        let away = NetworkIdentity(gateway: "192.0.2.1", routerMAC: "3c:84:6a:01:02:04", kind: .wifi)
+        rm.detectNetworkIdentityOverrideForTests = { home }
+        defer { rm.detectNetworkIdentityOverrideForTests = nil }
+        try await connect(with: settings(before), expecting: [kept, gone])
+        var base = settings(["added.example.com"])
+        base.autoApplyOnVPN = false
+        var file = NetworkProfiles.creatingProfile(named: "Home", for: home, in: base)
+        file.domains = [DomainEntry(domain: "kept.example.com")]
+        try await holdTheLookupsOf(file)
+        rm.detectVPNInterfaceOverrideForTests = { (false, nil, nil) }
+        await rm.checkVPNStatus()
+        rm.detectNetworkIdentityOverrideForTests = { away }
+        await vpn(up: true)
+        try await waitUntil { rm.config.domains.map(\.domain) == ["added.example.com"] }
+        lookupsHeld = false
+        try await Task.sleep(nanoseconds: 1_400_000_000)
+        try await settled()
+        XCTAssertFalse(kernel.installed.contains(added), trail)
+    }
 }

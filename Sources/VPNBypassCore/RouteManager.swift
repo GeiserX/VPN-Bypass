@@ -3649,8 +3649,9 @@ final class RouteManager: ObservableObject {
     /// live nor cache — the caller logs + retries them), and whether the disk cache
     /// changed. Cache-update semantics match the custom path's former serial resolver: a
     /// live hit refreshes dnsDiskCache + dnsCache; a miss falls back to the disk cache
-    /// for the value without touching dnsCache.
-    private func resolveHostsParallel(_ hosts: [String]) async -> (resolved: [String: [String]], failed: [String], cacheDirty: Bool) {
+    /// for the value without touching dnsCache. `stopIf`: asked between lookups; once true, the
+    /// hosts not asked yet are left out of the map.
+    private func resolveHostsParallel(_ hosts: [String], stopIf: () -> Bool = { false }) async -> (resolved: [String: [String]], failed: [String], cacheDirty: Bool) {
         guard !hosts.isEmpty else { return ([:], [], false) }
         let userDNS = detectedDNSServer
         let fallbackDNS = config.fallbackDNS
@@ -3662,7 +3663,7 @@ final class RouteManager: ObservableObject {
         var cacheDirty = false
 
         var index = 0
-        while index < hosts.count {
+        while index < hosts.count, !stopIf() {
             let endIndex = min(index + batchSize, hosts.count)
             let batch = Array(hosts[index..<endIndex])
             // A sliding window, as the classic path uses: each host fans out to about five dig/curl
@@ -3679,7 +3680,7 @@ final class RouteManager: ObservableObject {
                 var results: [(host: String, ips: [String]?)] = []
                 while let r = await group.next() {
                     results.append(r)
-                    if next < batch.count { add() }
+                    if next < batch.count, !stopIf() { add() }
                 }
                 return results
             }
@@ -6266,19 +6267,40 @@ final class RouteManager: ObservableObject {
     private func rebuildAllRoutes(unlessClearedSince clears: UInt64, withVPN: Bool = true, keepingBlocked: Bool = false) async {
         // The lookups can take most of a minute, so they come before the old routes go.
         let startedAt = Date()
-        if oldRoutesMayStayForTheLookups { rebuildAnswers = await resolveHostsParallel(namesToRoute()).resolved }
+        let lookedUp = oldRoutesMayStayForTheLookups
+        rebuildIsRequested = withVPN
         defer { rebuildAnswers = [:] }
+        // A newer change that waits for the gate makes this rebuild pointless.
+        var superseded: Bool { pendingModeApply.map { $0.requestedAt > startedAt } ?? false }
+        if lookedUp {
+            var names = namesToRoute()
+            while !names.isEmpty, !superseded {
+                let answers = await resolveHostsParallel(names, stopIf: { superseded }).resolved
+                rebuildAnswers.merge(answers) { _, new in new }
+                names = namesToRoute().filter { rebuildAnswers[$0] == nil }   // the lists may have changed
+            }
+        }
         guard !isShuttingDown else { return }
-        // The VPN came back meanwhile: nothing is written until the tunnel has settled.
-        if isVPNConnected, let upSince = tunnelUpSince, upSince > startedAt {
-            if pendingModeApply == nil { pendingModeApply = SettingsChange(requestedAt: startedAt, withVPN: withVPN) }
+        guard routeClears == clears else {
+            log(.info, "Routes not applied again: Remove All Routes came first")
             return
         }
-        // The VPN dropped before this began: VPN Only's blocks stay while the settings want them,
-        // and the next connect applies.
+        // The VPN came back meanwhile: nothing is written until the tunnel has settled.
+        if isVPNConnected, let upSince = tunnelUpSince, upSince > startedAt {
+            if !superseded { pendingModeApply = SettingsChange(requestedAt: startedAt, withVPN: rebuildIsRequested) }
+            return
+        }
+        if isVPNConnected, superseded { return }
+        // The VPN dropped before the old routes went: VPN Only's blocks stay while the settings
+        // want them, and the next connect applies. With auto-apply off none does, so what the old
+        // lists put in goes now.
         guard isVPNConnected else {
             configChangedAt = Date()
             listsSwitchedSinceCommit = true
+            if lookedUp {
+                await removeAllRoutes(keepingBlocked: true)
+                await releaseRuleBlocks(reason: "the settings changed")
+            }
             await releaseBlocksOfOldSettings()
             return
         }
@@ -6294,6 +6316,8 @@ final class RouteManager: ObservableObject {
     /// The answers a rebuild looked up before it took the old routes out, for its apply. A name that
     /// did not answer has an empty list, and is not asked again.
     private var rebuildAnswers: [String: [String]] = [:]
+    /// The running rebuild's `withVPN`. A network change that brings other lists takes it away.
+    private var rebuildIsRequested = false
 
     nonisolated private static func lookUp(_ name: String, known: [String: [String]], userDNS: String?, fallbackDNS: [String]) async -> [String]? {
         if let answer = known[name] { return answer }
@@ -6303,7 +6327,7 @@ final class RouteManager: ObservableObject {
     /// Whether the old routes do no harm while the new names are looked up. They do when they lead to
     /// a router or tunnel address no longer in use, and VPN Only's catch-alls do in another mode.
     private var oldRoutesMayStayForTheLookups: Bool {
-        guard isVPNConnected, !isPaused, let localGateway, !listedRoutes.isEmpty,
+        guard isVPNConnected, !isPaused, let localGateway, !(activeRoutes.isEmpty && ruleBlocks.isEmpty),
               destinationsOnOldRouter.isEmpty, leftoversOnOldRouter.isEmpty else { return false }
         guard config.routingMode == .vpnOnly else { return installedCatchAllDestinations.isEmpty }
         return vpnType != .globalProtect && listedRoutes.allSatisfy { $0.gateway == localGateway || $0.gateway == vpnGateway }
@@ -8810,6 +8834,7 @@ extension RouteManager {
         }
         // A change the user asked for does not carry the lists another network brings: those are
         // auto-apply's to put in.
+        if !requested { rebuildIsRequested = false }
         if !requested, let change = pendingModeApply {
             pendingModeApply = SettingsChange(requestedAt: change.requestedAt, withVPN: false)
         }
