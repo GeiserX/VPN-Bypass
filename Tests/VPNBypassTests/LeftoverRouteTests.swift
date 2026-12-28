@@ -351,6 +351,39 @@ final class LeftoverRouteTests: XCTestCase {
         XCTAssertEqual(rm.activeRoutes.filter { $0.destination == b }.map(\.source), ["listed.example.com"], trail)
     }
 
+    /// An imported list has another site on the same address.
+    func testASiteReplacedDuringTheRetryLeavesTheRouteToTheNewOne() async throws {
+        rm.setDNSDiskCacheForTests(["listed.example.com": [a, b], "also.example.com": [a, b]])
+        refused = [b]
+        rm.addRouteOverrideForTests = { _, _, _ in false }
+        try await connect()
+        refused = []
+        rm.resetUnroutedRetryForTests()
+        let write = rm.addRoutesBatchOverrideForTests!
+        rm.addRoutesBatchOverrideForTests = { [rm] routes in
+            rm.config.inverseDomains = [DomainEntry(domain: "also.example.com")]
+            return await write(routes)
+        }
+        await rm.checkVPNStatus()
+        rm.addRoutesBatchOverrideForTests = write
+        XCTAssertTrue(kernel.installed.contains(b), trail)
+        XCTAssertEqual(rm.activeRoutes.filter { $0.destination == b }.map(\.source), ["also.example.com"], trail)
+    }
+
+    /// A DNS refresh put the route in over the block, the VPN drops, and the new block fails.
+    func testADropTakesOutARouteThatReplacedABlock() async throws {
+        refused = [b]
+        rm.addRouteOverrideForTests = { _, _, _ in false }
+        try await connect()
+        _ = kernel.add(b, gateway: "iface:utun99")
+        rm.activeRoutes.append(.init(destination: b, gateway: "iface:utun99", source: "listed.example.com", timestamp: Date()))
+        rm.addBlockRoutesBatchOverrideForTests = { (0, $0.count, $0, "refused") }
+        await rm.blockListedAddresses()
+        await rm.removeAllRoutes(keepingBlocked: true)
+        XCTAssertFalse(kernel.installed.contains(b), "left in the kernel: " + trail)
+        XCTAssertEqual(rm.blockedDestinations, [], "shown as blocked")
+    }
+
     /// The retries got rare with the block setting off, and then it goes on.
     func testTurningTheBlocksOnDoesNotWaitForTheRetry() async throws {
         rm.config.blockListedWhenVPNDown = false
@@ -562,6 +595,22 @@ final class LeftoverRouteTests: XCTestCase {
         XCTAssertFalse(kernel.installed.contains(a), trail)
     }
 
+    /// The same with another pin left, while the tunnels cannot be read.
+    func testAPinChangedToTheMainVPNLetsItsRoutesGoWithoutAReading() async throws {
+        let other = "198.51.100.77"
+        var links = [link("utun99", "NetBird"), link("utun11", "WireGuard"), link("utun12", "ZeroTier")]
+        custom { links }
+        let third = Route(name: "Third", egress: .vpnDefault, vpnSelector: VPNSelector(kind: .interface, interfaceName: "utun12"))
+        rm.config.routes.append(third)
+        rm.config.rules.append(Rule(matchType: .ip, pattern: other, routeId: third.id, order: 1))
+        try await connect()
+        XCTAssertEqual(tracked, [a, b, other], trail)
+        rm.config.routes[1].vpnSelector = nil
+        links = []
+        await rm.applyAllRoutes()
+        XCTAssertEqual(tracked, [other], trail)
+    }
+
     /// Tailscale took the pin's number, and then the tunnels cannot be read for an apply with a new address.
     func testAFailedReadingForgetsNoDoubt() async throws {
         let main = link("utun99", "NetBird"), new = "198.51.100.79"
@@ -577,6 +626,19 @@ final class LeftoverRouteTests: XCTestCase {
         await rm.applyAllRoutes()
         XCTAssertFalse(batches.joined().contains(new), "written into Tailscale: " + trail)
         XCTAssertTrue(tracked.contains(a) && !tracked.contains(new), trail)
+    }
+
+    /// After Remove All there is nothing to keep, so an apply without a reading writes no pin.
+    func testAFailedReadingAfterRemoveAllWritesNoPin() async throws {
+        var links = [link("utun99", "NetBird"), link("utun11", "WireGuard")]
+        custom { links }
+        try await connect()
+        await rm.removeAllRoutes()
+        links = []
+        batches = []
+        await rm.applyAllRoutes()
+        XCTAssertEqual(batches.joined().sorted(), [], trail)
+        XCTAssertEqual(tracked, [], trail)
     }
 
     func testARouteThatIsOffFollowsNothing() async throws {

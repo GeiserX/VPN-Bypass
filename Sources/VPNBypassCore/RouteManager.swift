@@ -1579,6 +1579,9 @@ final class RouteManager: ObservableObject {
         }
         let destinations = Array(Set(wanted.map(\.destination))).sorted()
         guard !destinations.isEmpty else { return }
+        // A block that a DNS refresh replaced with a route: if the new block fails, the teardown
+        // must see the route.
+        blockedRoutes.removeAll { tracked.contains($0.destination) }
         let result = await addBlockRoutesBatchVia(destinations)
         let blocked = Set(destinations).subtracting(result.failedDestinations)
         let already = blockedDestinations
@@ -2060,10 +2063,10 @@ final class RouteManager: ObservableObject {
         // An entry or a rule removed during the write: its route comes out again.
         let now = unrouted
         let unwanted = attempted.subtracting(now.routesToAdd.map(\.destination)).subtracting(activeRoutes.map(\.destination))
-        let owners = Set(now.allSourceEntries.map { "\($0.destination)|\($0.source)" })
+        let written = Dictionary(missing.map { ($0.destination, $0.gateway) }, uniquingKeysWith: { first, _ in first })
         let added = attempted.subtracting(failed).subtracting(unwanted)
-        activeRoutes += all.allSourceEntries.filter { added.contains($0.destination) && owners.contains("\($0.destination)|\($0.source)") }
-            .map { ActiveRoute(destination: $0.destination, gateway: $0.gateway, source: $0.source, timestamp: Date()) }
+        activeRoutes += now.allSourceEntries.filter { added.contains($0.destination) }
+            .map { ActiveRoute(destination: $0.destination, gateway: written[$0.destination] ?? $0.gateway, source: $0.source, timestamp: Date()) }
         customAddFailures.removeAll { added.contains($0.destination) }
         pendingKernelAdds.subtract(added)
         // An install over a block replaces it.
@@ -3418,9 +3421,9 @@ final class RouteManager: ObservableObject {
         // stays on the OS default, unchanged.
         let pinned = pinnedRoutes
         let links = pinned.isEmpty ? [] : await listVPNLinks()
-        // The VPN is up, so no tunnel at all is a reading that failed: the pins stay as they were.
+        // The VPN is up, so no tunnel at all is a reading that failed: the routes in place stay.
         // So does what was in doubt about them.
-        let unread = !pinned.isEmpty && links.isEmpty && isVPNConnected
+        let unread = !pinned.isEmpty && links.isEmpty && isVPNConnected && lastUpdate != lastTeardownAt
         let pinsNow = unread ? (appliedPins ?? [:]).filter { pin in pinned.contains { $0.id == pin.key } } : pins(pinned, links: links)
         let inDoubt = unread ? unsureGateways : gatewaysInDoubt(links)
         let compiledAll = RouteCompiler.compileAll(
