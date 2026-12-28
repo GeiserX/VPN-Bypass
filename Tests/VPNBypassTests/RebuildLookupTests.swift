@@ -1,12 +1,12 @@
-// RebuildInPlaceTests.swift
-// New lists in the same mode replace the routes in place: a site on both lists is never without its
-// route while the names are looked up. Where the old routes must not stay, they go first.
+// RebuildLookupTests.swift
+// New lists: their names are looked up while the old routes are still in, and only then are the routes
+// replaced. Where the old routes must not stay, they go first.
 
 import XCTest
 @testable import VPNBypassCore
 
 @MainActor
-final class RebuildInPlaceTests: XCTestCase {
+final class RebuildLookupTests: XCTestCase {
 
     private var rm: RouteManager { RouteManager.shared }
     private var saved: (config: RouteManager.Config, connected: Bool, iface: String?, gateway: String?, vpnGateway: String?,
@@ -17,6 +17,8 @@ final class RebuildInPlaceTests: XCTestCase {
     private var lookupsHeld = false
     private var lookupsWaiting = 0
     private var removed: [String] = []
+    /// Lookups made while no route was in: each of them lengthens the gap.
+    private var lookupsInTheGap = 0
     private let kept = "198.51.100.20"
     private let gone = "198.51.100.21"
     private let added = "198.51.100.22"
@@ -49,6 +51,7 @@ final class RebuildInPlaceTests: XCTestCase {
         kernel = FakeKernel(installed: [])
         kernel.attach(to: rm)
         removed = []
+        lookupsInTheGap = 0
         rm.removeRoutesBatchOverrideForTests = { [unowned self] in self.removed += $0; return self.kernel.remove($0) }
         rm.addBlockRoutesBatchOverrideForTests = { ($0.count, 0, [], nil) }
         let answers = ["kept.example.com": [kept], "gone.example.com": [gone], "added.example.com": [added]]
@@ -121,6 +124,7 @@ final class RebuildInPlaceTests: XCTestCase {
     }
 
     private func lookupTurn() async {
+        if kernel.installed.isEmpty { lookupsInTheGap += 1 }
         guard lookupsHeld else { return }
         lookupsWaiting += 1
         while lookupsHeld { try? await Task.sleep(nanoseconds: 10_000_000) }
@@ -151,6 +155,7 @@ final class RebuildInPlaceTests: XCTestCase {
         try await settled()
         XCTAssertEqual(kernel.installed, routes, "precondition: " + trail)
         removed = []
+        lookupsInTheGap = 0
     }
 
     private func importSettings(_ c: RouteManager.Config) throws {
@@ -171,32 +176,36 @@ final class RebuildInPlaceTests: XCTestCase {
         return meanwhile
     }
 
-    func testAnImportInBypassLeavesNoGap() async throws {
+    func testAnImportInBypassKeepsTheRoutesDuringTheLookups() async throws {
         try await connect(with: settings(before), expecting: [kept, gone])
         let meanwhile = try await installedDuringTheLookups { try importSettings(settings(after)) }
         XCTAssertEqual(meanwhile, [kept, gone], "listed sites went through the VPN: " + trail)
-        XCTAssertFalse(removed.contains(kept), trail)
+        XCTAssertEqual(lookupsInTheGap, 0, trail)
         XCTAssertEqual(kernel.installed, [kept, added], trail)
         XCTAssertEqual(Set(rm.activeRoutes.map(\.destination)), [kept, added])
     }
 
     /// The catch-alls stay too: without them everything goes through the VPN.
-    func testAnImportInVPNOnlyLeavesNoGap() async throws {
+    func testAnImportInVPNOnlyKeepsTheRoutesDuringTheLookups() async throws {
         try await connect(with: settings(before, mode: .vpnOnly), expecting: catchAlls.union([kept, gone]))
         let meanwhile = try await installedDuringTheLookups { try importSettings(settings(after, mode: .vpnOnly)) }
         XCTAssertEqual(meanwhile, catchAlls.union([kept, gone]), trail)
-        XCTAssertTrue(catchAlls.isDisjoint(with: removed), trail)
+        XCTAssertEqual(lookupsInTheGap, 0, trail)
         XCTAssertEqual(kernel.installed, catchAlls.union([kept, added]), trail)
     }
 
-    func testAnImportInCustomModeLeavesNoGapAndKeepsItsBlocks() async throws {
+    func testAnImportInCustomModeKeepsRoutesAndBlocksDuringTheLookups() async throws {
         let blocked = "203.0.113.9"
         try await connect(with: customSettings(before, blocking: blocked), expecting: [kept, gone])
         XCTAssertEqual(rm.ruleBlocks.map(\.destination), [blocked], "precondition: " + trail)
-        let meanwhile = try await installedDuringTheLookups { try importSettings(customSettings(after, blocking: blocked)) }
-        XCTAssertEqual(meanwhile, [kept, gone], trail)
-        XCTAssertFalse(removed.contains(blocked), "unblocked for a while: " + trail)
-        XCTAssertFalse(removed.contains(kept), trail)
+        lookupsHeld = true
+        try importSettings(customSettings(after, blocking: blocked))
+        try await waitUntil { lookupsWaiting > 0 }
+        XCTAssertEqual(kernel.installed, [kept, gone], trail)
+        XCTAssertFalse(removed.contains(blocked), "unblocked during the lookups: " + trail)
+        lookupsHeld = false
+        try await settled()
+        XCTAssertEqual(lookupsInTheGap, 0, trail)
         XCTAssertEqual(kernel.installed, [kept, added], trail)
         XCTAssertEqual(rm.ruleBlocks.map(\.destination), [blocked], trail)
     }
@@ -265,35 +274,86 @@ final class RebuildInPlaceTests: XCTestCase {
         XCTAssertNil(rm.pendingRetryTasks["gone.example.com"])
     }
 
-    /// Addresses learned for a wildcard go when the new lists do not have it, and stay when they do.
-    func testLearnedRoutesFollowTheNewLists() async throws {
-        let droppedIP = "198.51.100.30", keptIP = "198.51.100.31"
-        try await connect(with: settings(before + ["*.dropped.example.com", "*.stays.example.com"]), expecting: [kept, gone])
-        for (ip, source) in [(droppedIP, "*.dropped.example.com"), (keptIP, "*.stays.example.com")] {
-            _ = kernel.add(ip, gateway: router)
-            rm.activeRoutes.append(.init(destination: ip, gateway: router, source: source, timestamp: Date()))
+    /// The mode left VPN Only while an apply of it ran: that apply commits after the switch.
+    func testLeavingVPNOnlyDuringItsApplyTakesTheCatchAllsOutBeforeTheNextLookups() async throws {
+        try await connect(with: settings(before, mode: .vpnOnly), expecting: catchAlls.union([kept, gone]))
+        lookupsHeld = true
+        let running = Task { await rm.applyAllRoutes() }
+        try await waitUntil { lookupsWaiting > 0 }
+        try importSettings(settings(after))
+        var duringTheNextLookups: Set<String>?
+        DNSResolver.resolveOverrideForTests = { [weak self] name in
+            await MainActor.run {
+                if name == "added.example.com" { duringTheNextLookups = self?.kernel.installed }
+            }
+            return self.map { s in ["kept.example.com": [s.kept], "added.example.com": [s.added]] }?[name]
         }
-        let meanwhile = try await installedDuringTheLookups { try importSettings(settings(after + ["*.stays.example.com"])) }
-        XCTAssertEqual(meanwhile, [kept, gone, droppedIP, keptIP], trail)
-        try await waitUntil(3) { !kernel.installed.contains(droppedIP) }
+        lookupsHeld = false
+        await running.value
         try await settled()
-        XCTAssertEqual(kernel.installed, [kept, added, keptIP], trail)
-        XCTAssertFalse(removed.contains(keptIP), trail)
+        XCTAssertEqual(duringTheNextLookups, [], trail)
+        XCTAssertEqual(kernel.installed, [kept, added], trail)
     }
 
-    /// The cleanup of learned routes comes while a route operation runs: it is done when that ends.
-    func testLearnedRoutesGoWhenTheRouteLockIsReleased() async throws {
-        let learned = "198.51.100.30"
-        try await connect(with: settings(before + ["*.dropped.example.com"]), expecting: [kept, gone])
-        _ = kernel.add(learned, gateway: router)
-        rm.activeRoutes.append(.init(destination: learned, gateway: router, source: "*.dropped.example.com", timestamp: Date()))
-        XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
-        rm.config = settings(before)
-        rm.wildcards.requestSync()
-        try await Task.sleep(nanoseconds: 500_000_000)
-        XCTAssertTrue(kernel.installed.contains(learned), "precondition: the lock is taken")
-        rm.releaseRouteOperationForTests()
-        try await waitUntil(3) { !kernel.installed.contains(learned) }
-        XCTAssertEqual(kernel.installed, [kept, gone], trail)
+    /// A name that does not answer is asked once, not again with the routes out.
+    func testANameWithoutAnAnswerIsNotAskedAgain() async throws {
+        try await connect(with: settings(before), expecting: [kept, gone])
+        try importSettings(settings(after + ["silent.example.com"]))
+        try await settled()
+        XCTAssertEqual(lookupsInTheGap, 0, trail)
+        XCTAssertEqual(kernel.installed, [kept, added], trail)
+    }
+
+    /// The VPN drops and comes back during the lookups: nothing is written until the tunnel settled.
+    func testAReconnectDuringTheLookupsWaitsForTheTunnelToSettle() async throws {
+        try await connect(with: settings(before), expecting: [kept, gone])
+        lookupsHeld = true
+        try importSettings(settings(after))
+        try await waitUntil { lookupsWaiting > 0 }
+        rm.detectVPNInterfaceOverrideForTests = { (false, nil, nil) }
+        await rm.checkVPNStatus()
+        rm.settleDelayOverrideForTests = 1.5
+        rm.detectVPNInterfaceOverrideForTests = { (true, "utun99", .wireGuard) }
+        await rm.checkVPNStatus()
+        let upAt = Date()
+        lookupsHeld = false
+        try await waitUntil { kernel.installed.contains(added) }
+        XCTAssertGreaterThan(Date().timeIntervalSince(upAt), 1.4, trail)
+        try await settled()
+        XCTAssertEqual(kernel.installed, [kept, added], trail)
+    }
+
+    /// The VPN drops during the lookups and stays down: the next connect applies the new lists.
+    func testADropDuringTheLookupsLeavesTheListsToTheNextConnect() async throws {
+        try await connect(with: settings(before), expecting: [kept, gone])
+        lookupsHeld = true
+        try importSettings(settings(after))
+        try await waitUntil { lookupsWaiting > 0 }
+        rm.detectVPNInterfaceOverrideForTests = { (false, nil, nil) }
+        await rm.checkVPNStatus()
+        lookupsHeld = false
+        try await settled()
+        XCTAssertFalse(kernel.installed.contains(added), trail)
+        rm.detectVPNInterfaceOverrideForTests = { (true, "utun99", .wireGuard) }
+        await rm.checkVPNStatus()
+        try await waitUntil { kernel.installed.contains(added) }
+        try await settled()
+        XCTAssertEqual(kernel.installed, [kept, added], trail)
+    }
+
+    /// A pause during the lookups holds.
+    func testAPauseDuringTheLookupsHolds() async throws {
+        try await connect(with: settings(before), expecting: [kept, gone])
+        lookupsHeld = true
+        try importSettings(settings(after))
+        try await waitUntil { lookupsWaiting > 0 }
+        await rm.pause(for: .untilResume)
+        lookupsHeld = false
+        try await settled()
+        XCTAssertEqual(kernel.installed, [], trail)
+        XCTAssertTrue(rm.resume())
+        try await waitUntil { !kernel.installed.isEmpty }
+        try await settled()
+        XCTAssertEqual(kernel.installed, [kept, added], trail)
     }
 }

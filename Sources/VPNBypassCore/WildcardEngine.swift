@@ -1046,25 +1046,13 @@ final class WildcardEngine {
         manager.log(.info, "Wildcards: \(gone.count) learned route(s) expired after a day unused")
     }
 
-    private var removalWaitsForTheLock = false
-
-    /// The route lock is free: a removal that found it busy runs now.
-    func routeLockReleased() {
-        guard removalWaitsForTheLock else { return }
-        removalWaitsForTheLock = false
-        requestSync()
-    }
-
     /// Removes the learned entries `matches` picks, and their kernel routes unless another
-    /// entry still needs the address. False when the route lock was busy; its release retries.
+    /// entry still needs the address. False when the route lock was busy; the next pass retries.
     @discardableResult
     private func removeLearned(_ matches: (RouteManager.ActiveRoute) -> Bool) async -> Bool {
         let doomed = manager.activeRoutes.filter { RouteManager.isLearnedWildcardRoute($0) && matches($0) }
         guard !doomed.isEmpty else { return true }
-        guard manager.acquireRouteOperation() else {
-            removalWaitsForTheLock = true
-            return false
-        }
+        guard manager.acquireRouteOperation() else { return false }
         defer { manager.releaseRouteOperation() }
         let doomedIDs = Set(doomed.map(\.id))
         let stillNeeded = Set(manager.activeRoutes.filter { !doomedIDs.contains($0.id) }.map(\.destination))
