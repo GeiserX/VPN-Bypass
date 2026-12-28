@@ -317,6 +317,31 @@ final class ImportApplyTests: XCTestCase {
         XCTAssertEqual(kernel.installed, [new], trail)
     }
 
+    /// Imported with the VPN down and auto-apply off: no connect applies it, also when an old
+    /// operation ends only after the reconnect. With auto-apply on, the connect does.
+    func testAnImportWithTheVPNDownFollowsAutoApply() async throws {
+        for auto in [false, true] {
+            rm.config = settings("old.example.com")
+            await rm.removeAllRoutes(releasingBlocklist: true)
+            vpn(up: false)
+            await rm.checkVPNStatus()
+            vpn(up: true)
+            try await connectWithTheOldRoutes()
+            XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
+            vpn(up: false)
+            await rm.checkVPNStatus()
+            var file = settings("new.example.com")
+            file.autoApplyOnVPN = auto
+            try importSettings(file)
+            vpn(up: true)
+            await rm.checkVPNStatus()
+            rm.releaseRouteOperationForTests()
+            try await Task.sleep(nanoseconds: 700_000_000)
+            try await settled()
+            XCTAssertEqual(kernel.installed, [auto ? new : old], "auto-apply \(auto): " + trail)
+        }
+    }
+
     func testAnImportReleasedWhileTheReconnectIsReadWaitsToo() async throws {
         var file = settings("new.example.com")
         file.autoApplyOnVPN = false
