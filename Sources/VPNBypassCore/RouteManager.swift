@@ -2044,7 +2044,9 @@ final class RouteManager: ObservableObject {
             return
         }
         let everyOne = Date() >= nextUnroutedRetry
-        let missing = all.routesToAdd.filter { !unsure.contains($0.gateway) && (everyOne || !unroutedTried.contains($0.destination)) }
+        // One without a route or a block goes outside the VPN: it does not wait.
+        let waiting = unroutedTried.subtracting(heldForTheirRoute.subtracting(blockedDestinations))
+        let missing = all.routesToAdd.filter { !unsure.contains($0.gateway) && (everyOne || !waiting.contains($0.destination)) }
         guard !missing.isEmpty, acquireRouteOperation() else { return }
         defer { releaseRouteOperation() }
         let epoch = routeEpoch
@@ -2056,9 +2058,11 @@ final class RouteManager: ObservableObject {
             return
         }
         // An entry or a rule removed during the write: its route comes out again.
-        let unwanted = attempted.subtracting(unrouted.routesToAdd.map(\.destination)).subtracting(activeRoutes.map(\.destination))
+        let now = unrouted
+        let unwanted = attempted.subtracting(now.routesToAdd.map(\.destination)).subtracting(activeRoutes.map(\.destination))
+        let owners = Set(now.allSourceEntries.map { "\($0.destination)|\($0.source)" })
         let added = attempted.subtracting(failed).subtracting(unwanted)
-        activeRoutes += all.allSourceEntries.filter { added.contains($0.destination) }
+        activeRoutes += all.allSourceEntries.filter { added.contains($0.destination) && owners.contains("\($0.destination)|\($0.source)") }
             .map { ActiveRoute(destination: $0.destination, gateway: $0.gateway, source: $0.source, timestamp: Date()) }
         customAddFailures.removeAll { added.contains($0.destination) }
         pendingKernelAdds.subtract(added)
@@ -2076,8 +2080,6 @@ final class RouteManager: ObservableObject {
                 unroutedRetries += 1
             }
             await blockUnrouted(addFailed: failed, epoch: epoch)
-            // One without a route or a block goes outside the VPN: the next pass tries it again.
-            unroutedTried.subtract(heldForTheirRoute.subtracting(blockedDestinations))
         }
         if !added.isEmpty, config.manageHostsFile, routeEpoch == epoch { await updateHostsFile() }
     }
@@ -2104,9 +2106,13 @@ final class RouteManager: ObservableObject {
         }
         // Taken out for the add and not put back: no longer blocked, so it is not shown as such.
         let lost = toBlock.intersection(already).subtracting(blocked)
-        if !lost.isEmpty, let table = (reconcileTableForTests ?? RouteKernel.currentTable)() {
-            let inKernel = Set(table.filter(\.isOurBlock).map(\.destinationString))
-            blockedRoutes.removeAll { lost.contains($0.destination) && !inKernel.contains($0.destination) }
+        if !lost.isEmpty {
+            if let table = (reconcileTableForTests ?? RouteKernel.currentTable)() {
+                let inKernel = Set(table.filter(\.isOurBlock).map(\.destinationString))
+                blockedRoutes.removeAll { lost.contains($0.destination) && !inKernel.contains($0.destination) }
+            } else {
+                unroutedTried.subtract(lost)   // it can be open, so the next pass tries it again
+            }
         }
         if !new.isEmpty { log(.warning, "Blocked \(new.count) listed address(es) until their VPN route can be added") }
         // The routes were taken out during the batch, with the VPN still up: no block stays behind.
@@ -3413,8 +3419,10 @@ final class RouteManager: ObservableObject {
         let pinned = pinnedRoutes
         let links = pinned.isEmpty ? [] : await listVPNLinks()
         // The VPN is up, so no tunnel at all is a reading that failed: the pins stay as they were.
-        let unread = links.isEmpty && isVPNConnected
-        let pinsNow = unread ? appliedPins ?? [:] : pins(pinned, links: links), inDoubt = gatewaysInDoubt(links)
+        // So does what was in doubt about them.
+        let unread = !pinned.isEmpty && links.isEmpty && isVPNConnected
+        let pinsNow = unread ? (appliedPins ?? [:]).filter { pin in pinned.contains { $0.id == pin.key } } : pins(pinned, links: links)
+        let inDoubt = unread ? unsureGateways : gatewaysInDoubt(links)
         let compiledAll = RouteCompiler.compileAll(
             resolvedRules: resolved,
             routes: config.routes,
@@ -3712,11 +3720,12 @@ final class RouteManager: ObservableObject {
         // Sweep the union of what the model tracks AND what was pushed to the kernel but
         // never committed (pendingKernelAdds) — the latter is invisible to the model by
         // design of the epoch guard, and was the strand mechanism on 2026-08-07. A block is
-        // never in it: removal is by destination, so a block's address would lose its block.
+        // never in it: removal is by destination, so a block's address would lose its block. When
+        // the blocks go too, one that a DNS refresh replaced with a route is that route.
         // Per-app routes (`app:`) are left out: they go only through the guarded delete, below.
         let destinations = Array(Set(activeRoutes.filter { !AppRouteSource.isAppRoute($0.source) }.map { $0.destination })
             .union(pendingKernelAdds)
-            .subtracting(blockedDestinations))
+            .subtracting(keepingBlocked ? blockedDestinations : blockedDestinations.subtracting(activeRoutes.map(\.destination))))
 
         var failedDests: Set<String> = []
         // What each address was routed for, read before the model forgets it.

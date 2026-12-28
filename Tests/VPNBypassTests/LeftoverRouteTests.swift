@@ -332,6 +332,69 @@ final class LeftoverRouteTests: XCTestCase {
         XCTAssertEqual(rm.activeRoutes.filter { $0.destination == b }.map(\.source).sorted(), both, trail)
     }
 
+    /// Two sites share the address, and one goes while the retry is being written.
+    func testASiteRemovedDuringTheRetryOwnsNoRoute() async throws {
+        rm.config.inverseDomains.append(DomainEntry(domain: "also.example.com"))
+        rm.setDNSDiskCacheForTests(["listed.example.com": [a, b], "also.example.com": [a, b]])
+        refused = [b]
+        rm.addRouteOverrideForTests = { _, _, _ in false }
+        try await connect()
+        refused = []
+        rm.resetUnroutedRetryForTests()
+        let write = rm.addRoutesBatchOverrideForTests!
+        rm.addRoutesBatchOverrideForTests = { [rm] routes in
+            rm.config.inverseDomains.removeAll { $0.domain == "also.example.com" }
+            return await write(routes)
+        }
+        await rm.checkVPNStatus()
+        rm.addRoutesBatchOverrideForTests = write
+        XCTAssertEqual(rm.activeRoutes.filter { $0.destination == b }.map(\.source), ["listed.example.com"], trail)
+    }
+
+    /// The retries got rare with the block setting off, and then it goes on.
+    func testTurningTheBlocksOnDoesNotWaitForTheRetry() async throws {
+        rm.config.blockListedWhenVPNDown = false
+        refused = [b]
+        rm.addRouteOverrideForTests = { _, _, _ in false }
+        try await connect()
+        await rm.checkVPNStatus()
+        batches = []
+        await rm.checkVPNStatus()
+        XCTAssertEqual(batches, [], "the retries must be waiting for this test")
+        rm.config.blockListedWhenVPNDown = true
+        await rm.checkVPNStatus()
+        XCTAssertEqual(rm.blockedDestinations, [b], trail)
+    }
+
+    /// Neither the route nor the block went in, and the table cannot say whether the old one is there.
+    func testALostBlockIsTriedAgainWithoutTheTable() async throws {
+        refused = [b]
+        rm.addRouteOverrideForTests = { _, _, _ in false }
+        try await connect()
+        let block = rm.addBlockRoutesBatchOverrideForTests!
+        rm.addBlockRoutesBatchOverrideForTests = { (0, $0.count, $0, "refused") }
+        rm.reconcileTableForTests = { nil }
+        rm.resetUnroutedRetryForTests()
+        await rm.checkVPNStatus()
+        XCTAssertEqual(rm.blockedDestinations, [b], "still on record, so that it can be taken out")
+        rm.addBlockRoutesBatchOverrideForTests = block
+        blocks = []
+        await rm.checkVPNStatus()
+        XCTAssertEqual(blocks, [b], trail)
+    }
+
+    /// A DNS refresh put the route in over the block, and Remove All comes before the next check.
+    func testRemoveAllTakesOutARouteThatReplacedABlock() async throws {
+        refused = [b]
+        rm.addRouteOverrideForTests = { _, _, _ in false }
+        try await connect()
+        _ = kernel.add(b, gateway: "iface:utun99")
+        rm.activeRoutes.append(.init(destination: b, gateway: "iface:utun99", source: "listed.example.com", timestamp: Date()))
+        await rm.removeAllRoutes()
+        XCTAssertFalse(kernel.installed.contains(b), "left in the kernel: " + trail)
+        XCTAssertEqual(tracked.union(rm.blockedDestinations), [])
+    }
+
     func testARouterThatCannotBeReadLetsNoBlockGo() async throws {
         refused = [b]
         rm.addRouteOverrideForTests = { _, _, _ in false }
@@ -485,6 +548,35 @@ final class LeftoverRouteTests: XCTestCase {
         await rm.applyAllRoutes()
         XCTAssertEqual(kernel.gateways[a], "iface:utun11", trail)
         XCTAssertTrue(tracked.isSuperset(of: [a, b]), trail)
+    }
+
+    /// The only pinned route is changed to follow the main VPN: no tunnel is read, and that is right.
+    func testAPinChangedToTheMainVPNLetsItsRoutesGo() async throws {
+        let links = [link("utun99", "NetBird"), link("utun11", "WireGuard")]
+        custom { links }
+        try await connect()
+        XCTAssertTrue(tracked.contains(a), trail)
+        rm.config.routes[1].vpnSelector = nil
+        await rm.applyAllRoutes()
+        XCTAssertEqual(tracked, [], "still on the second VPN: " + trail)
+        XCTAssertFalse(kernel.installed.contains(a), trail)
+    }
+
+    /// Tailscale took the pin's number, and then the tunnels cannot be read for an apply with a new address.
+    func testAFailedReadingForgetsNoDoubt() async throws {
+        let main = link("utun99", "NetBird"), new = "198.51.100.79"
+        var links = [main, link("utun11", "WireGuard")]
+        custom { links }
+        rm.config.routes[1].vpnSelector?.productHint = nil
+        try await connect()
+        links = [main, link("utun11", "Tailscale")]
+        await rm.checkVPNStatus()
+        rm.config.rules.append(Rule(matchType: .ip, pattern: new, routeId: rm.config.routes[1].id, order: 1))
+        links = []
+        batches = []
+        await rm.applyAllRoutes()
+        XCTAssertFalse(batches.joined().contains(new), "written into Tailscale: " + trail)
+        XCTAssertTrue(tracked.contains(a) && !tracked.contains(new), trail)
     }
 
     func testARouteThatIsOffFollowsNothing() async throws {
