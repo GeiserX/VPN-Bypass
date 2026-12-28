@@ -1704,16 +1704,31 @@ final class RouteManager: ObservableObject {
         }
         guard !onlyIfMissed || missedApply != nil else { return }
         // What the user asked for while the router was unread is part of this apply.
-        let automatic = missedApply?.automatic ?? (pendingModeApply == nil)
+        let automatic = missedApply?.automatic ?? true
         let forceReassert = missedApply?.forceReassert ?? false
         guard isVPNConnected, config.autoApplyOnVPN || !requireAutoApply || !automatic, !isPaused, !isLoading, !isApplyingRoutes,
               HelperManager.shared.isHelperInstalled else {
             log(.info, "Settle-gated apply skipped — preconditions changed during the wait")
             return
         }
-        // A mode switch or an import that waited is part of this apply too.
+        let refusedFromCache = config.routingMode == .vpnOnly && vpnType == .globalProtect
+        // A mode switch or an import that waited is part of this apply too. An apply takes out the
+        // routes the new settings do not want, but not Custom mode's blocks, and one that is
+        // refused takes out nothing.
         let changeWaited = pendingModeApply != nil
-        pendingModeApply = nil
+        if changeWaited {
+            isLoading = true
+            if refusedFromCache {
+                await removeAllRoutes()
+            } else if !Self.usesCustomEngine(schemaVersion: config.schemaVersion, routingMode: config.routingMode) {
+                await releaseRuleBlocks(reason: "the settings changed")
+            }
+            isLoading = false
+            // Remove All Routes or a newer switch took it over meanwhile, or it goes on waiting.
+            guard pendingModeApply != nil, isVPNConnected, !isPaused, !isApplyingRoutes,
+                  reconnectSettleTask == nil else { return }
+            pendingModeApply = nil
+        }
         guard localGateway != nil else {
             noteMissedApply(automatic: requireAutoApply && !changeWaited)
             return
@@ -1721,11 +1736,6 @@ final class RouteManager: ObservableObject {
         missedApply = nil
         reconnectDeferrals = 0
         isLoading = true
-        // An apply takes out the routes the new settings do not want, not Custom mode's blocks.
-        if changeWaited, !Self.usesCustomEngine(schemaVersion: config.schemaVersion, routingMode: config.routingMode) {
-            await releaseRuleBlocks(reason: "the settings changed")
-        }
-        let refusedFromCache = config.routingMode == .vpnOnly && vpnType == .globalProtect
         let startEpoch = routeEpoch
         if !dnsDiskCache.isEmpty && !refusedFromCache,
            await applyRoutesFromCache(orphanGrace: automatic, forceReassert: forceReassert) {

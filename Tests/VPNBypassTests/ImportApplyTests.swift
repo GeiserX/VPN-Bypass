@@ -275,6 +275,7 @@ final class ImportApplyTests: XCTestCase {
         try await connectWithTheOldRoutes()
         XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
         rm.config.autoApplyOnVPN = auto
+        let changed = Date()
         try change()
         vpn(up: false)
         await rm.checkVPNStatus()
@@ -290,13 +291,15 @@ final class ImportApplyTests: XCTestCase {
         }
         await rm.checkVPNStatus()
         if !duringThePass { rm.releaseRouteOperationForTests() }
-        let before = kernel.installed
         try await Task.sleep(nanoseconds: 300_000_000)
         await rm.checkVPNStatus()   // another network change right after the connect
         try await Task.sleep(nanoseconds: 400_000_000)
-        XCTAssertEqual(kernel.installed, before, "written into a tunnel that had just come up: " + trail)
+        XCTAssertEqual(kernel.installed, [old], "written into a tunnel that had just come up: " + trail)
         try await waitUntil { kernel.installed.contains(new) }
         try await settled()
+        try await Task.sleep(nanoseconds: 600_000_000)
+        let applies = rm.recentLogs.filter { $0.timestamp >= changed && $0.message.contains("Routes put back from the DNS cache") }
+        XCTAssertEqual(applies.count, 1, "the change must be applied once: " + trail)
     }
 
     func testAnImportThatWaitedThroughAReconnectWaitsForTheTunnelToSettle() async throws {
@@ -324,6 +327,74 @@ final class ImportApplyTests: XCTestCase {
         try await changeThroughAReconnect(auto: true, duringThePass: false) { try importSettings(settings("new.example.com")) }
         XCTAssertEqual(rm.ruleBlocks.map(\.destination), [], trail)
         XCTAssertEqual(kernel.installed, [new], trail)
+    }
+
+    /// The router cannot be read when the waiting change's turn comes: the blocks go all the same.
+    func testALeftCustomModesBlocksGoWhenTheRouterIsUnread() async throws {
+        rm.ruleBlocks = [.init(destination: "203.0.113.9", gateway: "", source: "rule", timestamp: Date())]
+        try await connectWithTheOldRoutes()
+        XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
+        try importSettings(settings("new.example.com"))
+        vpn(up: false)
+        await rm.checkVPNStatus()
+        rm.detectLocalGatewayOverrideForTests = { nil }
+        vpn(up: true)
+        await rm.checkVPNStatus()
+        rm.releaseRouteOperationForTests()
+        try await waitUntil { rm.missedApply != nil }
+        XCTAssertNotNil(rm.missedApply, "precondition: " + trail)
+        rm.detectLocalGatewayOverrideForTests = { [router] in router }
+        await rm.checkVPNStatus()
+        try await waitUntil { kernel.installed.contains(new) }
+        try await settled()
+        XCTAssertEqual(kernel.installed, [new], trail)
+        XCTAssertEqual(rm.ruleBlocks.map(\.destination), [], trail)
+    }
+
+    /// Remove All Routes while the waiting change is taking the blocks out.
+    func testRemoveAllRoutesDuringTheBlocksCleanupWins() async throws {
+        let block = "203.0.113.9"
+        rm.ruleBlocks = [.init(destination: block, gateway: "", source: "rule", timestamp: Date())]
+        try await connectWithTheOldRoutes()
+        XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
+        try importSettings(settings("new.example.com"))
+        vpn(up: false)
+        await rm.checkVPNStatus()
+        var cleared = false
+        rm.removeRoutesBatchOverrideForTests = { [unowned self] destinations in
+            if destinations == [block], !cleared {
+                cleared = true
+                await self.rm.removeAllRoutes(releasingBlocklist: true)
+            }
+            return self.kernel.remove(destinations)
+        }
+        vpn(up: true)
+        await rm.checkVPNStatus()
+        rm.releaseRouteOperationForTests()
+        try await waitUntil { cleared }
+        XCTAssertTrue(cleared, "precondition: " + trail)
+        try await settled()
+        XCTAssertEqual(kernel.installed, [], "Remove All Routes was undone: " + trail)
+    }
+
+    /// GlobalProtect, where VPN Only is refused, and a flap too short to count as a drop, so
+    /// nothing took the old routes out: they go, and nothing replaces them.
+    func testAWaitingSwitchToARefusedModeTakesTheOldRoutesOut() async throws {
+        try await connectWithTheOldRoutes()
+        XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
+        try importSettings(settings("new.example.com", mode: .vpnOnly))
+        var readings = [false]
+        rm.detectVPNInterfaceOverrideForTests = {
+            let up = readings.isEmpty || readings.removeFirst()
+            return (up, up ? "utun99" : nil, up ? .globalProtect : nil)
+        }
+        await rm.checkVPNStatus()
+        XCTAssertTrue(trail.contains("VPN flap suppressed"), "precondition: " + trail)
+        XCTAssertEqual(kernel.installed, [old], "precondition: " + trail)
+        rm.releaseRouteOperationForTests()
+        try await waitUntil { kernel.installed.isEmpty }
+        try await settled()
+        XCTAssertEqual(kernel.installed, [], trail)
     }
 
     /// The VPN drops between the import and its rebuild: the blocks that VPN Only put in for the
