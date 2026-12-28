@@ -1713,7 +1713,13 @@ final class RouteManager: ObservableObject {
         }
         // A mode switch or an import that waited: the whole rebuild, not the apply from the cache,
         // which would leave out what the new lists have and the cache does not.
-        if pendingModeApply != nil {
+        if let change = pendingModeApply {
+            // The tunnel may have been away since this was scheduled, or a newer change may be the
+            // next connect's to apply: the wait goes on, or drops it.
+            guard tunnelHasSettled(), change.withVPN || config.autoApplyOnVPN else {
+                applyWaitingChangeOnceSettled()
+                return
+            }
             pendingModeApply = nil
             reconnectDeferrals = 0
             startRebuild(keepingBlocked: true)
@@ -6198,7 +6204,7 @@ final class RouteManager: ObservableObject {
             applyWaitingChangeOnceSettled()
             return
         }
-        startRebuild()
+        startRebuild(keepingBlocked: waited)
     }
 
     /// `keepingBlocked`: as in `rebuildAllRoutes`.
@@ -6252,8 +6258,8 @@ final class RouteManager: ObservableObject {
 
     /// Takes every route out and applies the lists again, for a caller that holds the gate. Not
     /// the second half when the user chose Remove All Routes after `clears` was read.
-    /// `keepingBlocked`: after a reconnect, the blocks VPN Only put in for the drop stay until the
-    /// new routes replace them, while the settings want them.
+    /// `keepingBlocked`: for a change that waited, the blocks the settings still want stay until the
+    /// new routes replace them.
     private func rebuildAllRoutes(unlessClearedSince clears: UInt64, keepingBlocked: Bool = false) async {
         // The VPN dropped before this began: VPN Only's blocks stay while the settings want them,
         // and the next connect applies.
@@ -8757,6 +8763,11 @@ extension RouteManager {
         Task {
             await releaseBlocksIfUnwanted()
             await reconcileProxyListeners()
+        }
+        // A change the user asked for does not carry the lists another network brings: those are
+        // auto-apply's to put in.
+        if !requested, let change = pendingModeApply {
+            pendingModeApply = SettingsChange(requestedAt: change.requestedAt, withVPN: false)
         }
         // Left to an apply that waits for the router: turning auto-apply off no longer cancels it.
         if requested { missedApply?.automatic = false }

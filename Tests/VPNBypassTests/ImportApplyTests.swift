@@ -289,6 +289,10 @@ final class ImportApplyTests: XCTestCase {
         rm.settleDelayOverrideForTests = 1.5
         let back = Date()
         vpn(up: true)
+        rm.removeRoutesBatchOverrideForTests = { [unowned self] in
+            if $0.contains(self.old) { wroteAt = wroteAt ?? Date() }
+            return self.kernel.remove($0)
+        }
         if duringThePass {
             var held = true
             rm.detectLocalGatewayOverrideForTests = { [rm, router] in
@@ -497,6 +501,57 @@ final class ImportApplyTests: XCTestCase {
         try await settled()
         XCTAssertEqual(kernel.installed, catchAlls.union([new]), trail)
         XCTAssertEqual(rm.blockedRoutes.map(\.destination), [], trail)
+    }
+
+    /// The same with no reconnect, for a block put in because the site's route failed.
+    func testABlockStaysUntilAWaitingImportsRouteIsIn() async throws {
+        rm.config = settings("new.example.com", mode: .vpnOnly)
+        await rm.checkVPNStatus()
+        try await waitUntil { rm.lastUpdate != nil }
+        try await settled()
+        XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
+        var file = settings("new.example.com", mode: .vpnOnly)
+        file.blockListedWhenVPNDown = true
+        try importSettings(file)
+        rm.blockedRoutes = [.init(destination: new, gateway: "", source: "new.example.com", timestamp: Date())]
+        lookupsHeld = true
+        lookupsWaiting = 0
+        rm.releaseRouteOperationForTests()
+        try await waitUntil { lookupsWaiting > 0 }
+        XCTAssertEqual(rm.blockedRoutes.map(\.destination), [new], "unblocked before the route was in: " + trail)
+        lookupsHeld = false
+        try await settled()
+        XCTAssertEqual(kernel.installed, catchAlls.union([new]), trail)
+    }
+
+    /// Auto-apply off, and the reconnect is on a network with other lists: they are not what the
+    /// user asked to apply.
+    func testAWaitingImportDoesNotApplyAnotherNetworksLists() async throws {
+        let network = rm.currentNetwork
+        defer {
+            rm.detectNetworkIdentityOverrideForTests = nil
+            rm.currentNetwork = network
+        }
+        let home = NetworkIdentity(gateway: "192.0.2.254", routerMAC: "3c:84:6a:01:02:03", kind: .wifi)
+        let away = NetworkIdentity(gateway: "192.0.2.1", routerMAC: "3c:84:6a:01:02:04", kind: .wifi)
+        rm.detectNetworkIdentityOverrideForTests = { home }
+        try await connectWithTheOldRoutes()
+        XCTAssertTrue(rm.tryAcquireRouteOperationForTests())
+        var base = settings("new.example.com")
+        base.autoApplyOnVPN = false
+        var file = NetworkProfiles.creatingProfile(named: "Home", for: home, in: base)
+        file.domains = [DomainEntry(domain: "home.example.com")]
+        try importSettings(file)
+        vpn(up: false)
+        await rm.checkVPNStatus()
+        rm.detectNetworkIdentityOverrideForTests = { away }
+        vpn(up: true)
+        await rm.checkVPNStatus()
+        XCTAssertEqual(rm.config.domains.map(\.domain), ["new.example.com"], "precondition: the other lists are in use: " + trail)
+        rm.releaseRouteOperationForTests()
+        try await Task.sleep(nanoseconds: 1_400_000_000)
+        try await settled()
+        XCTAssertEqual(kernel.installed, [old], trail)
     }
 
     /// Custom mode before and after, with the same Block rule: its address is never unblocked.
